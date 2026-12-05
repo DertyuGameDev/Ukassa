@@ -469,6 +469,20 @@
     return { messages: pages.reverse().flat(), complete: true };
   }
 
+  async function collectChatHistory(run, frame, peer, onProgress) {
+    if (peer) {
+      try {
+        return await telegramHistory(run, peer, onProgress);
+      } catch (error) {
+        if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
+        onProgress({ count: 0 });
+      }
+    }
+    const newestBeforeRead = adapter.historyMarker(frame, { atNewest: true });
+    const history = await adapter.collectHistory(frame, { signal: run.controller.signal, onProgress });
+    return { ...history, newestBeforeRead };
+  }
+
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
     if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
@@ -519,9 +533,7 @@
             render();
           }
         };
-        const newestBeforeRead = !peer && adapter.historyMarker(frame, { atNewest: true });
-        const { messages, complete, interrupted } = peer ? await telegramHistory(run, peer, onProgress)
-          : await adapter.collectHistory(frame, { signal: controller.signal, onProgress });
+        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, frame, peer, onProgress);
         if (!run.current()) return;
         if (interrupted) {
           if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || adapter.historyMarker(frame, { atNewest: true }) };
