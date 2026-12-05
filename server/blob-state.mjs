@@ -1,22 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
-import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 import { AppError } from './errors.mjs';
 
 const options = { access: 'private' };
+const bareTag = (tag) => tag?.replace(/^W\//, '').replace(/^"|"$/g, '');
 
 export function blobState(mode) {
   const live = mode === 'live';
   const path = live ? 'official-test/state.json' : 'fixture/otmetka.sqlite';
 
   async function read() {
-    const blob = await get(path, { ...options, useCache: false, abortSignal: AbortSignal.timeout(6000) });
-    if (!blob) return null;
-    if (!blob.stream || !blob.blob?.etag) throw new Error('Missing stand snapshot metadata');
-    const body = await new Response(blob.stream).arrayBuffer();
-    if (!live) return { data: Buffer.from(body), etag: blob.blob.etag };
-    const { data, lease } = JSON.parse(Buffer.from(body).toString());
-    return { data: data && Buffer.from(data, 'base64'), lease, etag: blob.blob.etag };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let metadata;
+      try { metadata = await head(path, { abortSignal: AbortSignal.timeout(6000) }); }
+      catch (error) {
+        if (error instanceof BlobNotFoundError) return null;
+        throw error;
+      }
+      const blob = await get(path, { ...options, useCache: false, abortSignal: AbortSignal.timeout(6000) });
+      const { etag } = metadata;
+      if (!etag || !blob?.stream || bareTag(etag) !== bareTag(blob.blob?.etag)) {
+        await blob?.stream?.cancel();
+        await pause(120);
+        continue;
+      }
+      const body = await new Response(blob.stream).arrayBuffer();
+      if (!live) return { data: Buffer.from(body), etag };
+      const { data, lease } = JSON.parse(Buffer.from(body).toString());
+      return { data: data && Buffer.from(data, 'base64'), lease, etag };
+    }
+    throw busy('snapshot');
   }
 
   async function write(data, etag, lease = null) {
@@ -32,7 +46,10 @@ export function blobState(mode) {
     }
   }
 
-  const busy = () => new AppError(503, 'storage_busy', 'Стенд выполняет другой запрос. Повторите через несколько секунд.');
+  function busy(stage) {
+    console.warn(JSON.stringify({ event: 'hosted_storage_busy', stage }));
+    return new AppError(503, 'storage_busy', 'Стенд выполняет другой запрос. Повторите через несколько секунд.');
+  }
 
   async function acquire() {
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -44,19 +61,22 @@ export function blobState(mode) {
       const lease = { id: randomUUID(), until: Date.now() + 90_000 };
       let data = prior?.data;
       let etag = await write(data, prior?.etag, lease);
-      if (!etag) continue;
+      if (!etag) {
+        await pause(180);
+        continue;
+      }
 
       async function persist(next, hold) {
-        if (lease.until <= Date.now()) throw busy();
+        if (lease.until <= Date.now()) throw busy('lease_expired');
         const tag = await write(next ?? data, etag, hold);
-        if (!tag) throw busy();
+        if (!tag) throw busy('lease_write');
         etag = tag;
         data = next ?? data;
       }
 
       return { data, checkpoint: (next) => persist(next, lease), finish: (next) => persist(next, null) };
     }
-    throw busy();
+    throw busy('lease_acquire');
   }
 
   return { read, write, ...(live && { acquire }) };
