@@ -1,0 +1,50 @@
+{
+  "extensionRevision": "9dedd39",
+  "version": "0.1.7",
+  "archiveSha256": "188eb375dd5f86f13339705276276dd2057991cb29ead5f9835aa7bc10a45630",
+  "packagedExtension": {
+    "cleanZipInstalled": true,
+    "signInGate": true,
+    "chatWidthPreserved": true,
+    "activeSourceGate": true,
+    "draftUsesSourceDuration": false,
+    "automaticDraft": true,
+    "messagesRead": 10,
+    "noTextInserted": true,
+    "chat": "synthetic WebA",
+    "backend": "isolated Vercel demo"
+  },
+  "bratanWithSyntheticHistory": {
+    "temporaryFailure": {
+      "status": 503,
+      "webaDraft": true,
+      "simulatedPaymentStatus": "succeeded"
+    },
+    "explicitDenial": {
+      "status": 403,
+      "warningVisible": true,
+      "conversationRequests": 0
+    }
+  },
+  "checks": {
+    "npm test": {
+      "passed": 22
+    },
+    "test:weba": true,
+    "test:browser": {
+      "stages": 7
+    },
+    "test:motion": {
+      "modes": 2
+    },
+    "test:telegram-demo": true
+  },
+  "serverRevision": "24f1cac",
+  "serverChecks": {
+    "localApiReady": true,
+    "localDemoUiReady": true,
+    "npm test": {
+      "passed": 22
+    }
+  }
+}
