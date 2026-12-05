@@ -10,7 +10,7 @@ import { readCatalog } from './catalog.mjs';
 import { root, digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
-import { assistantTask, attachmentBodyLimit, historyBodyLimit, outreachDraft } from './assistant.mjs';
+import { assistantTask, attachmentBodyLimit, conversationBodyLimit, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -93,6 +93,14 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
+  function readableSources(org, question) {
+    const sources = knowledge.sources(org, question);
+    if (!sources.length) {
+      throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
+    }
+    return sources;
+  }
+
   function limit(key, ceiling) {
     const now = Date.now();
     const previous = budgets.get(key);
@@ -171,7 +179,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     authorizeBridge(req, settings.modelBridgeHash);
     limit('codex-model-bridge', 25);
     const data = await readBody(req, 'json', attachmentBodyLimit);
-    requireInput(data && ['extract', 'attachment', 'history', 'knowledge', 'outreach'].includes(data.task));
+    requireInput(data && ['extract', 'attachment', 'history', 'knowledge', 'outreach', 'conversationDigest', 'conversationReply'].includes(data.task));
     const model = { ...settings.model, provider: 'codex', codexUrl: undefined, timeout: 47_000 };
     const result = await (data.task === 'extract' ? codexExtract(model, data.input) : assistantTask(model, data.task, data.input));
     return json(res, result);
@@ -304,7 +312,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     if (req.method === 'POST' && path === '/api/oauth/logout') return json(res, oauth.logout(bearerToken(req)));
     const actor = authenticated(req, settings, oauth);
-    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach'].includes(path);
+    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach', '/api/conversation'].includes(path);
     const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
       throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
@@ -343,11 +351,28 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
     const bodyLimit = ['/api/attachment', '/api/knowledge/index'].includes(path) ? attachmentBodyLimit
-      : path === '/api/recommendations' ? historyBodyLimit : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
+      : path === '/api/recommendations' ? historyBodyLimit : path === '/api/conversation' ? conversationBodyLimit
+        : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (input.knowledgeRequired) readableSources(org);
+    if (path === '/api/conversation') {
+      const { phase, messages, summaries, complete } = input;
+      const isDigest = phase === 'digest';
+      limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
+      const { revision } = knowledge.status(org);
+      const question = messages.findLast(({ role }) => role === 'buyer')?.text || summaries.at(-1);
+      const sources = readableSources(org, question);
+      const batch = { messages, summaries, complete };
+      const result = await assistantTask(settings.model, isDigest ? 'conversationDigest' : 'conversationReply',
+        isDigest ? batch : { ...batch, business: org.name, sources });
+      if (knowledge.status(org).revision !== revision) {
+        throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
+      }
+      return json(res, result);
+    }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);
       const { revision } = knowledge.status(org);

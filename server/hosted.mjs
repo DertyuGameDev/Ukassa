@@ -6,7 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
 import { digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
-import { attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
+import { attachmentBodyLimit, conversationBodyLimit, historyBodyLimit } from './assistant.mjs';
 import { KB_REQUEST_BYTES } from './knowledge.mjs';
 import { validOAuthBearer, validOAuthState } from './oauth.mjs';
 
@@ -15,7 +15,7 @@ const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/ses
   '/api/attachment', '/api/v1/attachment', '/api/oauth/config', '/api/v1/oauth/config',
   yooKassaCallbackPath, '/auth/yookassa/complete']);
 const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
-  '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach']);
+  '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach', '/api/conversation', '/api/v1/conversation']);
 
 export function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
@@ -93,6 +93,7 @@ export function createHostedHandler(settings, state, { budgets = new Map() } = {
       const bodyLimit = oauthPost ? 1024
         : authorized && (path.endsWith('/attachment') || path.endsWith('/knowledge/index')) ? attachmentBodyLimit
         : authorized && path.endsWith('/recommendations') ? historyBodyLimit
+        : authorized && route === '/api/conversation' ? conversationBodyLimit
         : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES : undefined;
       const raw = await requestBody(request, bodyLimit);
       const openOAuthWriter = oauthCallback || (oauth && oauthPost);

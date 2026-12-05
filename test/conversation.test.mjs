@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { digest, fixtureKeys, readSettings } from '../server/config.mjs';
+import { makeApplication } from '../server/http.mjs';
+import { Knowledge } from '../server/knowledge.mjs';
+
+test('conversation digest and reply require authorization and a readable active knowledge source', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-conversation-'));
+  let app;
+  try {
+    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: dataDir });
+    app = makeApplication(settings);
+    const origin = await app.start({ port: 0, worker: false });
+    const knowledge = new Knowledge(app.store, settings);
+    const shop = settings.orgs.get('kurs');
+    const messages = [
+      { role: 'staff', text: 'Здравствуйте! Могу рассказать о вводном занятии по акварели.' },
+      { role: 'buyer', text: 'Подскажите, сколько длится вводное занятие?' }
+    ];
+
+    async function conversation(phase, { key = fixtureKeys.crm, org = shop.id, summaries = [], history = messages } = {}) {
+      const response = await fetch(origin + '/api/v1/conversation', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(key && { authorization: 'Bearer ' + key }) },
+        body: JSON.stringify({ org, chat: digest('conversation-active-chat'), phase, messages: history, summaries, complete: phase === 'reply' })
+      });
+      return { status: response.status, data: await response.json() };
+    }
+    function error(response) { return [response.status, response.data.code]; }
+
+    assert.deepEqual(error(await conversation('reply', { key: null })), [401, 'access_key']);
+    assert.deepEqual(error(await conversation('reply', { key: fixtureKeys.reader })), [403, 'scope']);
+    assert.deepEqual(error(await conversation('reply', { org: 'ateliye' })), [403, 'organization_access']);
+
+    knowledge.register(shop, shop.storeRef);
+    for (const phase of ['digest', 'reply']) {
+      assert.deepEqual(error(await conversation(phase)), [409, 'knowledge_missing']);
+    }
+
+    const id = randomUUID();
+    const bytes = Buffer.from('Вводное занятие по акварели длится 45 минут и подходит для начинающих.');
+    await knowledge.upload(shop, { id, name: 'Акварель.txt', mime: 'text/plain',
+      size: bytes.length, offset: 0, data: bytes.toString('base64') });
+
+    const digestResponse = await conversation('digest');
+    assert.equal(digestResponse.status, 200);
+    assert.deepEqual(Object.keys(digestResponse.data), ['summary']);
+    assert.equal(typeof digestResponse.data.summary, 'string');
+    assert.ok(digestResponse.data.summary.trim());
+
+    const reply = await conversation('reply', { summaries: [digestResponse.data.summary] });
+    assert.equal(reply.status, 200);
+    assert.deepEqual(Object.keys(reply.data).sort(), ['draft', 'orderRequested', 'recommendation', 'summary']);
+    for (const key of ['draft', 'recommendation', 'summary']) {
+      assert.equal(typeof reply.data[key], 'string');
+      assert.ok(reply.data[key].trim());
+    }
+    assert.equal(reply.data.orderRequested, false);
+
+    const purchase = await conversation('reply', { history: [
+      messages[0], { role: 'buyer', text: 'Берём «Стандарт» на двоих, пришлите ссылку.' }
+    ] });
+    assert.equal(purchase.status, 200);
+    assert.equal(purchase.data.orderRequested, true);
+
+    knowledge.manage(shop, { sourceId: id, action: 'disable' });
+    for (const phase of ['digest', 'reply']) {
+      assert.deepEqual(error(await conversation(phase)), [409, 'knowledge_missing']);
+    }
+    assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
+  } finally {
+    await app?.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
