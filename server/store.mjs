@@ -91,6 +91,22 @@ const schema = `
     received INTEGER NOT NULL, excerpt TEXT NOT NULL, updated INTEGER NOT NULL,
     PRIMARY KEY (shop_ref, id)
   );
+  CREATE TABLE IF NOT EXISTS oauth_sessions (
+    id TEXT PRIMARY KEY, credential TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS oauth_memberships (
+    session_id TEXT NOT NULL REFERENCES oauth_sessions(id) ON DELETE CASCADE,
+    org TEXT NOT NULL, shop_ref TEXT NOT NULL,
+    PRIMARY KEY (session_id, org)
+  );
+  CREATE TABLE IF NOT EXISTS oauth_flows (
+    state_hash TEXT PRIMARY KEY, challenge TEXT NOT NULL, session_id TEXT NOT NULL,
+    add_shop INTEGER NOT NULL, expires INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','exchanging','approved','ready','declined','unavailable')),
+    org TEXT, shop_ref TEXT
+  );
+  CREATE INDEX IF NOT EXISTS oauth_flows_expiration ON oauth_flows(expires);
+  CREATE INDEX IF NOT EXISTS oauth_sessions_expiration ON oauth_sessions(expires);
 `;
 
 export const processingUnitMinor = 550;
@@ -155,6 +171,55 @@ export class Store {
 
   mac(...parts) {
     return createHmac('sha256', this.signingKey).update(JSON.stringify(parts)).digest('base64url');
+  }
+
+  startOAuthFlow(hash, challenge, sessionId, addShop, expires) {
+    this.run('INSERT INTO oauth_flows (state_hash, challenge, session_id, add_shop, expires, status) VALUES (?, ?, ?, ?, ?, ?)',
+      hash, challenge, sessionId, Number(addShop), expires, 'pending');
+  }
+
+  oauthFlow(hash, now) {
+    return this.get('SELECT * FROM oauth_flows WHERE state_hash = ? AND expires > ?', hash, now);
+  }
+
+  beginOAuthExchange(hash, now) {
+    return this.run("UPDATE oauth_flows SET status = 'exchanging' WHERE state_hash = ? AND status = 'pending' AND expires > ?",
+      hash, now).changes > 0;
+  }
+
+  finishOAuthExchange(hash, status, org) {
+    this.run("UPDATE oauth_flows SET status = ?, org = ?, shop_ref = ? WHERE state_hash = ? AND status = 'exchanging'",
+      status, org?.id ?? null, org?.storeRef ?? null, hash);
+  }
+
+  oauthSession(credential, now) {
+    return this.get('SELECT id FROM oauth_sessions WHERE credential = ? AND expires > ?', credential, now);
+  }
+
+  oauthMemberships(sessionId) {
+    return this.all('SELECT org, shop_ref FROM oauth_memberships WHERE session_id = ? ORDER BY rowid', sessionId);
+  }
+
+  claimOAuthFlow(hash, credential, now, sessionExpires) {
+    return this.transaction(() => {
+      const flow = this.oauthFlow(hash, now);
+      if (!flow || !['approved', 'ready'].includes(flow.status)) return false;
+      if (flow.status === 'approved' && !flow.add_shop) {
+        this.run('INSERT INTO oauth_sessions VALUES (?, ?, ?)', flow.session_id, credential, sessionExpires);
+      }
+      const session = this.get('SELECT credential FROM oauth_sessions WHERE id = ? AND expires > ?', flow.session_id, now);
+      if (!session || (!flow.add_shop && session.credential !== credential)) return false;
+      if (flow.status === 'approved') {
+        this.run('INSERT INTO oauth_memberships VALUES (?, ?, ?) ON CONFLICT(session_id, org) DO UPDATE SET shop_ref = excluded.shop_ref',
+          flow.session_id, flow.org, flow.shop_ref);
+        this.run("UPDATE oauth_flows SET status = 'ready' WHERE state_hash = ?", hash);
+      }
+      return true;
+    });
+  }
+
+  deleteOAuthSession(sessionId) {
+    this.run('DELETE FROM oauth_sessions WHERE id = ?', sessionId);
   }
 
   byContext(org, chat) {
@@ -366,6 +431,8 @@ export class Store {
     const cutoff = now - retentionDays * 86400_000;
     this.run('DELETE FROM api_requests WHERE created < ? AND lease_until <= ?', now - requestLifetime, now);
     this.run('DELETE FROM processed_orders WHERE processed < ?', now - usageLifetime);
+    this.run('DELETE FROM oauth_flows WHERE expires <= ?', now);
+    this.run('DELETE FROM oauth_sessions WHERE expires <= ?', now);
     this.run(
       'DELETE FROM orders WHERE updated < ? AND NOT EXISTS (SELECT 1 FROM attempts WHERE attempts.order_id = orders.id ' +
       'AND (state IN (?, ?, ?) OR (state = ? AND provider_status IN (?, ?))))',

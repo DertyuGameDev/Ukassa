@@ -5,14 +5,17 @@ import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
-import { digest, tokenPattern } from './config.mjs';
+import { digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
 import { KB_REQUEST_BYTES } from './knowledge.mjs';
+import { validOAuthBearer, validOAuthState } from './oauth.mjs';
 
 const database = 'otmetka.sqlite';
 const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session',
-  '/api/attachment', '/api/v1/attachment']);
-const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge']);
+  '/api/attachment', '/api/v1/attachment', '/api/oauth/config', '/api/v1/oauth/config',
+  yooKassaCallbackPath, '/auth/yookassa/complete']);
+const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
+  '/api/knowledge/download', '/api/v1/knowledge/download']);
 
 function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
@@ -66,15 +69,25 @@ export function createHostedHandler(settings, state) {
     try {
       const url = requestedUrl(request);
       const path = url.split('?')[0];
+      const route = path.replace(/^\/api\/v1\//, '/api/');
       const api = path.startsWith('/api/');
       const header = request.headers.authorization || '';
       const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
-      const authorized = tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
-      const bodyLimit = authorized && (path.endsWith('/attachment') || path.endsWith('/knowledge/index')) ? attachmentBodyLimit
+      const oauth = official && settings.oauth;
+      const oauthBearer = validOAuthBearer(oauth, bearer);
+      const authorized = oauthBearer || tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
+      const oauthPost = request.method === 'POST' && ['/api/oauth/start', '/api/oauth/claim'].includes(route);
+      const oauthCallback = request.method === 'GET' && path === yooKassaCallbackPath &&
+        validOAuthState(oauth, new URL(url, settings.publicOrigin).searchParams.get('state'));
+      const bodyLimit = oauthPost ? 1024
+        : authorized && (path.endsWith('/attachment') || path.endsWith('/knowledge/index')) ? attachmentBodyLimit
         : authorized && path.endsWith('/recommendations') ? historyBodyLimit
         : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES : undefined;
       const raw = await requestBody(request, bodyLimit);
-      const useSnapshot = !stateless.has(path) && (!api || authorized);
+      const openOAuthWriter = oauthCallback || (oauth && oauthPost);
+      const useSnapshot = openOAuthWriter || (oauthBearer && ['/api/session', '/api/attachment'].includes(route)) ||
+        (!stateless.has(path) && (!api || authorized));
+      const writeApi = api && request.method === 'POST' && !stateless.has(path) && !readOnlyPosts.has(path);
       for (let attempt = 0; attempt < 4; attempt++) {
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));
         const file = join(dir, database);
@@ -84,7 +97,7 @@ export function createHostedHandler(settings, state) {
         let next;
         const response = bufferResponse();
         try {
-          if (official && api && useSnapshot && request.method === 'POST' && !readOnlyPosts.has(path)) lease = await state.acquire();
+          if (official && useSnapshot && (openOAuthWriter || writeApi)) lease = await state.acquire();
           previous = lease || (useSnapshot ? await state.read() : null);
           if (previous?.data) await writeFile(file, previous.data, { mode: 0o600 });
           async function snapshot() {

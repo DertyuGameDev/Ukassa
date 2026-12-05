@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const tokenPattern = /^[A-Za-z0-9._-]{16,200}$/;
+export const yooKassaCallbackPath = '/auth/yookassa/callback';
 const key = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const tokenName = z.string().regex(/^[A-Z][A-Z0-9_]{2,80}$/);
 const membership = z.object({
@@ -73,6 +74,18 @@ function exactBrowserOrigin(value) {
   if (/^chrome-extension:\/\/[a-p]{32}$/.test(value)) return true;
   const parsed = URL.parse(value);
   return parsed?.protocol === 'https:' && parsed.origin === value;
+}
+
+function yooKassaOAuth(env, mode, publicOrigin) {
+  const clientId = env.YOOKASSA_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = env.YOOKASSA_OAUTH_CLIENT_SECRET?.trim();
+  if (mode !== 'live' || !publicOrigin || !clientId || !clientSecret) return null;
+  const callback = publicOrigin.origin + yooKassaCallbackPath;
+  if ((env.YOOKASSA_OAUTH_CALLBACK_URL && env.YOOKASSA_OAUTH_CALLBACK_URL.trim() !== callback) ||
+      !/^[^\s:\x00-\x1f\x7f]+$/.test(clientId) || /[\x00-\x1f\x7f]/.test(clientSecret)) {
+    throw new Error('Invalid YooKassa OAuth application configuration');
+  }
+  return { clientId, clientSecret, callback };
 }
 
 async function fixtureConfig() {
@@ -187,6 +200,7 @@ export async function readSettings(env = process.env, { modelKey, configuration 
     mode,
     orgs,
     credentials,
+    oauth: yooKassaOAuth(env, mode, publicOrigin),
     dataDir: resolve(root, env.DATA_DIR || (mode === 'live' ? '.local/yookassa' : '.local/fixture')),
     port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), codexBridge, demoMessage,
     model: {

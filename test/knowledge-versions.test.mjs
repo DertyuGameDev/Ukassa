@@ -92,3 +92,25 @@ test('legacy knowledge versions remain scoped, downloadable and recoverable', as
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('concurrent uploads cannot overwrite a version chunk', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-knowledge-chunk-'));
+  const settings = { mode: 'live', model: { provider: 'fixture' }, dataDir };
+  const store = new Store(settings);
+  const knowledge = new Knowledge(store, settings);
+  const org = { id: 'courses', storeRef: '111111' };
+  try {
+    knowledge.register(org, org.storeRef);
+    const file = { id: randomUUID(), name: 'catalog.txt', mime: 'text/plain', size: 3, offset: 0 };
+    const inputs = ['one', 'two'].map((value) => ({ ...file, data: Buffer.from(value).toString('base64') }));
+    const outcomes = await Promise.allSettled(inputs.map((input) => knowledge.upload(org, input)));
+    const winner = outcomes.findIndex(({ status }) => status === 'fulfilled');
+    assert.notEqual(winner, -1);
+    assert.equal(outcomes[1 - winner].reason?.code, 'file_offset');
+    const downloaded = await knowledge.download(org, { id: file.id, offset: 0 });
+    assert.equal(downloaded.data, inputs[winner].data);
+  } finally {
+    store.db.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
