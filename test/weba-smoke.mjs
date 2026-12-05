@@ -99,6 +99,7 @@ try {
   const newestBuyer = { id: 33, role: 'buyer', text: 'Подскажите, проходят ли занятия по будням?' };
   const timeoutBuyer = { id: 34, role: 'buyer', text: 'Запрос с задержкой' };
   const mediaBuyer = { id: 35, role: 'buyer', text: '', media: 'photo' };
+  const reopenBuyer = { id: 36, role: 'buyer', text: 'Повторный вопрос после открытия панели' };
   async function setWindow(messages, atEnd) {
     return list.evaluate((element, { messages, atEnd }) => {
       element.style.height = '180px';
@@ -156,6 +157,9 @@ try {
   const releaseTimeoutReply = Promise.withResolvers();
   const attachmentStarted = Promise.withResolvers();
   const releaseAttachment = Promise.withResolvers();
+  const reopenStarted = Promise.withResolvers();
+  const releaseClosedReply = Promise.withResolvers();
+  let reopenRequests = 0;
   async function observed(promise, route) {
     let timer;
     try {
@@ -176,6 +180,17 @@ try {
       if (text === slowBuyer.text) firstReply.resolve();
       await (text === slowBuyer.text ? releaseStaleReply.promise : releaseTimeoutReply.promise);
       await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Просроченная ссылка', orderRequested: true } }).catch(() => {});
+      return;
+    }
+    if (text === reopenBuyer.text) {
+      reopenRequests++;
+      if (reopenRequests === 1) {
+        reopenStarted.resolve();
+        await releaseClosedReply.promise;
+        await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Ответ из закрытой панели', orderRequested: false } }).catch(() => {});
+      } else {
+        await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Ответ после открытия панели', orderRequested: false } });
+      }
       return;
     }
     if (text === 'Подпись, прочитанная из изображения') {
@@ -299,12 +314,24 @@ try {
   assert.equal(requests.filter((request) => latestText(request) === '[Фото]').length, 1);
   releaseAttachment.resolve();
   await panel.getByRole('button', { name: /Ответ после чтения изображения/u }).waitFor();
+  await setWindow([...history, pending, latest, overdue, photo, { ...reopenBuyer, id: reopenBuyer.id + 120 }], true);
+  await observed(reopenStarted.promise, 'conversation before closing');
+  await panel.getByRole('button', { name: 'Закрыть панель' }).click();
+  await panel.waitFor({ state: 'hidden' });
+  await page.waitForTimeout(3100);
+  releaseClosedReply.resolve();
+  await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
+  const reopenedDraft = panel.locator('#suggestion-draft').filter({ hasText: 'Ответ после открытия панели' });
+  await reopenedDraft.waitFor();
+  assert.equal(await reopenedDraft.textContent(), 'Ответ после открытия панели');
+  assert.equal(reopenRequests, 2);
+
   assert(requests.every(({ latency, phase, summaries }) => latency === 'fast' && phase === 'reply' && !summaries.length));
   assert.deepEqual(orders, []);
   assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
   console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
     passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true,
-    fastReplyMs, deadlineMs, staleReplyIgnored: true, mediaRefinement: true }));
+    fastReplyMs, deadlineMs, staleReplyIgnored: true, mediaRefinement: true, replyAfterReopening: true }));
 } finally {
   await preview.close();
 }

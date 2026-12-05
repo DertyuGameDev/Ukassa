@@ -92,7 +92,7 @@
   const get = (id) => shadow.getElementById(id);
   const panel = get('panel');
   const state = {
-    opened: false, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
+    opened: false, openedAt: 0, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
     card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: ''
   };
   const problems = {
@@ -757,7 +757,8 @@
     running = run;
     render();
     try {
-      const remaining = Math.ceil(first ? replyBudget : history.observedAt + replyBudget - performance.now());
+      const startedAt = Math.max(history.observedAt, state.openedAt);
+      const remaining = first ? replyBudget : Math.ceil(startedAt + replyBudget - performance.now());
       if (remaining <= 0) throw new DOMException('Срок сверки истёк.', 'TimeoutError');
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(remaining)]);
       run.chat = await until(signal, () => history.chat ??= adapter.chatHash(frame.key));
@@ -845,6 +846,7 @@
     panel.hidden = !open;
     panel.inert = !open;
     if (open) {
+      state.openedAt = performance.now();
       updateFrame();
       render();
       if (focus) get('close').focus({ preventScroll: true });
