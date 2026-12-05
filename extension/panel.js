@@ -89,7 +89,8 @@
     ambiguous_attempt: 'Найдено несколько результатов. Нужна ручная сверка.'
   };
   const mediaLabels = {
-    photo: 'Фото', video: 'Видео', sticker: 'Стикер', voice: 'Голосовое сообщение', audio: 'Аудио', file: 'Файл', other: 'Вложение'
+    photo: 'Фото', video: 'Видео', video_note: 'Видеосообщение', sticker: 'Стикер', voice: 'Голосовое сообщение',
+    audio: 'Аудио', file: 'Файл', document: 'Файл', other: 'Вложение'
   };
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
   const dismissed = new Set();

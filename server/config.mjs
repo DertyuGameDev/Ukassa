@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import { z } from 'zod';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const tokenPattern = /^[A-Za-z0-9._-]{16,200}$/;
 export const yooKassaCallbackPath = '/auth/yookassa/callback';
+export const telegramBridgePath = '/private/telegram/history';
 const key = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const tokenName = z.string().regex(/^[A-Z][A-Z0-9_]{2,80}$/);
 const membership = z.object({
@@ -86,6 +89,46 @@ function yooKassaOAuth(env, mode, publicOrigin) {
     throw new Error('Invalid YooKassa OAuth application configuration');
   }
   return { clientId, clientSecret, callback };
+}
+
+async function readTelegramSettings(env, orgs, credentials) {
+  const org = env.WATSON_BRATAN_ORG?.trim();
+  const actor = env.WATSON_BRATAN_ACTOR?.trim();
+  if (!orgs.has(org) || !/^[A-Za-z0-9._:-]{1,120}$/.test(actor || '')) return null;
+
+  const key = env.WATSON_BRATAN_BRIDGE_KEY?.trim();
+  const bridgeHash = key?.length >= 32 && tokenPattern.test(key) &&
+    ![env.OTMETKA_MODEL_BRIDGE_KEY, env.WATSON_STATE_BRIDGE_KEY, env.MODEL_API_KEY].includes(key) &&
+    !credentials.has(digest(key)) ? digest(key) : undefined;
+  if (env.WATSON_BRATAN_URL) {
+    const url = URL.parse(env.WATSON_BRATAN_URL);
+    if (!bridgeHash || url?.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        !['/', telegramBridgePath].includes(url.pathname)) return null;
+    return { org, actor, remote: { url: url.origin + telegramBridgePath, key } };
+  }
+
+  const command = env.WATSON_BRATAN_COMMAND?.trim();
+  const directory = env.WATSON_BRATAN_DIRECTORY?.trim();
+  if (!command || !directory || !isAbsolute(command) || !isAbsolute(directory)) return null;
+  let localEnv;
+  try {
+    await access(command, constants.X_OK);
+    await access(directory, constants.X_OK);
+    const dotEnv = await readFile(join(directory, '.env'), 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    localEnv = parseEnv(dotEnv);
+  } catch {
+    return null;
+  }
+  const token = (env.BRATAN_TOKEN ?? localEnv.BRATAN_TOKEN)?.trim();
+  const daemonUrl = URL.parse(env.BRATAN_DAEMON_URL ?? localEnv.BRATAN_DAEMON_URL ?? 'http://127.0.0.1:8787');
+  if (!token || !daemonUrl || !['http:', 'https:'].includes(daemonUrl.protocol) ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(daemonUrl.hostname) ||
+      daemonUrl.username || daemonUrl.password || daemonUrl.search || daemonUrl.hash) return null;
+  return { org, actor, local: { command, directory, daemonUrl: daemonUrl.href, token },
+    bridgeHash: token === key ? undefined : bridgeHash };
 }
 
 async function fixtureConfig() {
@@ -206,6 +249,7 @@ export async function readSettings(env = process.env, { modelKey, configuration 
     orgs,
     credentials,
     oauth: yooKassaOAuth(env, mode, publicOrigin),
+    telegramHistory: await readTelegramSettings(env, orgs, credentials),
     dataDir: resolve(root, env.DATA_DIR || (mode === 'live' ? '.local/yookassa' : '.local/fixture')),
     port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), codexBridge, demoMessage,
     stateRelay: stateDirectory && { hash:digest(stateBridgeKey), directory:resolve(root, stateDirectory) },

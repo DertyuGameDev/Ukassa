@@ -24,6 +24,12 @@
 
 История включает подписи и типы вложений. Watson.ai дополнительно разбирает последнее доступное входящее фото, видео или стикер. Компактный блок ответа показывает текст, который менеджер может скопировать или вставить в Telegram.
 
+### Читать историю через Bratan MCP
+
+С авторизованным Bratan Watson.ai читает историю разрешённого диалога напрямую через `get_chat_history`. Сессия Telegram хранится на Mac. Для локального подключения задайте абсолютные `WATSON_BRATAN_COMMAND` и `WATSON_BRATAN_DIRECTORY`, а также точные `WATSON_BRATAN_ORG` и `WATSON_BRATAN_ACTOR` для выбранного магазина и сотрудника. В Bratan включите чтение нужного чата.
+
+Для Vercel задайте адрес HTTPS-моста `WATSON_BRATAN_URL` и отдельный секрет `WATSON_BRATAN_BRIDGE_KEY`. На Mac нужны тот же секрет и настройки локального Bratan. При отключённом MCP история загружается с активной страницы WebA. [Telegram API](https://core.telegram.org/api/obtaining_api_id)
+
 Для локального прогона с Codex и симулятором выполните следующие шаги.
 
 1. Дважды нажмите [«Открыть Watson.ai.command»](Открыть%20Watson.ai.command) в Finder. На Mac с Node.js 24+, Codex CLI и входом через `codex login` он запустит API, соберёт расширение и откроет Telegram WebA в отдельном профиле Chrome for Testing.

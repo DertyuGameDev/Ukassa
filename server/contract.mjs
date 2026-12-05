@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { attachmentInput, conversationInput, historyInput } from './assistant.mjs';
 import { knowledgeRoutes } from './knowledge.mjs';
 import { oauthStatePattern, oauthVerifierPattern } from './oauth.mjs';
+import { telegramHistoryFields, telegramHistoryResult } from './telegram-mcp.mjs';
 
 const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
@@ -28,12 +29,16 @@ export const routes = {
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput, knowledgeRequired: z.boolean().optional() }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
   '/api/conversation': conversationInput.safeExtend({ ...context, phase: z.enum(['digest', 'reply']) }),
+  '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
   '/api/outreach': z.strictObject(context),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
   ...knowledgeRoutes
 };
+export const telegramBridgeInput = routes['/api/telegram/history'].extend({
+  actor: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/)
+});
 
 const string = { type: 'string' };
 const integer = { type: 'integer', minimum: 0 };
@@ -90,6 +95,8 @@ export function openApiDocument(origin) {
     { properties: { messages: { type: 'array', minItems: 1 } } },
     { properties: { summaries: { type: 'array', minItems: 1 } } }
   ];
+  const telegramHistory = post('/api/telegram/history', 'TelegramHistory', 'Доступная история текущего диалога Telegram');
+  telegramHistory.post.responses[409] = success(reference('Error'), 'В базе магазина нет читаемых источников');
   return {
     openapi: '3.1.1',
     info: { title: 'Watson.ai API', version: '1.0.0', description: 'Интеграция тестовых платежей. chat — hex SHA-256 от строки «канал:внешний идентификатор разговора» в UTF-8. Один контекст изолирован в рамках организации.' },
@@ -118,6 +125,7 @@ export function openApiDocument(origin) {
       '/api/v1/attachment': post('/api/attachment', 'Attachment', 'Текст и содержание файла'),
       '/api/v1/recommendations': post('/api/recommendations', 'Recommendation', 'Следующий шаг на основе истории текущего диалога'),
       '/api/v1/conversation': conversation,
+      '/api/v1/telegram/history': telegramHistory,
       '/api/v1/outreach': outreach,
       '/api/v1/knowledge': post('/api/knowledge', 'Knowledge', 'Состояние и файлы базы магазина'),
       '/api/v1/knowledge/register': post('/api/knowledge/register', 'Knowledge', 'Регистрация базы по проверенному Shop ID'),
@@ -161,6 +169,7 @@ export function openApiDocument(origin) {
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
         Conversation: { oneOf: [object({ summary: { ...string, minLength: 1, maxLength: 1000 } }),
           object({ summary: string, recommendation: string, draft: string, orderRequested: bool })] },
+        TelegramHistory: z.toJSONSchema(telegramHistoryResult, { target: 'draft-2020-12' }),
         Outreach: object({ draft: string, callOpening: string, sources: { ...array(string), minItems: 1, maxItems: 3 } }),
         KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) },
           { revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
@@ -186,7 +195,8 @@ export function openApiDocument(origin) {
           payment: nullable(reference('Payment')), journal: array(reference('JournalEntry'))
         }),
         OrderBrief: object({ id, number: string, title: string, amountMinor: integer, status: persistence }),
-        Context: object({ orders: array(reference('OrderBrief')), card: nullable(reference('Card')) }, { knowledge: reference('KnowledgeState') }),
+        Context: object({ orders: array(reference('OrderBrief')), card: nullable(reference('Card')) },
+          { knowledge: reference('KnowledgeState'), telegramHistory: { const: true } }),
         Analysis: object({ intent: string, action: string, reason: string },
           { card: reference('Card'), facts: array(reference('Item')), draft: string }),
         Usage: object({ org: string, month: string, timezone: { const: 'Europe/Moscow' }, processingCount: integer,

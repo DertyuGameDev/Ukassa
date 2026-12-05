@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
-import { digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
+import { digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { attachmentBodyLimit, conversationBodyLimit, historyBodyLimit } from './assistant.mjs';
 import { KB_REQUEST_BYTES } from './knowledge.mjs';
 import { validOAuthBearer, validOAuthState } from './oauth.mjs';
@@ -13,9 +13,10 @@ import { validOAuthBearer, validOAuthState } from './oauth.mjs';
 const database = 'otmetka.sqlite';
 const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session',
   '/api/attachment', '/api/v1/attachment', '/api/oauth/config', '/api/v1/oauth/config',
-  yooKassaCallbackPath, '/auth/yookassa/complete']);
+  yooKassaCallbackPath, '/auth/yookassa/complete', telegramBridgePath]);
 const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
-  '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach', '/api/conversation', '/api/v1/conversation']);
+  '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach', '/api/conversation', '/api/v1/conversation',
+  '/api/telegram/history', '/api/v1/telegram/history']);
 
 export function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');

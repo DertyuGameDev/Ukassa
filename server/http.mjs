@@ -7,13 +7,14 @@ import { Payments } from './payments.mjs';
 import { Agent } from './agent.mjs';
 import { Fixture } from './fixture.mjs';
 import { readCatalog } from './catalog.mjs';
-import { root, digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
+import { root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
-import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
+import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
+import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
 import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH,
   STATE_DEMO_REQUEST_BYTES, STATE_DEMO_PATH } from './state-relay.mjs';
 
@@ -101,6 +102,11 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     return sources;
   }
 
+  function canReadTelegram(org, actor) {
+    return hasTelegramHistory(settings.telegramHistory, org.id, actor.id) &&
+      (!actor.permissions || actor.permissions.includes('analyze'));
+  }
+
   function limit(key, ceiling) {
     const now = Date.now();
     const previous = budgets.get(key);
@@ -185,6 +191,14 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     return json(res, result);
   }
 
+  async function bridgeTelegram(req, res) {
+    authorizeBridge(req, settings.telegramHistory.bridgeHash);
+    const decoded = telegramBridgeInput.safeParse(await readBody(req, 'json', 1024));
+    requireInput(decoded.success);
+    return json(res, await readTelegramHistory(settings.telegramHistory, decoded.data,
+      () => limit('telegram-bridge:' + decoded.data.actor, 24)));
+  }
+
   async function bridgeModel(req, res) {
     authorizeBridge(req, settings.modelBridgeHash);
     limit('model-bridge', 35);
@@ -261,6 +275,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     const url = new URL(req.url, origin);
     const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
     if (external && stateRelay && path.startsWith('/private/state/')) return bridgeState(req, res, path);
+    if (external && path === telegramBridgePath && req.method === 'POST' &&
+        settings.telegramHistory?.local && settings.telegramHistory.bridgeHash) return bridgeTelegram(req, res);
     const doc = req.method === 'GET' && documentation.get(path);
     if (doc) return respond(res, 200, await readFile(join(root, 'demo', doc[0])), doc[1]);
     if (external && settings.modelBridgeHash && req.method === 'POST' && path === '/private/model/api/chat') {
@@ -312,7 +328,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     if (req.method === 'POST' && path === '/api/oauth/logout') return json(res, oauth.logout(bearerToken(req)));
     const actor = authenticated(req, settings, oauth);
-    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach', '/api/conversation'].includes(path);
+    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach',
+      '/api/conversation', '/api/telegram/history'].includes(path);
     const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
       throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
@@ -358,6 +375,12 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
     if (input.knowledgeRequired) readableSources(org);
+    if (path === '/api/telegram/history') {
+      return json(res, await readTelegramHistory(settings.telegramHistory, { ...input, actor: actor.id }, () => {
+        readableSources(org);
+        limit('telegram-history:' + actor.id, 24);
+      }));
+    }
     if (path === '/api/conversation') {
       const { phase, messages, summaries, complete } = input;
       const isDigest = phase === 'digest';
@@ -437,6 +460,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const orders = store.byContext(org.id, chat);
       const selected = input.orderId ? store.scopedOrder(input.orderId, org.id, chat) : (orders.length === 1 ? orders[0] : null);
       if (settings.recheckInContext && selected) await payments.verify(selected, org, true);
+      const knowledgeStatus = knowledge.status(org);
       return json(res, {
         orders: orders.map((order) => {
           const attempt = store.attempt(order.id, order.version);
@@ -444,7 +468,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
             title: order.snapshot.items.map(({ name }) => name).join(', '),
             amountMinor: order.snapshot.amountMinor, status: attempt?.provider_status || attempt?.state || 'draft' };
         }),
-        card: selected && agent.card(selected, actor.id), knowledge: knowledge.status(org)
+        card: selected && agent.card(selected, actor.id), knowledge: knowledgeStatus,
+        ...(canReadTelegram(org, actor) && knowledgeStatus.sourceNames.length && { telegramHistory: true })
       });
     }
     if (path === '/api/analyze' || path === '/api/confirm') {
