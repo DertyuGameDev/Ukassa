@@ -10,7 +10,7 @@ import { readCatalog } from './catalog.mjs';
 import { root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
-import { assistantTask, attachmentBodyLimit, conversationBodyLimit, historyBodyLimit, outreachDraft } from './assistant.mjs';
+import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -386,7 +386,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const isDigest = phase === 'digest';
       limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
       const { revision } = knowledge.status(org);
-      const question = messages.findLast(({ role }) => role === 'buyer')?.text || summaries.at(-1);
+      const recentBuyer = messages.filter(({ role }) => role === 'buyer').slice(-3).map(({ text }) => text);
+      const question = [...summaries.slice(-1), ...recentBuyer].join(' ').slice(-1500);
       const sources = readableSources(org, question);
       const batch = { messages, summaries, complete };
       const result = await assistantTask(settings.model, isDigest ? 'conversationDigest' : 'conversationReply',
@@ -394,7 +395,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
       }
-      return json(res, result);
+      if (isDigest) return json(res, result);
+      const { evidence, ...reply } = result;
+      return json(res, input.includeEvidence ? { ...reply, evidence: conversationEvidence(sources, reply.draft, evidence) } : reply);
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);

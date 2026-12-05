@@ -22,11 +22,12 @@ test('conversation digest and reply require authorization and a readable active 
       { role: 'buyer', text: 'А сколько оно длится?' }
     ];
 
-    async function conversation(phase, { key = fixtureKeys.crm, org = shop.id, summaries = [], history = messages } = {}) {
+    async function conversation(phase, { key = fixtureKeys.crm, org = shop.id, summaries = [], history = messages, includeEvidence } = {}) {
       const response = await fetch(origin + '/api/v1/conversation', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key && { authorization: 'Bearer ' + key }) },
-        body: JSON.stringify({ org, chat: digest('conversation-active-chat'), phase, messages: history, summaries, complete: phase === 'reply' })
+        body: JSON.stringify({ org, chat: digest('conversation-active-chat'), phase, messages: history, summaries,
+          complete: phase === 'reply', includeEvidence })
       });
       return { status: response.status, data: await response.json() };
     }
@@ -64,6 +65,12 @@ test('conversation digest and reply require authorization and a readable active 
     assert.match(reply.data.draft, /45 минут/u);
     assert.match(reply.data.recommendation, /Акварель\.txt/u);
     assert.equal(reply.data.orderRequested, false);
+
+    const cited = await conversation('reply', {
+      history: messages.slice(1), summaries: [digestResponse.data.summary], includeEvidence: true
+    });
+    assert.equal(cited.status, 200);
+    assert.deepEqual(cited.data.evidence, [{ source: 'Акварель.txt', quote: 'Вводное занятие по акварели длится 45 минут.' }]);
 
     const purchase = await conversation('reply', { history: [
       messages[0], { role: 'buyer', text: 'Берём «Стандарт» на двоих, пришлите ссылку.' }
