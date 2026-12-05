@@ -1,0 +1,21 @@
+{
+  "verifiedAt": "2026-12-05T12:36:05+03:00",
+  "browser": "Chrome for Testing",
+  "extensionVersion": "0.1.4",
+  "client": "Telegram WebA",
+  "api": "https://ukassa-otmetka.vercel.app",
+  "mode": "yookassa-test",
+  "input": "built-in example",
+  "order": "№ 461A0EA8",
+  "amountMinor": 1990,
+  "checkoutHost": "yoomoney.ru",
+  "checkoutTestNoticeVisible": true,
+  "status": "succeeded",
+  "completionVisible": true,
+  "tools": [
+    { "tool": "create_payment", "result": "pending" },
+    { "tool": "get_payment", "result": "pending" },
+    { "tool": "get_payment", "result": "succeeded" },
+    { "tool": "deal_completed", "result": "saved" }
+  ]
+}
