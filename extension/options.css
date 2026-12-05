@@ -135,6 +135,22 @@ body.ot-root[data-scheme=dark] {
   content: '';
 }
 .ot-root .knowledge-view { display: grid; gap: 14px; min-inline-size: 0; }
+.ot-root[data-embedded=true] .settings-tabs { gap: 4px; flex-wrap: wrap; }
+.ot-root[data-embedded=true] .settings-tabs > button { padding-inline: 5px; font-size: .875rem; }
+.ot-root .style-profile {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: .75rem;
+  margin: 0;
+  padding: .75rem;
+  border-radius: .75rem;
+  background: var(--settings-fill);
+}
+.ot-root .style-profile dt, .ot-root #style-form .muted { color: var(--settings-muted); font-size: .8125rem; }
+.ot-root .style-profile dd { margin: 0; font-size: .875rem; }
+.ot-root .style-samples { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; resize: block; font: inherit; }
+.ot-root .style-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ot-root #style-status:empty { display: none; }
 .ot-root .file-drop {
   display: grid;
   gap: 6px;

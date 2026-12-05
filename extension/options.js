@@ -111,6 +111,10 @@ function showAccount(data) {
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
     restoreUploadReport();
+    el('style-samples').value = '';
+    el('style-samples').removeAttribute('aria-invalid');
+    el('style-status').textContent = '';
+    showWritingStyle(null);
     selectKnowledgeTab('files');
     el('upload-hint').textContent = demo ? demoUploadHint : uploadHint;
     void loadKnowledge();
@@ -422,7 +426,7 @@ function updateUploadMode() {
     (replacing ? ' Выберите один файл для новой версии.' : ' Выбранные файлы загружаются сразу.');
 }
 
-const knowledgeTabs = ['files', 'context'];
+const knowledgeTabs = ['files', 'context', 'style'];
 
 function selectKnowledgeTab(selected) {
   for (const name of knowledgeTabs) {
@@ -436,8 +440,12 @@ function selectKnowledgeTab(selected) {
 
 for (const name of knowledgeTabs) el(name + '-tab').addEventListener('click', () => selectKnowledgeTab(name));
 el('knowledge-tabs').addEventListener('keydown', (event) => {
-  const selected = event.key === 'Home' ? 'files' : event.key === 'End' ? 'context'
-    : ['ArrowLeft', 'ArrowRight'].includes(event.key) ? knowledgeTabs.find((name) => el(name + '-tab') !== event.target) : null;
+  const tabs = knowledgeTabs.filter((name) => !el(name + '-tab').hidden);
+  const current = tabs.findIndex((name) => el(name + '-tab') === event.target);
+  if (current < 0) return;
+  const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+  const selected = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1)
+    : direction ? tabs[(current + direction + tabs.length) % tabs.length] : null;
   if (!selected) return;
   event.preventDefault();
   selectKnowledgeTab(selected);
@@ -495,6 +503,47 @@ function showContext(context) {
     : 'Загрузите файл с читаемым текстом. Контекст появится автоматически.';
 }
 
+const styleTraits = {
+  tone: ['Тон', { neutral: 'Нейтральный', warm: 'Доброжелательный', formal: 'Деловой', direct: 'Прямой' }],
+  address: ['Обращение', { neutral: 'Без прямого обращения', formal: 'На «вы»', informal: 'На «ты»' }],
+  length: ['Длина ответа', { short: 'Короткая', medium: 'Средняя', detailed: 'Подробная' }],
+  rhythm: ['Предложения', { 'short-sentences': 'Короткие', mixed: 'Разной длины', extended: 'Развёрнутые' }],
+  format: ['Оформление', { plain: 'Сплошной текст', paragraphs: 'Абзацы', bullets: 'Список' }],
+  emoji: ['Эмодзи', { none: 'Нет', light: 'Иногда' }]
+};
+
+function updateStyleActions() {
+  const disabled = knowledgeBusy || !!closingSettings || el('style-tab').hidden;
+  el('style-generate').disabled = disabled;
+  el('style-reset').disabled = disabled || !profile?.writingStyle;
+}
+
+function showWritingStyle(data) {
+  const available = embedded && data?.registered && Object.hasOwn(data, 'writingStyle');
+  const style = available ? data.writingStyle : null;
+  el('style-tab').hidden = !available;
+  if (!available && !el('style-view').hidden) selectKnowledgeTab('files');
+  el('style-mode').textContent = style ? 'Применяется сохранённый стиль магазина.' : 'Используется стандартный стиль.';
+  el('style-reset-hint').hidden = !style;
+  const summary = el('style-profile');
+  summary.hidden = !style;
+  summary.replaceChildren();
+  if (style) {
+    const traits = Object.entries(styleTraits).map(([field, [label, labels]]) => [label, labels[style[field]]]);
+    if (style.phrases.length) traits.push(['Обороты', style.phrases.join(' · ')]);
+    for (const [label, value] of traits) {
+      const trait = document.createElement('div');
+      const title = document.createElement('dt');
+      const detail = document.createElement('dd');
+      title.textContent = label;
+      detail.textContent = value;
+      trait.append(title, detail);
+      summary.append(trait);
+    }
+  }
+  updateStyleActions();
+}
+
 function restoreUploadReport() {
   const batch = currentUploadBatch();
   if (batch) {
@@ -540,6 +589,7 @@ function showKnowledge(data) {
   el('auto-draft').disabled = !data.ready;
   el('auto-pay').disabled = !data.ready || !data.autoDraft;
   showContext(data.context);
+  showWritingStyle(data);
   const sources = data.sources || [];
   const files = data.files || [];
   const presentRows = Array.from(el('knowledge-files').querySelectorAll('[data-source]'));
@@ -606,6 +656,45 @@ el('download-context').addEventListener('click', () => {
   const markdown = profile?.context?.markdown;
   if (markdown) downloadFile(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), 'context.md');
 });
+function updateShopStyle(action) {
+  if (!embedded || el('style-tab').hidden || knowledgeBusy || closingSettings) return;
+  const input = el('style-samples');
+  const original = input.value;
+  const samples = original.trim();
+  const creating = action === 'generate';
+  const status = el('style-status');
+  if (creating && !samples) {
+    status.textContent = 'Вставьте хотя бы одно своё сообщение.';
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return;
+  }
+  input.removeAttribute('aria-invalid');
+  const message = creating ? 'Создаём стиль магазина…' : 'Возвращаем стандартный стиль…';
+  status.textContent = message;
+  void runKnowledge(message, async (org, _progress, isCurrent) => {
+    try {
+      const result = await knowledge('/style', creating ? { action, samples } : { action }, org);
+      if (isCurrent()) {
+        if (input.value === original) input.value = '';
+        status.textContent = creating ? 'Стиль сохранён для этого магазина.' : 'Стандартный стиль восстановлен.';
+      }
+      return result;
+    } catch (error) {
+      if (isCurrent()) status.textContent = error.message;
+      throw error;
+    }
+  });
+}
+el('style-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  updateShopStyle('generate');
+});
+el('style-reset').addEventListener('click', () => updateShopStyle('reset'));
+el('style-samples').addEventListener('input', (event) => {
+  event.currentTarget.removeAttribute('aria-invalid');
+  if (!knowledgeBusy) el('style-status').textContent = '';
+});
 el('replace-options').addEventListener('toggle', () => {
   const select = el('replace-source');
   if (!el('replace-options').open && select.value) {
@@ -646,6 +735,7 @@ function setKnowledgeBusy(busy) {
   el('register-button').disabled = busy;
   el('knowledge-files').inert = busy;
   el('automation').inert = busy;
+  updateStyleActions();
   updateUploadMode();
 }
 
@@ -876,6 +966,7 @@ function finishSettingsClose() {
   closingSettings = undefined;
   if (interruptedUpload) {
     el('settings-view').inert = false;
+    updateStyleActions();
     updateUploadMode();
   }
   tellParent(interruptedUpload ? 'close-blocked' : 'close-ready');

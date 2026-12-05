@@ -3,7 +3,7 @@
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
   '/api/attachment', '/api/conversation', '/api/outreach', '/api/telegram/history', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
-  '/api/knowledge/settings', '/api/knowledge/index', '/api/knowledge/guide', '/api/knowledge/manage', '/api/knowledge/download']);
+  '/api/knowledge/settings', '/api/knowledge/style', '/api/knowledge/index', '/api/knowledge/guide', '/api/knowledge/manage', '/api/knowledge/download']);
 const chatModels = new Set(['/api/conversation', '/api/analyze', '/api/attachment', '/api/outreach', '/api/telegram/history']);
 const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link',
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
@@ -73,7 +73,7 @@ async function api(path, body, suppliedKey) {
       headers: { authorization: 'Bearer ' + key, ...(!get && { 'content-type': 'application/json' }),
         ...(replayable && { 'Idempotency-Key': autoKey || crypto.randomUUID() }) },
       signal: AbortSignal.timeout(chatModels.has(path) || ['/api/knowledge/guide', '/api/knowledge/index',
-        '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
+        '/api/knowledge/file', '/api/knowledge/style'].includes(path) ? 100_000 : 35_000),
       ...(!get && { body: JSON.stringify(body) })
     });
     const data = await response.json();
@@ -262,7 +262,7 @@ async function handle(message, sender) {
       if (message.path === '/api/analyze' || message.path === '/api/attachment') body = { ...body, knowledgeRequired: true };
     }
     const result = await api(message.path, body);
-    if (options && result.data && (['/api/knowledge/settings', '/api/knowledge/register', '/api/knowledge/manage',
+    if (options && result.data && (['/api/knowledge/settings', '/api/knowledge/style', '/api/knowledge/register', '/api/knowledge/manage',
       '/api/knowledge/index'].includes(message.path) || (message.path === '/api/knowledge/file' && result.data.complete))) {
       void sessionChanged({ scope: 'knowledge', org: body?.org });
     }

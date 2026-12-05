@@ -63,6 +63,7 @@
           <div class="settings-tabs" id="knowledge-tabs" role="tablist" aria-label="База магазина">
             <button type="button" role="tab" aria-selected="true" aria-controls="files-view" id="files-tab">Файлы</button>
             <button type="button" role="tab" aria-selected="false" aria-controls="context-view" id="context-tab" tabindex="-1">Контекст модели</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="style-view" id="style-tab" tabindex="-1" hidden>Стиль ответа</button>
           </div>
           <div class="knowledge-view" id="files-view" role="tabpanel" aria-labelledby="files-tab">
             <form id="upload-facts">
@@ -92,6 +93,23 @@
               <button type="button" class="action" id="download-context" disabled>Скачать .md</button>
             </div>
             <article id="context-markdown" aria-label="Текст контекста" tabindex="0" hidden></article>
+          </div>
+          <div class="knowledge-view" id="style-view" role="tabpanel" aria-labelledby="style-tab" hidden>
+            <h3>Right Like Me</h3>
+            <p class="muted" id="style-mode">Используется стандартный стиль.</p>
+            <dl class="style-profile" id="style-profile" aria-label="Стиль ответов магазина" hidden></dl>
+            <form id="style-form">
+              <label for="style-samples">Ваши сообщения</label>
+              <p class="muted" id="style-help">Вставьте свои реплики из разных диалогов без цитат. Сохранится описание стиля.</p>
+              <textarea class="field style-samples" id="style-samples" rows="7" maxlength="60000" autocomplete="off"
+                spellcheck="false" aria-describedby="style-help style-status" required></textarea>
+              <div class="style-actions">
+                <button class="action primary" id="style-generate" type="submit">Создать стиль</button>
+                <button class="action" id="style-reset" type="button" aria-describedby="style-reset-hint" disabled>Сбросить</button>
+              </div>
+              <p class="muted" id="style-reset-hint">Сброс вернёт стандартный стиль для этого магазина.</p>
+              <p id="style-status" role="status" aria-live="polite"></p>
+            </form>
           </div>
           <details class="automation-settings" id="automation-details" hidden>
             <summary>Автоматизация</summary>
