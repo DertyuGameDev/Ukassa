@@ -1,101 +1,9 @@
-import { crc32, inflateRawSync } from 'node:zlib';
-
-const archiveLimit = 8_000_000;
-const entryLimit = 256;
-const partLimit = 1_000_000;
+import { decodeXmlText as decode, documentPackage } from './document-package.mjs';
 const sharedStringLimit = 20_000;
 const excerptLimit = 4800;
 const rowLimit = 80;
 const columnLimit = 48;
-const localSignature = 0x04034b50;
-const centralSignature = 0x02014b50;
-const endSignature = 0x06054b50;
-
-function zipDirectory(bytes) {
-  if (bytes.length < 22 || bytes.readUInt32LE(0) !== localSignature) return null;
-  const searchStart = Math.max(0, bytes.length - 22 - 65535);
-  for (let end = bytes.length - 22; end >= searchStart; end--) {
-    if (bytes.readUInt32LE(end) !== endSignature || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length) continue;
-    const count = bytes.readUInt16LE(end + 10);
-    const start = bytes.readUInt32LE(end + 16);
-    if (bytes.readUInt32LE(end + 4) !== 0 || bytes.readUInt16LE(end + 8) !== count || !count || count > entryLimit ||
-        start + bytes.readUInt32LE(end + 12) !== end) return null;
-    const entries = new Map();
-    let position = start;
-    for (let index = 0; index < count; index++) {
-      if (position + 46 > end || bytes.readUInt32LE(position) !== centralSignature) return null;
-      const nameStart = position + 46;
-      const nameEnd = nameStart + bytes.readUInt16LE(position + 28);
-      const next = nameEnd + bytes.readUInt16LE(position + 30) + bytes.readUInt16LE(position + 32);
-      if (next > end || bytes.readUInt16LE(position + 34) !== 0) return null;
-      const name = bytes.toString('utf8', nameStart, nameEnd);
-      if (!name || entries.has(name)) return null;
-      entries.set(name, { flags: bytes.readUInt16LE(position + 8), method: bytes.readUInt16LE(position + 10),
-        checksum: bytes.readUInt32LE(position + 16), compressed: bytes.readUInt32LE(position + 20),
-        size: bytes.readUInt32LE(position + 24), offset: bytes.readUInt32LE(position + 42) });
-      position = next;
-    }
-    return position === end ? { start, entries } : null;
-  }
-  return null;
-}
-
-function xmlText(bytes) {
-  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
-    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-  const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-  const directives = /<!--|<\?|<!/gu;
-  const parts = [];
-  let start = 0;
-  for (let match = directives.exec(text); match; match = directives.exec(text)) {
-    // Drop comments and processing instructions. Never expand XML declarations or entities.
-    if (match[0] === '<!') return '';
-    const terminator = match[0] === '<!--' ? '-->' : '?>';
-    const end = text.indexOf(terminator, directives.lastIndex);
-    if (end < 0) return '';
-    parts.push(text.slice(start, match.index));
-    start = end + terminator.length;
-    directives.lastIndex = start;
-  }
-  parts.push(text.slice(start));
-  return parts.join('');
-}
-
-function packageParts(bytes, directory) {
-  let remaining = 3 * partLimit;
-  return (name) => {
-    const part = directory.entries.get(name);
-    if (!part || !part.size || part.size > partLimit || part.size > remaining || (part.flags & 0x2041) ||
-        ![0, 8].includes(part.method) || part.offset + 30 > directory.start ||
-        bytes.readUInt32LE(part.offset) !== localSignature || bytes.readUInt16LE(part.offset + 6) !== part.flags ||
-        bytes.readUInt16LE(part.offset + 8) !== part.method) return '';
-    const nameStart = part.offset + 30;
-    const nameEnd = nameStart + bytes.readUInt16LE(part.offset + 26);
-    const begin = nameEnd + bytes.readUInt16LE(part.offset + 28);
-    if (begin + part.compressed > directory.start || bytes.toString('utf8', nameStart, nameEnd) !== name) return '';
-    if (part.method === 0 && part.compressed !== part.size) return '';
-    remaining -= part.size;
-    try {
-      const compressed = bytes.subarray(begin, begin + part.compressed);
-      const data = part.method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: part.size });
-      return data.length === part.size && crc32(data) === part.checksum ? xmlText(data) : '';
-    } catch {
-      return '';
-    }
-  };
-}
-
-const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-
-function decode(text) {
-  return text.replace(/&(amp|lt|gt|quot|apos|#(?:\d{1,7}|x[\da-fA-F]{1,6}));/gu, (original, entity) => {
-    if (Object.hasOwn(entities, entity)) return entities[entity];
-    const hex = entity[1] === 'x';
-    const point = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
-    return point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : original;
-  });
-}
-
+export const worksheetTitlePrefix = 'Лист XLSX: ';
 const prefix = '(?:[A-Za-z_][\\w.-]*:)?';
 const attributesPattern = String.raw`((?:[^<>"']|"[^"<]*"|'[^'<]*')*)`;
 
@@ -175,7 +83,7 @@ function parseRow(markup, strings) {
   return row;
 }
 
-function worksheetTsv(xml, strings) {
+function worksheetTsv(xml, strings, limit) {
   const rows = [];
   let columns = 0;
   for (const entry of elements(body(xml, 'sheetData'), 'row')) {
@@ -189,7 +97,7 @@ function worksheetTsv(xml, strings) {
     if (rows.length >= rowLimit) break;
   }
   const result = [];
-  let available = excerptLimit;
+  let available = limit;
   for (const row of rows) {
     row.length = columns;
     const line = row.map((value) => value.startsWith('"') ? '"' + value.replaceAll('"', '""') + '"' : value).join('\t');
@@ -197,17 +105,16 @@ function worksheetTsv(xml, strings) {
     result.push(line);
     available -= line.length + 1;
   }
-  return result.join('\n');
+  return { text: result.join('\n'), truncated: result.length < rows.length || rows.length === rowLimit };
 }
 
-export function xlsxSource(bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length > archiveLimit) return '';
-  const directory = zipDirectory(bytes);
-  if (!directory) return '';
-  const readPart = packageParts(bytes, directory);
+function workbookSources(bytes, limit) {
+  const bundle = documentPackage(bytes);
+  if (!bundle) return [];
+  const { read: readPart } = bundle;
   const workbook = readPart('xl/workbook.xml');
   const relationships = readPart('xl/_rels/workbook.xml.rels');
-  if (!workbook || !relationships) return '';
+  if (!workbook || !relationships) return [];
   const sheets = new Map();
   let stringsFile = '';
   for (const entry of elements(relationships, 'Relationship')) {
@@ -215,10 +122,10 @@ export function xlsxSource(bytes) {
     if (!Id || !Type || !Target || (TargetMode && TargetMode !== 'Internal')) continue;
     const path = partPath(Target);
     if (Type.endsWith('/worksheet') && worksheetPath.test(path)) {
-      if (sheets.has(Id)) return '';
+      if (sheets.has(Id)) return [];
       sheets.set(Id, path);
     } else if (Type.endsWith('/sharedStrings') && stringsPath.test(path)) {
-      if (stringsFile) return '';
+      if (stringsFile) return [];
       stringsFile = path;
     }
   }
@@ -229,7 +136,7 @@ export function xlsxSource(bytes) {
       if (strings.length === sharedStringLimit) break;
     }
   }
-  let singleRow = '';
+  const found = [];
   for (const entry of elements(workbook, 'sheet')) {
     const fields = attributes(entry.attributes);
     if (!fields.name || scaffolding.test(fields.name) || (fields.state && fields.state !== 'visible')) continue;
@@ -237,9 +144,37 @@ export function xlsxSource(bytes) {
     if (!relation) continue;
     const path = sheets.get(fields[relation]);
     if (!path) continue;
-    const tsv = worksheetTsv(readPart(path), strings);
-    if (tsv.includes('\n')) return tsv;
-    singleRow ||= tsv;
+    const xml = readPart(path);
+    const table = worksheetTsv(xml, strings, limit);
+    if (table.text || table.truncated || !xml) {
+      found.push({ ...table, title: fields.name.replace(/\s+/gu, ' ').slice(0, 100), truncated: table.truncated || !xml });
+    }
   }
-  return singleRow;
+  return found;
+}
+
+export function xlsxSource(bytes) {
+  const tabs = workbookSources(bytes, excerptLimit);
+  return (tabs.find(({ text }) => text.includes('\n')) || tabs.find(({ text }) => text))?.text || '';
+}
+
+export function xlsxDocumentSource(bytes, limit) {
+  const tabs = workbookSources(bytes, limit);
+  const readable = tabs.filter(({ text }) => text);
+  let truncated = tabs.some((sheet) => sheet.truncated);
+  if (readable.length < 2) return { text: readable[0]?.text || '', truncated };
+  let available = limit;
+  const blocks = [];
+  for (const [index, sheet] of readable.entries()) {
+    const heading = worksheetTitlePrefix + sheet.title + '\n';
+    const target = Math.floor(available / (readable.length - index));
+    const end = sheet.text.length + heading.length + 2 <= target ? sheet.text.length :
+      sheet.text.lastIndexOf('\n', target - heading.length - 2);
+    if (end < sheet.text.length) truncated = true;
+    if (end < 0 || target <= heading.length + 2) continue;
+    const block = heading + sheet.text.slice(0, end);
+    blocks.push(block);
+    available -= block.length + 2;
+  }
+  return { text: blocks.join('\n\n'), truncated };
 }

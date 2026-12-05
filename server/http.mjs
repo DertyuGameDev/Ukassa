@@ -355,7 +355,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
         ...(settings.demoProfile && { profile: { provider: 'demo', name: actor.name } }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
           id, name: settings.orgs.get(id).name, role: member.role,
-          ...((settings.mode === 'live' || settings.demoProfile) && { shopId: settings.orgs.get(id).storeRef }),
+          ...((settings.mode === 'live' || settings.demoProfile || (!external && member.role === 'admin')) &&
+            { shopId: settings.orgs.get(id).storeRef }),
           ...(actor.permissions && { permissions: actor.permissions })
         }))
       });
@@ -405,21 +406,24 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
       const sources = readableSources(org, question, !isDigest, previousContext);
       const batch = { messages, summaries, complete };
+      const contextMarkdown = isDigest ? undefined : knowledge.context(org)?.markdown;
       const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch)
-        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources }));
+        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources, contextMarkdown }));
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
       }
       if (isDigest) return json(res, result);
       const { evidence, callOpening, ...reply } = result;
-      return json(res, input.includeEvidence ? { ...reply, callOpening,
-        evidence: conversationEvidence(sources, evidence), checks: conversationChecks(sources, batch) } : reply);
+      if (!input.includeEvidence) return json(res, reply);
+      const verifiedEvidence = conversationEvidence(sources, evidence);
+      return json(res, { ...reply, callOpening, evidence: verifiedEvidence, checks: conversationChecks(sources, batch, verifiedEvidence) });
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);
       const { revision } = knowledge.status(org);
       const activeSources = knowledge.sources(org, '', true);
-      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence));
+      const contextMarkdown = knowledge.context(org)?.markdown;
+      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, contextMarkdown));
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
       }
@@ -460,7 +464,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const guide = !attachment && knowledge.current(org)?.guide;
       const result = await assistantTask(settings.model, attachment ? 'attachment' : 'history',
         attachment ? input.attachment : { messages:input.messages,
-          sources:knowledge.sources(org, input.messages.at(-1).text), ...(guide && { guide }) });
+          sources:knowledge.sources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org)?.markdown,
+          ...(guide && { guide }) });
       return json(res, result);
     }
     if (path === '/api/setup') {

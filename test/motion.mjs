@@ -44,8 +44,12 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       assert(bounds && bounds.x >= 0 && bounds.y >= 0);
       assert(bounds.x + bounds.width <= width && bounds.y + bounds.height <= height);
       assert(bounds.width <= maxWidth, 'Panel exceeds its compact width');
-      const backdrop = await panel.evaluate((element) => getComputedStyle(element).backdropFilter);
-      assert.match(backdrop, /blur\(/u);
+      const { backdrop, background } = await panel.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { backdrop: style.backdropFilter, background: style.backgroundColor };
+      });
+      assert.equal(backdrop, 'none');
+      assert.match(background, /^rgb\(/u);
     };
     const checkScroll = async () => {
       const result = await panel.locator('.scroll').evaluate((element) => {

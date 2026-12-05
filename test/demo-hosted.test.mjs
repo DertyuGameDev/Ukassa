@@ -7,6 +7,7 @@ import { createDemoHandler } from '../server/demo-hosted.mjs';
 
 test('Demo login creates isolated fixture sessions and completes a simulated checkout', async () => {
   const safariOrigin = 'safari-web-extension://ab111111-2222-4333-8444-555555555555';
+  const reloadedSafari = 'safari-web-extension://CB222222-3333-4444-8555-666666666666';
   const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture',
     APP_ALLOWED_ORIGINS: safariOrigin.replace('ab', 'AB') });
   const states = new Map();
@@ -55,8 +56,24 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     assert.equal(safariLogin.status, 200);
     assert.equal(safariLogin.headers.get('access-control-allow-origin'), safariOrigin);
     const first = await safariLogin.json();
-    const second = await json(vercelRoute('/api/v1/demo/login'), {});
+    const reloadedLogin = await call(vercelRoute('/api/v1/demo/login'), {}, undefined, reloadedSafari);
+    assert.equal(reloadedLogin.status, 200);
+    assert.equal(reloadedLogin.headers.get('access-control-allow-origin'), reloadedSafari);
+    const second = await reloadedLogin.json();
     assert.notEqual(first.token, second.token);
+    const preflight = await fetch(origin + vercelRoute('/api/v1/session'), { method: 'OPTIONS', headers: {
+      origin: reloadedSafari, 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization'
+    } });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), reloadedSafari);
+    const reloadedSession = await call('/api/v1/session', undefined, second.token, reloadedSafari);
+    assert.equal(reloadedSession.status, 200);
+    assert.equal(reloadedSession.headers.get('access-control-allow-origin'), reloadedSafari);
+    assert.equal((await reloadedSession.json()).profile.provider, 'demo');
+    const unrecognizedOrigin = await call('/api/demo/login', {}, undefined, 'https://other.example');
+    assert.equal(unrecognizedOrigin.status, 403);
+    const regularKey = await call('/api/v1/session', undefined, 'staff-token', reloadedSafari);
+    assert.equal(regularKey.status, 404); // Only the regular hosted handler can process this request.
     const session = await json('/api/v1/session', undefined, first.token);
     assert.equal(session.mode, 'fixture');
     const { id: org } = session.organizations[0];

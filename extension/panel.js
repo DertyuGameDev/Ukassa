@@ -33,56 +33,73 @@
         </div>
         <span class="mode-badge" id="mode"></span>
       </div>
+      <div class="workspace-tabs" id="workspace-tabs" role="tablist" aria-label="Рабочая область" hidden>
+        <button type="button" class="workspace-tab" role="tab" id="tab-reply" aria-controls="reply-view" aria-selected="true">Ответ</button>
+        <button type="button" class="workspace-tab" role="tab" id="tab-sources" aria-controls="sources-view" aria-selected="false" tabindex="-1">Источники<span class="tab-count" id="verification-count"></span></button>
+        <button type="button" class="workspace-tab" role="tab" id="tab-payment" aria-controls="payment-view" aria-selected="false" tabindex="-1" hidden>Оплата</button>
+      </div>
       <div class="scroll">
         <p class="error" id="error" role="alert" hidden></p>
         <div class="panel-content">
           <div id="knowledge-gate" class="knowledge-gate" hidden>
-            <div class="knowledge-gate-copy"><strong id="knowledge-gate-title"></strong><p id="knowledge-gate-hint" role="status"></p></div>
+            <h2 id="knowledge-gate-title"></h2><p id="knowledge-gate-hint" role="status"></p>
             <button type="button" class="action primary" id="knowledge-action" hidden>Войти</button>
           </div>
-          <section class="section" id="suggestion" aria-labelledby="suggestion-title" hidden>
-            <div class="response-header row-between">
+          <div class="workspace-view" id="reply-view" role="tabpanel" aria-labelledby="tab-reply" hidden>
+            <section id="suggestion" aria-labelledby="suggestion-title">
+              <span class="conversation-status" id="conversation-status"></span>
               <h2 id="suggestion-title">Ответ клиенту</h2>
-              <span class="tiny conversation-status" id="conversation-status"></span>
-            </div>
-            <p class="factcheck-question" id="factcheck-question" hidden></p>
-            <div class="reply-versions" id="reply-versions" role="group" aria-label="Варианты ответа" hidden>
-              <button type="button" class="reply-version" id="reply-main" aria-controls="suggestion-draft" aria-pressed="true">Обычный</button>
-              <button type="button" class="reply-version" id="reply-facts" aria-controls="suggestion-draft" aria-pressed="false">По пунктам</button>
-            </div>
-            <p class="suggestion-draft" id="suggestion-draft" dir="auto" hidden></p>
-            <p class="response-hint" id="suggestion-next" role="status" hidden></p>
-            <div class="row" id="draft-actions" hidden>
-              <button type="button" class="action primary" id="send-draft">Отправить в Telegram</button>
-              <button type="button" class="action" id="insert" title="Вставить ответ в поле ввода для редактирования">Вставить черновик</button>
-              <button type="button" class="action" id="copy">Копировать</button>
-            </div>
-            <details class="factcheck" id="factcheck" hidden>
-              <summary><span>Проверка по базе</span><span class="verification-count" id="verification-count"></span></summary>
+              <blockquote class="factcheck-question" id="factcheck-question" hidden></blockquote>
+              <div class="compose" id="compose" hidden>
+                <div class="compose-head">
+                  <label for="suggestion-draft">Черновик</label>
+                  <div class="reply-versions" id="reply-versions" role="group" aria-label="Формат ответа" hidden>
+                    <button type="button" class="reply-version" id="reply-main" aria-controls="suggestion-draft" aria-pressed="true">Обычный</button>
+                    <button type="button" class="reply-version" id="reply-facts" aria-controls="suggestion-draft" aria-pressed="false">По пунктам</button>
+                  </div>
+                </div>
+                <textarea class="suggestion-draft" id="suggestion-draft" dir="auto" rows="4"></textarea>
+              </div>
+              <p class="response-hint" id="suggestion-next" role="status" hidden></p>
+              <button type="button" class="payment-nudge" id="payment-nudge" hidden><span>Оформить оплату</span><strong id="requested-amount"></strong></button>
+              <details class="trace" id="outreach-call" hidden>
+                <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
+              </details>
+            </section>
+          </div>
+          <div class="workspace-view" id="sources-view" role="tabpanel" aria-labelledby="tab-sources" hidden>
+            <section id="factcheck" aria-labelledby="sources-heading">
+              <h2 id="sources-heading">Проверка по базе</h2>
               <ul id="verified-sources" class="verified-sources"></ul>
               <p class="muted" id="factcheck-empty" hidden></p>
-            </details>
-            <details class="trace" id="outreach-call" hidden>
-              <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
-            </details>
-          </section>
-          <section class="section" id="deal" aria-labelledby="order-heading" hidden>
-            <div class="row-between"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
-            <ul id="facts" class="facts"></ul>
-            <p class="settled-total" id="settled-total" hidden></p>
-            <div id="conflict" class="conflict" hidden></div>
-            <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
-            <p id="next" class="muted" hidden></p>
-            <div class="row" id="payment-actions" hidden>
-              <button type="button" class="action" id="check">Проверить статус</button>
-              <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
-            </div>
-            <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
-          </section>
-          <label class="order-choice" id="order-choice" hidden><span class="muted">Заказ в этом чате</span><select id="order" class="field"></select></label>
+              <button type="button" class="action" id="open-knowledge">Открыть базу магазина</button>
+            </section>
+          </div>
+          <div class="workspace-view" id="payment-view" role="tabpanel" aria-labelledby="tab-payment" hidden>
+            <label class="order-choice" id="order-choice" hidden><span class="muted">Заказ в этом чате</span><select id="order" class="field"></select></label>
+            <section id="deal" aria-labelledby="order-heading" hidden>
+              <div class="payment-heading"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p><p class="settled-total" id="settled-total"></p></div>
+              <ul id="facts" class="facts"></ul>
+              <div id="conflict" class="conflict" hidden></div>
+              <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
+              <p id="next" class="muted" hidden></p>
+              <div class="row" id="payment-actions" hidden>
+                <button type="button" class="action" id="check">Проверить статус</button>
+                <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
+              </div>
+              <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
+            </section>
+          </div>
         </div>
       </div>
       <div class="notice" id="notice" role="status" hidden></div>
+      <footer class="draft-actions" id="draft-actions" hidden>
+        <button type="button" class="action primary" id="send-draft">Отправить в Telegram</button>
+        <div class="draft-tools">
+          <button type="button" class="action" id="insert">Вставить в чат</button>
+          <button type="button" class="action" id="copy">Копировать</button>
+        </div>
+      </footer>
       <footer class="confirmation" id="confirmation" hidden>
         <strong id="total" class="amount"></strong>
         <button type="button" class="primary action" id="confirm">Подтвердить</button>
@@ -97,8 +114,9 @@
   const panel = get('panel');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
-    card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: ''
+    card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: '', view: 'reply'
   };
+  const views = ['reply', 'sources', 'payment'];
   const problems = {
     mcp_auth: 'Сверьте токен тестового магазина.', mcp_timeout: 'Ответ MCP задержался.',
     tool_schema: 'Схема инструмента изменилась.', payment_mismatch: 'Данные платежа расходятся с заказом.',
@@ -121,6 +139,8 @@
   let selecting = false;
   let sendingDraft = false;
   let factsVersionFor = null;
+  let editedDraftKey;
+  const draftEdits = new Map();
   let lastDispatch;
   let lastSync = 0;
   let epochOfSession = 0;
@@ -215,9 +235,15 @@
     return [...new Set(confirmed.map(({ label, quote }) => `${label === 'Покрытие' ? 'Что входит' : label} — ${quote}`))].join('\n');
   }
 
+  function draftVariant() {
+    return factsVersionFor === state.suggestion && factsVersion(state.suggestion) ? 'facts' : 'main';
+  }
+
   function draftText() {
     const suggestion = state.suggestion;
-    return (factsVersionFor === suggestion && factsVersion(suggestion)) || baseDraft();
+    const variant = draftVariant();
+    const original = variant === 'facts' ? factsVersion(suggestion) : baseDraft();
+    return original && editedDraftKey === draftKey() ? (draftEdits.get(variant) ?? original) : original;
   }
 
   function draftKey() {
@@ -232,48 +258,50 @@
   function renderEvidence(summary, result) {
     const checks = Array.isArray(result?.checks) ? result.checks : [];
     const sources = Array.isArray(result?.evidence) ? result.evidence : [];
-    const names = sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
+    const additional = sources.filter(({ source, quote }) => !checks.some((check) => check.source === source && check.quote === quote));
+    const names = checks.length || sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
     const question = summary?.question || '';
-    const empty = !!result && !(checks.length || sources.length || names.length) &&
-      (question.includes('?') || !!result.draft);
-    const confirmedCount = checks.length ? checks.filter(({ status }) => status === 'confirmed').length : sources.length;
-    visible('factcheck', !!(checks.length || sources.length || names.length || empty));
-    write('verification-count', checks.length && confirmedCount !== checks.length
-      ? confirmedCount + ' из ' + checks.length
-      : confirmedCount ? String(confirmedCount) : '');
+    const empty = !(checks.length || sources.length || names.length);
+    const confirmedCount = checks.filter(({ status }) => status === 'confirmed').length + additional.length;
+    const total = checks.length + additional.length;
+    write('verification-count', checks.length && confirmedCount !== total
+      ? confirmedCount + ' из ' + total
+      : confirmedCount ? String(confirmedCount) : names.length ? String(names.length) : '');
     visible('factcheck-question', !!question);
     write('factcheck-question', question);
     visible('factcheck-empty', empty);
-    write('factcheck-empty', empty ? 'В активных файлах нет подтверждённых сведений по этой теме.' : '');
-    updateChildren('verified-sources', [checks, sources, names], () => checks.length
-      ? checks.map(({ label, status, source, quote }) => {
+    write('factcheck-empty', result ? 'В активных файлах нет подтверждённых сведений по этому вопросу.'
+      : 'Здесь появятся цитаты, когда Watson.ai сверит вопрос с базой.');
+    updateChildren('verified-sources', [checks, additional, names], () => [
+      ...checks.map(({ label, status, source, quote }) => {
         const row = textElement('li');
         row.dataset.status = status;
         row.append(textElement('strong', label));
         if (status === 'confirmed') row.append(textElement('q', quote), textElement('span', source, 'tiny'));
         else row.append(textElement('span', 'Подтверждение в базе не найдено.', 'muted'));
         return row;
-      }) : [
-        ...sources.map(({ source, quote }) => {
-          const row = textElement('li');
-          row.dataset.status = 'confirmed';
-          row.append(textElement('strong', source), textElement('q', quote));
-          return row;
-        }),
-        ...names.map((source) => textElement('li', source))
-      ]);
+      }),
+      ...additional.map(({ source, quote }) => {
+        const row = textElement('li');
+        row.dataset.status = 'confirmed';
+        row.append(textElement('q', quote), textElement('span', source, 'tiny'));
+        return row;
+      }),
+      ...names.map((source) => textElement('li', source))
+    ]);
   }
 
   function renderDeal() {
     const card = state.card;
     visible('deal', !!card);
     const mayConfirm = eligible(state.knowledge) && !!card?.approval && Number(card.approval.split('.')[0]) >= Date.now() && checkoutAllowed();
-    visible('confirmation', mayConfirm);
+    visible('confirmation', mayConfirm && state.view === 'payment');
+    visible('payment-nudge', mayConfirm && !!state.suggestion?.orderRequested);
     if (!card) return;
     const { payment, snapshot } = card;
     write('total', rub(snapshot.amountMinor));
-    visible('settled-total', !mayConfirm);
-    write('settled-total', 'Итого ' + rub(snapshot.amountMinor));
+    write('settled-total', rub(snapshot.amountMinor));
+    write('requested-amount', rub(snapshot.amountMinor));
     updateChildren('facts', snapshot.items, () => factRows(snapshot.items));
     visible('conflict', snapshot.conflicts.length);
     updateChildren('conflict', snapshot.conflicts, () => snapshot.conflicts.map(({ messageId, amountMinor, scope, expected }) =>
@@ -301,6 +329,20 @@
       [time(event.at), event.tool, event.result, event.ms === null ? null : event.ms + ' мс', event.reason].filter(Boolean).join(' · '))));
   }
 
+  function showWorkspace(active) {
+    const hasOrders = !!state.card || !!state.orders.length;
+    if (state.view === 'payment' && !hasOrders) state.view = 'reply';
+    visible('workspace-tabs', active);
+    visible('tab-payment', hasOrders);
+    for (const view of views) {
+      const selected = view === state.view;
+      const button = get('tab-' + view);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      visible(view + '-view', active && selected);
+    }
+  }
+
   function render() {
     const { session, frame, knowledge, suggestion } = state;
     const orgs = session?.organizations || [];
@@ -310,10 +352,16 @@
     const connected = signedIn && !!state.org;
     const summary = ready && suggestion;
     const result = summary?.phase === 'ready' ? summary : null;
-    const draft = ready ? draftText() : '';
+    const key = draftKey();
+    if (editedDraftKey !== key) {
+      draftEdits.clear();
+      editedDraftKey = key;
+    }
+    const hasDraft = ready && !!baseDraft();
+    const draft = hasDraft ? draftText() : '';
     visible('session-context', signedIn);
     replaceOptions(get('org'), orgs.map(({ id, name, shopId }) =>
-      [id, shopId && session.profile?.provider !== 'demo' ? name + ' · ' + shopId : name]), state.org);
+      [id, shopId && session.mode === 'live' ? name + ' · ' + shopId : name]), state.org);
     get('org').disabled = selecting || orgs.length <= 1;
     write('mode', session?.mode === 'fixture' ? 'Демо' : 'Тест ЮKassa');
     visible('knowledge-gate', gate);
@@ -325,22 +373,23 @@
     write('knowledge-gate-hint', gateHint);
     visible('knowledge-action', !connected || !!(frame && knowledge && !ready));
     write('knowledge-action', connected ? 'Настроить' : 'Войти');
-    visible('suggestion', !!(frame && ready));
-    write('suggestion-title', summary?.first ? 'Первое сообщение' : draft ? 'Ответ клиенту' : 'Разбор переписки');
+    showWorkspace(!!(frame && ready));
+    write('suggestion-title', summary?.first ? 'Первое сообщение' : hasDraft ? 'Ответ клиенту' : 'Разбор переписки');
     let status = 'Ждём сообщения';
     if (summary?.phase === 'reading') status = summary.count ? `Читаем историю · ${numberOfMessages.format(summary.count)}` : 'Читаем историю…';
     if (summary?.phase === 'model') status = summary.first ? 'Готовим первое сообщение…' : 'Сверяем с базой…';
     if (summary?.phase === 'ready') status = summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
     if (summary?.phase === 'failed') status = 'Сверка недоступна';
     write('conversation-status', status);
-    const hasVersions = !!(draft && factsVersion(result));
+    const hasVersions = !!(hasDraft && factsVersion(result));
     const selectedFacts = hasVersions && factsVersionFor === result;
     visible('reply-versions', hasVersions);
     get('reply-main').setAttribute('aria-pressed', String(!selectedFacts));
     get('reply-facts').setAttribute('aria-pressed', String(selectedFacts));
-    visible('suggestion-draft', !!draft);
-    write('suggestion-draft', draft);
-    get('send-draft').disabled = sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
+    visible('compose', hasDraft);
+    const editor = get('suggestion-draft');
+    if (editor.value !== draft) editor.value = draft;
+    get('send-draft').disabled = !draft.trim() || sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
       !!running || lastDispatch === draftKey();
     const recommendation = result?.recommendation;
     const hasConfirmedFact = result?.checks?.some(({ status }) => status === 'confirmed') || result?.evidence?.length;
@@ -348,8 +397,9 @@
     visible('suggestion-next', !!recommendation && !repeatsFactcheck);
     write('suggestion-next', recommendation || '');
     renderEvidence(summary, result);
-    visible('draft-actions', !!draft);
-    get('insert').disabled = !frame?.composer || !checkoutAllowed() || !!state.busy;
+    visible('draft-actions', hasDraft && state.view === 'reply');
+    get('insert').disabled = !draft.trim() || !frame?.composer || !checkoutAllowed() || !!state.busy;
+    get('copy').disabled = !draft.trim();
     visible('outreach-call', !!result?.callOpening);
     write('call-opening', result?.callOpening || '');
     visible('order-choice', state.orders.length > 1 || (state.orders.length === 1 && !state.card));
@@ -368,7 +418,7 @@
     pausedRead = null;
     state.epoch++;
     Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, telegramHistory: false,
-      selection: '', error: '', busy: '', message: '' });
+      selection: '', error: '', busy: '', message: '', view: 'reply' });
     if (!keepFrame) state.frame = null;
     lastSync = 0;
   }
@@ -914,9 +964,26 @@
     }
   }
 
-  for (const id of ['settings', 'knowledge-action']) get(id).addEventListener('click', (event) => {
+  for (const id of ['settings', 'knowledge-action', 'open-knowledge']) get(id).addEventListener('click', (event) => {
     if (!globalThis.watsonTelegramSettings?.open(event.currentTarget)) void rpc({ kind: 'openOptions' });
   });
+  function selectView(view) {
+    state.view = view;
+    render();
+    get('tab-' + view).focus();
+    get(view + '-view').closest('.scroll').scrollTop = 0;
+  }
+  for (const view of views) get('tab-' + view).addEventListener('click', () => selectView(view));
+  get('workspace-tabs').addEventListener('keydown', (event) => {
+    const available = views.filter((view) => !get('tab-' + view).hidden);
+    const position = available.indexOf(state.view);
+    const next = { ArrowLeft: (position + available.length - 1) % available.length,
+      ArrowRight: (position + 1) % available.length, Home: 0, End: available.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectView(available[next]);
+  });
+  get('payment-nudge').addEventListener('click', () => selectView('payment'));
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
   panel.addEventListener('keydown', (event) => {
@@ -948,13 +1015,18 @@
   get('check').addEventListener('click', () => void payment('check'));
   get('reply-main').addEventListener('click', () => { factsVersionFor = null; render(); });
   get('reply-facts').addEventListener('click', () => { factsVersionFor = state.suggestion; render(); });
+  get('suggestion-draft').addEventListener('input', (event) => {
+    if (editedDraftKey !== draftKey()) return;
+    draftEdits.set(draftVariant(), event.currentTarget.value);
+    render();
+  });
   get('send-draft').addEventListener('click', async (event) => {
     if (!event.isTrusted || sendingDraft || running || state.busy || !checkoutAllowed()) return;
     const { epoch, frame } = state;
-    const draft = draftText();
+    const draft = draftText().trim();
     const key = draftKey();
     if (!draft || !frame?.composer || !eligible(state.knowledge) || lastDispatch === key) return;
-    const current = () => state.opened && stillHere(epoch, frame) && eligible(state.knowledge) && key === draftKey();
+    const current = () => state.opened && stillHere(epoch, frame) && eligible(state.knowledge) && key === draftKey() && draft === draftText().trim();
     sendingDraft = true;
     render();
     try {
@@ -969,7 +1041,7 @@
     }
   });
   get('copy').addEventListener('click', async () => {
-    const draft = draftText();
+    const draft = draftText().trim();
     if (!draft || !eligible(state.knowledge)) return;
     try {
       await navigator.clipboard.writeText(draft);
@@ -982,9 +1054,9 @@
   });
   get('insert').addEventListener('click', async () => {
     const { epoch, frame } = state;
-    const draft = draftText();
+    const draft = draftText().trim();
     if (!draft || !frame || !eligible(state.knowledge) || !(await rpc({ kind: 'active', href: location.href }))?.data ||
-        !stillHere(epoch, frame) || draft !== draftText()) return;
+        !stillHere(epoch, frame) || draft !== draftText().trim()) return;
     state.message = adapter.insert(frame, draft) || 'Ответ готов в поле ввода.';
     render();
   });

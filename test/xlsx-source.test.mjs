@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { xlsxSource } from '../server/xlsx-source.mjs';
+import { xlsxDocumentSource, xlsxSource } from '../server/xlsx-source.mjs';
+import { portableDocumentText } from '../server/document-text.mjs';
+import { salesEvidence } from '../server/sales-evidence.mjs';
 
 function zip(parts) {
   const contents = [];
@@ -103,4 +105,33 @@ test('bounds extracted XML and writes only complete rows within the TSV limit', 
   assert(rows.length > 1 && rows.length < 11);
   assert(rows.slice(1).every((row) => row.endsWith('\t' + sample)));
   assert(excerpt.length <= 4800);
+});
+
+test('workbook context contains each visible business sheet and retains source quotes', () => {
+  const rows = (program, price) => sheet([
+    inline('A1', 'Продукт') + inline('B1', 'Цена'), inline('A2', program) + inline('B2', price)
+  ]);
+  const bytes = workbook([
+    { name: 'Основное', target: 'worksheets/first.xml', xml: rows('Групповой урок', '600 ₽') },
+    { name: 'Дополнительное', target: 'worksheets/second.xml', xml: rows('Индивидуальный урок', '1 800 ₽') },
+    { name: 'Тесты', target: 'worksheets/test.xml', xml: rows('Эталон для теста', '9 999 ₽') }
+  ]);
+  const extracted = xlsxDocumentSource(bytes, 6000);
+  assert.equal(extracted.truncated, false);
+  assert.match(extracted.text, /Лист XLSX: Основное[\s\S]*600 ₽/u);
+  assert.match(extracted.text, /Лист XLSX: Дополнительное[\s\S]*1 800 ₽/u);
+  assert.doesNotMatch(extracted.text, /9 999 ₽/u);
+  const facts = salesEvidence([{ name: 'Прайс.xlsx', excerpt: extracted.text }]);
+  assert(facts.some(({ quote }) => quote === '1 800 ₽'));
+});
+
+test('portable Office parsing reads text without macOS utilities', async () => {
+  const documents = {
+    docx: [['word/document.xml', '<w:document><w:p><w:r><w:t>Программа &amp; язык.</w:t></w:r></w:p></w:document>']],
+    odt: [['content.xml', '<office:document><office:text><text:p>Программа &amp; язык.</text:p></office:text></office:document>']],
+    pptx: [['ppt/slides/slide2.xml', '<p:sld><a:p><a:r><a:t>Программа &amp; язык.</a:t></a:r></a:p></p:sld>']]
+  };
+  for (const [format, parts] of Object.entries(documents)) {
+    assert.deepEqual(await portableDocumentText(format, zip(parts), 400), { text: 'Программа & язык.', truncated: false });
+  }
 });

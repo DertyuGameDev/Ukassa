@@ -10,9 +10,11 @@ const call = async (message) => await authorized ? send(message) : denied;
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
 const demoFileBytes = 8_000_000;
-const uploadHint = 'До 48 МБ на файл. Читаемые документы попадут в поиск по базе.';
-const demoUploadHint = 'До 8 МБ на файл, 24 МБ и 100 версий на демо-базу. В лимит входят старые версии и корзина.';
+const formats = 'TXT, Markdown, PDF с текстом, таблицы и офисные документы.';
+const uploadHint = formats + ' До 48 МБ на файл.';
+const demoUploadHint = formats + ' До 8 МБ на файл и 24 МБ на демо-базу вместе со старыми версиями.';
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+const sourcePlural = new Intl.PluralRules('ru');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let account;
 let accountRevision = 0;
@@ -79,13 +81,13 @@ function showAccount(data) {
   el('identity').textContent = data ? data.name + (demo ? '' : data.mode === 'fixture' ? ' · Тестовый стенд' : ' · ЮKassa') : '';
   el('shop-choice').hidden = !data?.organizations.length;
   const choices = data?.organizations.map(({ name, id, shopId }) => new Option(
-    shopId && !demo ? name + ' · Shop ID ' + shopId : name, id)) || [];
+    shopId && data.mode === 'live' ? name + ' · Shop ID ' + shopId : name, id)) || [];
   el('org').replaceChildren(...choices);
   el('org').value = shop?.id || '';
   el('setup').hidden = demo || shop?.role !== 'admin';
-  el('knowledge-settings').hidden = shop?.role !== 'admin' || (data?.mode !== 'live' && !demo);
-  el('knowledge-index').hidden = demo;
-  el('automation').hidden = demo;
+  el('knowledge-settings').hidden = shop?.role !== 'admin' || (data?.mode !== 'live' && !demo && !OT_CONFIG.telegramDemo);
+  el('options-title').textContent = el('knowledge-settings').hidden ? (data ? 'Подключение магазина' : 'Подключение') : 'База магазина';
+  el('automation-details').hidden = data?.mode !== 'live';
   el('register-button').textContent = demo ? 'Создать демо-базу' : 'Создать базу магазина';
   showDemo();
   showOAuth();
@@ -94,6 +96,7 @@ function showAccount(data) {
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
     clearUploadReport();
+    selectKnowledgeTab('files');
     el('upload-hint').textContent = demo ? demoUploadHint : uploadHint;
     void loadKnowledge();
   }
@@ -327,7 +330,7 @@ function versionLabel(version, isActive) {
   const parts = [version.name];
   if (isActive) parts.push('активная версия');
   if (version.received < version.size) parts.push('загрузка не завершена');
-  else parts.push(version.indexed ? 'доступна для поиска' : 'сохранена');
+  else parts.push(version.indexed ? 'текст извлечён' : 'текст не извлечён');
   if (Number.isFinite(+stamp)) parts.push(dateFormat.format(stamp));
   return parts.join(' · ');
 }
@@ -335,11 +338,17 @@ function versionLabel(version, isActive) {
 function sourceRow(source) {
   const row = document.createElement('li');
   row.dataset.source = source.id;
-  const title = document.createElement('h3');
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  const title = document.createElement('span');
+  title.className = 'source-name';
   title.textContent = source.name;
-  const status = document.createElement('p');
-  status.className = 'tiny';
-  status.textContent = source.deleted ? 'Удалён' : source.enabled ? 'Включён' : 'Отключён';
+  const status = document.createElement('span');
+  const activeVersion = source.versions.find(({ id }) => id === source.activeId);
+  status.className = 'source-status';
+  status.dataset.ready = String(!source.deleted && source.enabled && !!activeVersion?.indexed);
+  status.textContent = source.deleted ? 'В корзине' : !source.enabled ? 'Отключён' : activeVersion?.indexed ? 'В контексте'
+    : activeVersion?.received === activeVersion?.size && !!activeVersion ? 'Без текста' : 'Не загружен';
   const actions = document.createElement('div');
   actions.className = 'source-actions';
   const versionSelect = document.createElement('select');
@@ -354,22 +363,30 @@ function sourceRow(source) {
   const activate = sourceButton('Сделать активной', () => manage('activate', versionSelect.value));
   const download = sourceButton('Скачать', () => void runKnowledge('Готовим файл…', (org) =>
     downloadVersion(selectedVersion(), org), { completeMessage: 'Файл передан браузеру.' }));
+  const extract = sourceButton('Извлечь текст', () => void runKnowledge('Извлекаем текст…', async (org) => {
+    const result = await knowledge('/index', { id: versionSelect.value }, org);
+    if (!result.indexed) throw new Error('В файле не удалось извлечь текст. Он сохранён, но в контекст не входит.');
+    return knowledge('', {}, org);
+  }, { focusSource: source.id }));
   function showVersionActions() {
     const version = selectedVersion();
     const complete = version && version.received === version.size;
     activate.disabled = source.deleted || !complete || version.id === source.activeId;
     download.disabled = !complete;
+    extract.hidden = source.deleted || !complete || version.indexed;
   }
   versionSelect.addEventListener('change', showVersionActions);
   showVersionActions();
   if (source.deleted) actions.append(sourceButton('Восстановить', () => manage('restore')));
   else actions.append(activate, sourceButton(source.enabled ? 'Отключить' : 'Включить',
     () => manage(source.enabled ? 'disable' : 'enable')), sourceButton('Удалить', () => manage('delete')));
-  actions.append(download);
+  actions.append(extract, download);
   const content = document.createElement('div');
   content.className = 'source-content';
   content.append(versionSelect, actions);
-  row.append(title, status, content);
+  summary.append(title, status);
+  details.append(summary, content);
+  row.append(details);
   return row;
 }
 
@@ -377,10 +394,48 @@ function updateUploadMode() {
   const replacing = !!el('replace-source').value;
   const fileInput = el('facts-files');
   if (fileInput.multiple === replacing) fileInput.multiple = !replacing;
+  const files = Array.from(fileInput.files);
+  el('file-picker').classList.toggle('primary', !files.length);
+  el('file-selection').textContent = files.length > 1 ? 'Выбрано файлов: ' + files.length : files[0]?.name || '';
+  el('upload-button').hidden = el('upload-button').disabled = files.length === 0;
   el('upload-button').textContent = uploadBatch?.items.some(({ state }) => state === 'error') ? 'Повторить незагруженные'
     : replacing ? 'Загрузить новую версию' : 'Загрузить файлы';
   el('upload-hint').textContent = (demoAccount() ? demoUploadHint : uploadHint) +
     (replacing ? ' Для пакетной загрузки выберите «Новый источник».' : '');
+}
+
+const knowledgeTabs = ['files', 'context'];
+
+function selectKnowledgeTab(selected) {
+  for (const name of knowledgeTabs) {
+    const active = name === selected;
+    const tab = el(name + '-tab');
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    el(name + '-view').hidden = !active;
+  }
+}
+
+for (const name of knowledgeTabs) el(name + '-tab').addEventListener('click', () => selectKnowledgeTab(name));
+el('knowledge-tabs').addEventListener('keydown', (event) => {
+  const selected = event.key === 'Home' ? 'files' : event.key === 'End' ? 'context'
+    : ['ArrowLeft', 'ArrowRight'].includes(event.key) ? knowledgeTabs.find((name) => el(name + '-tab') !== event.target) : null;
+  if (!selected) return;
+  event.preventDefault();
+  selectKnowledgeTab(selected);
+  el(selected + '-tab').focus();
+});
+
+function showContext(context) {
+  const markdown = context?.markdown || '';
+  const preview = el('context-markdown');
+  preview.textContent = markdown;
+  preview.hidden = !markdown;
+  el('download-context').disabled = !markdown;
+  const fileLabel = { one: 'файл', few: 'файла', many: 'файлов' }[sourcePlural.select(context?.sourceCount || 0)];
+  el('context-status').textContent = markdown ?
+    `${context.sourceCount} ${fileLabel} в базе. ${context.truncated ? 'Часть текста сокращена для модели.' : 'Обновляется при изменении файлов.'}`
+    : 'Загрузите файл с читаемым текстом. Контекст появится автоматически.';
 }
 
 function clearUploadReport() {
@@ -421,17 +476,18 @@ function showKnowledge(data) {
   el('auto-pay').checked = data.autoPay;
   el('auto-draft').disabled = !data.ready;
   el('auto-pay').disabled = !data.ready || !data.autoDraft;
-  el('knowledge-guide').textContent = data.guide || 'Указатель появится после обработки читаемых документов.';
+  showContext(data.context);
   const sources = data.sources || [];
   const files = data.files || [];
-  el('compile-guide').disabled = !(data.sources ? sources.some((source) => source.enabled && !source.deleted &&
-    source.versions.some((version) => version.id === source.activeId && version.indexed))
-    : files.some((file) => file.indexed));
+  const expanded = new Set(Array.from(el('knowledge-files').querySelectorAll('details[open]'), (row) => row.parentElement.dataset.source));
   el('knowledge-files').replaceChildren(...(data.sources ? sources.map(sourceRow) : files.map((file) => {
     const row = document.createElement('li');
     row.textContent = versionLabel(file, false);
     return row;
   })));
+  for (const row of el('knowledge-files').children) {
+    if (expanded.has(row.dataset.source)) row.querySelector('details').open = true;
+  }
   const select = el('replace-source');
   const current = select.value;
   const replaceable = sources.filter(({ deleted }) => !deleted);
@@ -450,6 +506,7 @@ async function loadKnowledge() {
   const revision = ++knowledgeRevision;
   const org = selectedShop()?.id;
   profile = null;
+  showContext(null);
   el('register-shop').hidden = true;
   el('knowledge-account').hidden = true;
   if (!org || el('knowledge-settings').hidden) return;
@@ -479,14 +536,33 @@ el('automation').addEventListener('submit', (event) => {
     autoDraft: el('auto-draft').checked, autoPay: el('auto-pay').checked
   }, org));
 });
-el('compile-guide').addEventListener('click', () => {
-  void runKnowledge('Обновляем указатель…', (org) => knowledge('/guide', {}, org));
+el('download-context').addEventListener('click', () => {
+  const markdown = profile?.context?.markdown;
+  if (markdown) downloadFile(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), 'context.md');
 });
 el('replace-source').addEventListener('change', () => {
   el('facts-files').value = '';
   clearUploadReport();
 });
 el('facts-files').addEventListener('change', clearUploadReport);
+const dropZone = el('file-drop');
+dropZone.addEventListener('dragover', (event) => {
+  if (!knowledgeBusy && event.dataTransfer?.types.includes('Files')) {
+    event.preventDefault();
+    dropZone.dataset.dragging = '';
+  }
+});
+dropZone.addEventListener('dragleave', (event) => {
+  if (!event.relatedTarget || !dropZone.contains(event.relatedTarget)) delete dropZone.dataset.dragging;
+});
+dropZone.addEventListener('drop', (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  delete dropZone.dataset.dragging;
+  if (knowledgeBusy || !event.dataTransfer.files.length) return;
+  el('facts-files').files = event.dataTransfer.files;
+  clearUploadReport();
+});
 
 async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
   const scope = knowledgeScope();
@@ -510,7 +586,11 @@ async function runKnowledge(message, run, { focusSource, completeMessage } = {})
     fieldset.disabled = false;
     fieldset.removeAttribute('aria-busy');
     if (focusSource && isCurrent() && document.activeElement === document.body) {
-      fieldset.querySelector('[data-source="' + CSS.escape(focusSource) + '"] select')?.focus();
+      const source = fieldset.querySelector('[data-source="' + CSS.escape(focusSource) + '"] details');
+      if (source) {
+        source.open = true;
+        source.querySelector('select').focus();
+      }
     }
   }
 }
@@ -528,9 +608,13 @@ async function downloadVersion(version, org) {
     chunks.push(chunk);
     offset = part.received;
   }
+  downloadFile(new Blob(chunks, { type: 'application/octet-stream' }), version.name);
+}
+
+function downloadFile(blob, name) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob(chunks, { type: 'application/octet-stream' }));
-  link.download = version.name;
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
   link.click();
   const url = link.href;
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -599,7 +683,6 @@ el('upload-facts').addEventListener('submit', (event) => {
   batch.waitedForRateLimit = false;
   showUploadReport(batch);
   void runKnowledge('Загружаем файлы…', async (org, progress, isCurrent) => {
-    const savedIds = new Set();
     for (const item of batch.items) {
       if (!isCurrent()) return;
       if (item.state === 'saved' || item.state === 'skipped') continue;
@@ -621,7 +704,6 @@ el('upload-facts').addEventListener('submit', (event) => {
         }
         item.state = 'saved';
         item.message = 'Сохранён.';
-        savedIds.add(meta.id);
       } catch (error) {
         item.state = 'error';
         item.message = (item.offset ? 'Загрузка прервана на ' + Math.floor(100 * item.offset / file.size) + '%. '
@@ -648,9 +730,6 @@ el('upload-facts').addEventListener('submit', (event) => {
       if (version) item.message = version.indexed ? 'Сохранён и доступен для поиска.' : 'Сохранён. Текст для поиска не извлечён.';
     }
     showUploadReport(batch);
-    if (!demo && isCurrent() && versions.some((version) => version.indexed && savedIds.has(version.id))) {
-      return knowledge('/guide', {}, org).catch(() => state);
-    }
     return state;
   });
 });

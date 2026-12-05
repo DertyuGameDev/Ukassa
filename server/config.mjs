@@ -75,13 +75,17 @@ function assertDistinct(records, field) {
 
 const safariExtensionOrigin = /^safari-web-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+export function isSafariExtensionOrigin(value) {
+  return safariExtensionOrigin.test(value);
+}
+
 export function browserOriginKey(value) {
-  return safariExtensionOrigin.test(value) ? value.toLowerCase() : value;
+  return isSafariExtensionOrigin(value) ? value.toLowerCase() : value;
 }
 
 function exactBrowserOrigin(value) {
   if (/^chrome-extension:\/\/[a-p]{32}$/.test(value)) return true;
-  if (safariExtensionOrigin.test(value)) return true;
+  if (isSafariExtensionOrigin(value)) return true;
   const parsed = URL.parse(value);
   return parsed?.protocol === 'https:' && parsed.origin === value;
 }

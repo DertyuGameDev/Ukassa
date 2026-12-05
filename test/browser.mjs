@@ -16,6 +16,7 @@ const suggestion = panel.locator('#suggestion-draft');
 const sendDraft = panel.getByRole('button', { name: 'Отправить в Telegram', exact: true });
 const composer = page.locator('#editable-message-text');
 const ask = (name) => panel.getByRole('button', { name });
+const tab = (name) => panel.getByRole('tab', { name });
 const shot = (name) => page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' });
 const step = (text) => { stage.push(text); console.log('✓ ' + text); };
 const hold = () => record ? page.waitForTimeout(1400) : Promise.resolve();
@@ -25,9 +26,11 @@ async function add(choice) {
   await page.getByRole('button', { name: 'Добавить в чат' }).click();
 }
 async function inspectPayment(text) {
+  await tab('Оплата').click();
   await panel.locator('#payment').filter({ hasText: text }).waitFor({ timeout: 60_000 });
 }
 async function inspectHistory(count) {
+  await tab('Ответ').click();
   await panel.locator('#conversation-status').filter({ hasText: 'Прочитано · ' + count }).waitFor({ timeout: 60_000 });
 }
 
@@ -72,23 +75,26 @@ try {
 
   await inspectHistory(2);
   await suggestion.waitFor();
-  assert.ok((await suggestion.textContent()).trim());
+  assert.ok((await suggestion.inputValue()).trim());
   await panel.locator('#copy').waitFor();
   assert(await panel.locator('#copy').isEnabled());
   assert.equal(await composer.innerText(), '');
   assert.equal(await ask('Разобрать сообщение').count(), 0);
-  await ask(/Подтвердить 3\s?980/u).waitFor({ timeout: 60_000 });
+  const paymentNudge = ask(/Оформить оплату/u);
+  await paymentNudge.waitFor({ timeout: 60_000 });
   assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
   await shot('01-proposal-light');
   step('Вход, активная база, автоматическая подсказка и заказ на 3 980 ₽');
   await hold();
 
+  await paymentNudge.click();
   await ask(/Подтвердить 3\s?980/u).click();
   await inspectPayment('Платёж ожидается');
-  const link = panel.getByRole('link', { name: 'Открыть оплату' });
+  const link = panel.locator('#open-payment');
   const originalUrl = await link.getAttribute('href');
   assert.match(originalUrl, /fixture-kurs/);
   const originalOrder = app.store.get('SELECT id, version FROM orders');
+  await tab('Ответ').click();
   await composer.fill('Набранный вручную черновик');
   await suggestion.click();
   assert.equal(await composer.innerText(), 'Набранный вручную черновик');
@@ -97,9 +103,11 @@ try {
   await panel.locator('#notice').filter({ hasText: 'В поле уже есть черновик' }).waitFor();
   assert.equal(await composer.innerText(), 'Набранный вручную черновик');
   await composer.fill('');
+  await suggestion.fill((await suggestion.inputValue()) + ' Буду на связи.');
   await sendDraft.click();
   const sent = page.locator('.Message.own').filter({ hasText: 'Ссылка на оплату' });
   await sent.waitFor();
+  assert.match(await sent.textContent(), /Буду на связи\./u);
   assert.equal(await sent.count(), 1);
   assert.equal(await composer.innerText(), '');
   assert(await sendDraft.isDisabled());
@@ -127,28 +135,33 @@ try {
   const factcheck = panel.locator('#factcheck');
   assert.equal(await panel.locator('#factcheck-question').textContent(), question);
   assert.equal(await factcheck.locator('#verified-sources').isVisible(), false);
-  await factcheck.locator('summary').click();
+  await tab('Ответ').press('ArrowRight');
+  assert.equal(await tab(/Источники/u).getAttribute('aria-selected'), 'true');
   await factcheck.locator('#verified-sources').waitFor();
   assert.match(await factcheck.locator('#verified-sources').textContent(), /две встречи с преподавателем/u);
-  assert.match(await suggestion.textContent(), /две встречи с преподавателем/u);
-  const originalDraft = await suggestion.textContent();
+  await shot('07-context-sources');
+  await tab('Ответ').click();
+  assert.match(await suggestion.inputValue(), /две встречи с преподавателем/u);
+  const originalDraft = await suggestion.inputValue();
+  await suggestion.fill(originalDraft + ' Могу помочь подобрать время.');
   const sentBeforePreview = await page.locator('.Message.own').count();
   await ask('По пунктам').click();
-  assert.match(await suggestion.textContent(), /Цена — .*1990 ₽/u);
+  assert.match(await suggestion.inputValue(), /Цена — .*1990 ₽/u);
   assert.equal(await page.locator('.Message.own').count(), sentBeforePreview);
   assert.equal(await composer.innerText(), '');
   await ask('Обычный').click();
-  assert.equal(await suggestion.textContent(), originalDraft);
-  assert.doesNotMatch(await suggestion.textContent(), /Ссылка на оплату/u);
+  assert.equal(await suggestion.inputValue(), originalDraft + ' Могу помочь подобрать время.');
+  assert.doesNotMatch(await suggestion.inputValue(), /Ссылка на оплату/u);
+  await shot('08-answer-editor');
   assert.equal(await link.getAttribute('href'), originalUrl);
   step('Фактчек новой входящей реплики показывает содержание тарифа рядом с черновиком');
 
   await page.evaluate(() => window.append('buyer', 'Нет, спасибо'));
   await inspectHistory(7);
-  await inspectPayment('Платёж ожидается');
   assert.equal(await suggestion.isVisible(), false);
   assert.equal(await panel.locator('#draft-actions').isVisible(), false);
   assert.equal(await composer.innerText(), '');
+  await inspectPayment('Платёж ожидается');
   assert.equal(await link.getAttribute('href'), originalUrl);
   step('Отказ скрывает быстрый ответ и сохраняет ссылку ожидающего платежа в карточке');
 
@@ -199,6 +212,7 @@ try {
   step('Тёмная тема и смена пользовательского акцента применяются без перезагрузки');
 
   await page.getByRole('button', { name: /Алексей Иванов/u }).click();
+  await tab('Оплата').click({ timeout: 60_000 });
   await panel.locator('#conflict').filter({ hasText: /1\s?800\s+₽ за место/u }).waitFor({ timeout: 60_000 });
   assert.equal(await composer.innerText(), '');
   assert(await ask(/Подтвердить 3\s?980/u).isDisabled());
@@ -214,6 +228,7 @@ try {
     const business = document.getElementById('otmetka-extension').shadowRoot.getElementById('org');
     return business.value === 'ateliye' && !business.disabled;
   });
+  await tab('Оплата').click({ timeout: 60_000 });
   await ask(/Подтвердить 3\s?300/u).click({ timeout: 60_000 });
   await inspectPayment('Платёж ожидается');
   assert.match(await link.getAttribute('href'), /fixture-ateliye/);

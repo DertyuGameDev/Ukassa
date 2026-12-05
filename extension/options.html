@@ -14,28 +14,33 @@
   <main class="settings-layout" id="settings-view" hidden>
     <header class="bar settings-header">
       <span class="mark" aria-hidden="true"></span>
-      <h1 class="brand">Watson.ai<small>Настройки расширения</small></h1>
+      <span class="brand">Watson.ai</span>
     </header>
-    <p class="muted" id="server"></p>
-    <div id="demo-entry" class="account-actions" hidden>
-      <button class="action primary" id="demo-login" type="button" aria-describedby="demo-hint">Войти в демо</button>
-      <p class="muted" id="demo-hint">Откроется учебный магазин. Оплата проходит в симуляторе.</p>
+    <h1 id="options-title">Подключение</h1>
+    <div class="connection-methods">
+      <section id="demo-entry" class="connection-card" aria-labelledby="demo-title" hidden>
+        <h2 id="demo-title">Учебный магазин</h2>
+        <p class="muted" id="demo-hint">Проверьте ответы и оплату в симуляторе.</p>
+        <button class="action primary" id="demo-login" type="button" aria-describedby="demo-hint">Войти в демо</button>
+      </section>
+      <div id="oauth" class="account-actions" hidden>
+        <button class="action" id="oauth-start" type="button">Войти через ЮKassa</button>
+        <button class="action" id="oauth-copy" type="button" hidden>Скопировать ссылку на вход</button>
+        <button class="action" id="oauth-cancel" type="button" hidden>Отменить вход</button>
+        <p class="muted" id="oauth-status" role="status" aria-live="polite"></p>
+      </div>
+      <form id="login">
+        <label for="key">Ключ сотрудника</label>
+        <div class="key-controls">
+          <input id="key" class="field" type="password" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="hint message" required>
+          <button class="action" type="submit">Войти</button>
+        </div>
+        <p class="muted" id="hint">Ключ выдаёт администратор бизнеса.</p>
+        <label id="access-file-label" hidden>Файл доступа к стенду
+          <input id="access-file" class="field" type="file" accept=".json,application/json" aria-describedby="message">
+        </label>
+      </form>
     </div>
-    <div id="oauth" class="account-actions" hidden>
-      <button class="action primary" id="oauth-start" type="button">Войти через ЮKassa</button>
-      <button class="action" id="oauth-copy" type="button" hidden>Скопировать ссылку на вход</button>
-      <button class="action" id="oauth-cancel" type="button" hidden>Отменить вход</button>
-      <p class="muted" id="oauth-status" role="status" aria-live="polite"></p>
-    </div>
-    <form id="login">
-      <label for="key">Ключ сотрудника</label>
-      <input id="key" class="field" type="password" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="hint message" required>
-      <p class="muted" id="hint">Ключ выдаёт администратор бизнеса. Вход действует до закрытия браузера.</p>
-      <button class="action primary full" type="submit">Войти</button>
-      <label id="access-file-label" hidden>Файл доступа к стенду
-        <input id="access-file" class="field" type="file" accept=".json,application/json" aria-describedby="message">
-      </label>
-    </form>
     <div class="settings-connection">
       <div id="account" class="account-actions" hidden>
         <p id="identity"></p>
@@ -46,45 +51,63 @@
         <select class="field" id="org"></select>
       </div>
     </div>
-    <form id="setup" hidden>
-      <button class="action" type="submit">Проверить каталог и MCP</button>
-      <pre id="result" hidden></pre>
-    </form>
     <section class="knowledge-settings" id="knowledge-settings" aria-labelledby="knowledge-title" hidden>
-      <h2 id="knowledge-title">База магазина</h2>
-      <p class="muted" id="knowledge-status" role="status" aria-live="polite"></p>
+      <h2 class="sr" id="knowledge-title">База магазина</h2>
+      <p id="knowledge-status" role="status" aria-live="polite"></p>
       <fieldset id="knowledge-controls">
         <form id="register-shop" hidden>
           <button class="action primary" id="register-button" type="submit">Создать базу магазина</button>
         </form>
         <div id="knowledge-account" hidden>
-          <form id="upload-facts">
-            <label for="replace-source" id="replace-label" hidden>Куда загрузить</label>
-            <select id="replace-source" class="field" hidden></select>
-            <label for="facts-files">Файлы о компании</label>
-            <input id="facts-files" class="field" type="file" multiple required aria-describedby="upload-hint">
-            <p class="tiny" id="upload-hint">До 48 МБ на файл. Читаемые документы попадут в поиск по базе.</p>
-            <button type="submit" class="action primary" id="upload-button">Загрузить файлы</button>
-            <section id="upload-report" aria-label="Результаты загрузки" hidden>
-              <p class="muted" id="upload-summary" role="status" aria-live="polite"></p>
-              <ul class="facts" id="upload-results"></ul>
-            </section>
-          </form>
-          <ul class="facts knowledge-files" id="knowledge-files" aria-label="Источники базы магазина"></ul>
-          <details class="trace" id="knowledge-index">
-            <summary>Указатель источников</summary>
-            <p id="knowledge-guide" class="draft"></p>
-            <button type="button" class="action" id="compile-guide">Обновить через Codex</button>
+          <div class="settings-tabs" id="knowledge-tabs" role="tablist" aria-label="База магазина">
+            <button type="button" role="tab" aria-selected="true" aria-controls="files-view" id="files-tab">Файлы</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="context-view" id="context-tab" tabindex="-1">Контекст модели</button>
+          </div>
+          <div class="knowledge-view" id="files-view" role="tabpanel" aria-labelledby="files-tab">
+            <form id="upload-facts">
+              <div class="file-drop" id="file-drop">
+                <h3>Добавить файлы</h3>
+                <p class="muted" id="upload-hint"></p>
+                <div class="upload-selection">
+                  <input id="facts-files" class="sr" type="file" multiple required aria-label="Файлы о компании" aria-describedby="upload-hint file-selection">
+                  <label for="facts-files" class="action primary file-picker" id="file-picker">Выбрать файлы</label>
+                  <p class="muted" id="file-selection" role="status"></p>
+                  <button type="submit" class="action primary" id="upload-button" disabled>Загрузить файлы</button>
+                </div>
+              </div>
+              <label for="replace-source" id="replace-label" hidden>Версия источника</label>
+              <select id="replace-source" class="field" hidden></select>
+              <section id="upload-report" aria-label="Результаты загрузки" hidden>
+                <p class="muted" id="upload-summary" role="status" aria-live="polite"></p>
+                <ul class="facts" id="upload-results"></ul>
+              </section>
+            </form>
+            <ul class="facts knowledge-files" id="knowledge-files" aria-label="Источники базы магазина"></ul>
+          </div>
+          <div class="knowledge-view context-view" id="context-view" role="tabpanel" aria-labelledby="context-tab" hidden>
+            <div class="context-heading">
+              <div><h3>context.md</h3><p class="muted" id="context-status"></p></div>
+              <button type="button" class="action" id="download-context" disabled>Скачать .md</button>
+            </div>
+            <pre id="context-markdown" aria-label="Текст контекста" tabindex="0" hidden></pre>
+          </div>
+          <details class="automation-settings" id="automation-details" hidden>
+            <summary>Автоматизация</summary>
+            <form id="automation">
+              <label class="checkrow"><input type="checkbox" id="auto-draft"> Писать черновик в активном чате</label>
+              <label class="checkrow"><input type="checkbox" id="auto-pay"> Создавать ссылку на тестовую оплату при согласии покупателя</label>
+              <button type="submit" class="action">Сохранить</button>
+            </form>
           </details>
-          <form id="automation">
-            <label class="checkrow"><input type="checkbox" id="auto-draft"> Писать черновик в активном чате</label>
-            <label class="checkrow"><input type="checkbox" id="auto-pay"> Создавать ссылку на тестовую оплату при согласии покупателя</label>
-            <button type="submit" class="action">Сохранить</button>
-          </form>
         </div>
       </fieldset>
     </section>
+    <form id="setup" hidden>
+      <button class="action" type="submit">Проверить каталог и MCP</button>
+      <pre id="result" hidden></pre>
+    </form>
     <p id="message" role="status" aria-live="polite"></p>
+    <p class="muted" id="server"></p>
   </main>
   <p class="settings-layout" id="embed-blocked" role="status" hidden>Откройте настройки Watson.ai из меню Telegram.</p>
 </body>
