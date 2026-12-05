@@ -1,0 +1,37 @@
+{
+  "kind": "official_yookassa_test",
+  "verifiedAt": "2026-12-05T09:21:01.094Z",
+  "input": "synthetic",
+  "client": "local_api_v1",
+  "store": "1551431",
+  "model": "codex",
+  "orderRef": "db63bd30",
+  "paymentRef": "32a5ea6d",
+  "version": 1,
+  "amountMinor": 398000,
+  "currency": "RUB",
+  "status": "succeeded",
+  "attemptsForVersion": 1,
+  "repeatedConfirmationReusedPayment": true,
+  "checkout": "official_test_card",
+  "trail": [
+    {
+      "at": "2026-12-05T09:17:33.845Z",
+      "tool": "create_payment",
+      "result": "pending",
+      "ms": 1416
+    },
+    {
+      "at": "2026-12-05T09:17:34.554Z",
+      "tool": "get_payment",
+      "result": "pending",
+      "ms": 699
+    },
+    {
+      "at": "2026-12-05T09:20:21.514Z",
+      "tool": "get_payment",
+      "result": "succeeded",
+      "ms": 2230
+    }
+  ]
+}
