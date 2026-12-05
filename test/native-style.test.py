@@ -22,6 +22,7 @@ NATIVE = Path(__file__).resolve().parents[1] / "extension" / "native"
 sys.path.insert(0, str(NATIVE))
 
 from bratan_style import ENDPOINT, STATE_READY, install_route, scan_events  # noqa: E402
+from install_style_host import host_token_file  # noqa: E402
 
 AUTHOR = 123
 EXTENSION = "a" * 32
@@ -155,6 +156,28 @@ async def native_message(process):
 
 
 class NativeStyleTests(unittest.IsolatedAsyncioTestCase):
+    def test_protected_mac_token_copied_into_private_runtime(self):
+        with tempfile.TemporaryDirectory() as state:
+            home = Path(state)
+            downloads = home / "Downloads"
+            downloads.mkdir()
+            support = home / "Library/Application Support/Watson.ai/NativeHost"
+            support.mkdir(parents=True, mode=0o700)
+            source = downloads / "bratan-style.token"
+            data = b"x" * 43 + b"\n"
+            source.write_bytes(data)
+            source.chmod(0o600)
+            shared = support.parent / "bratan-style.token"
+            shared.write_bytes(data)
+            shared.chmod(0o600)
+            with patch("install_style_host.Path.home", return_value=home), patch("install_style_host.sys.platform", "darwin"):
+                browser_token = host_token_file(source, support)
+                self.assertEqual(host_token_file(shared, support), shared)
+            self.assertEqual(browser_token.parent, support)
+            self.assertEqual(browser_token.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(browser_token.read_bytes(), data)
+            self.assertEqual(source.read_bytes(), data)
+
     async def test_pages_are_chronological_owned_text_without_other_fields(self):
         client = fixture()
         with patch("bratan_style.PAGE_SIZE", 2), patch("bratan_style.REQUEST_INTERVAL", 0):
@@ -213,15 +236,21 @@ class NativeStyleTests(unittest.IsolatedAsyncioTestCase):
             listener = socket.socket()
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
+            host_directory = path / "profile/NativeMessagingHosts"
+            support_directory = path / "runtime"
             install = await asyncio.create_subprocess_exec(
                 sys.executable, "-B", str(NATIVE / "install_style_host.py"),
-                "--host-directory", state, "--token-file", str(path / "token"),
+                "--host-directory", str(host_directory), "--support-directory", str(support_directory),
+                "--token-file", str(path / "token"),
                 "--extension-id", EXTENSION, "--port", str(port),
                 stdout=asyncio.subprocess.PIPE,
             )
             output, _ = await install.communicate()
             self.assertEqual(install.returncode, 0)
-            manifest = json.loads(Path(os.fsdecode(output).strip()).read_text())
+            manifest_path = Path(os.fsdecode(output).strip())
+            self.assertEqual(manifest_path.parent.resolve(), host_directory.resolve())
+            manifest = json.loads(manifest_path.read_text())
+            self.assertTrue(Path(manifest["path"]).is_relative_to(support_directory.resolve()))
             self.assertEqual(manifest["allowed_origins"], ["chrome-extension://" + EXTENSION + "/"])
             token_path = path / "token"
             self.assertEqual(token_path.stat().st_mode & 0o777, 0o600)

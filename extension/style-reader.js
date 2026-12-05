@@ -8,8 +8,20 @@
   const limit = 10_000;
   const bodyLimit = 3_800_000;
   const encoder = new TextEncoder();
-  const disconnected = 'Не удалось подключиться к локальному Bratan. Откройте настройки заново после подключения.';
+  const disconnected = 'Не удалось подключиться к локальному Bratan. Проверьте подключение и повторите сбор.';
+  const nativeErrors = {
+    'Specified native messaging host not found.':
+      'Адаптер Bratan не установлен в этом профиле Chrome. Установите его для Watson.ai и повторите сбор.',
+    'Access to the specified native messaging host is forbidden.':
+      'Адаптер Bratan привязан к другому ID расширения. Зарегистрируйте его с текущим ID Watson.ai.',
+    'Failed to start native messaging host.':
+      'Chrome не смог запустить локальный адаптер Bratan. Проверьте установку адаптера.',
+    'Native host has exited.':
+      'Chrome остановил адаптер Bratan. Переустановите адаптер для этого профиля и повторите сбор.'
+  };
   const errors = {
+    not_configured: 'Локальный адаптер Bratan не настроен. Проверьте его установку и повторите сбор.',
+    unavailable: 'Локальный Bratan недоступен. Запустите Bratan и повторите сбор.',
     session_not_ready: 'Сначала войдите в Telegram через Bratan.',
     busy: 'Bratan уже собирает сообщения. Дождитесь окончания другого сбора.',
     cancelled: 'Сбор сообщений отменён.',
@@ -53,8 +65,8 @@
       }
 
       function disconnect() {
-        void chrome.runtime.lastError;
-        finish(new Error(disconnected));
+        const error = chrome.runtime.lastError?.message;
+        finish(new Error(nativeErrors[error] || disconnected));
       }
 
       function accept(message) {

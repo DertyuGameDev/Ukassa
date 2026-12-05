@@ -52,8 +52,11 @@ try {
   const input = options.getByLabel('Ваши сообщения');
   const status = options.locator('#style-status');
   await options.evaluate((rows) => {
-    chrome.permissions.request = async ({ permissions }) =>
-      permissions.join(',') === 'nativeMessaging' && globalThis.testNativeMode !== 'denied';
+    chrome.permissions.request = async ({ permissions }) => {
+      if (permissions.join(',') !== 'nativeMessaging') throw Error('Wrong native permission');
+      if (globalThis.testNativeMode !== 'denied') return true;
+      return new Promise((resolve) => { globalThis.testResolvePermission = resolve; });
+    };
     const listeners = () => ({
       values: new Set(),
       addListener(listener) { this.values.add(listener); },
@@ -70,6 +73,10 @@ try {
           if (kind !== 'collectStyle' || limit !== 10_000) throw Error('Wrong native request');
           const mode = globalThis.testNativeMode;
           queueMicrotask(() => {
+            if (mode === 'unavailable') {
+              onMessage.emit({ kind: 'error', code: 'unavailable' });
+              return;
+            }
             const count = mode === 'complete' ? rows.length : 100;
             for (let offset = 0; offset < count; offset += 100) {
               const samples = rows.slice(offset, offset + 100);
@@ -85,7 +92,16 @@ try {
   const fromChat = options.getByRole('button', { name: 'Создать из моих сообщений' });
   await options.evaluate(() => { globalThis.testNativeMode = 'denied'; });
   await fromChat.click();
+  await status.filter({ hasText: 'Запрашиваем разрешение Chrome' }).waitFor();
+  assert(await fromChat.isDisabled());
+  await options.evaluate(() => globalThis.testResolvePermission(false));
   await status.filter({ hasText: 'Разрешите Chrome подключиться к локальному Bratan' }).waitFor();
+  assert(await fromChat.isEnabled());
+  assert.equal(requests.length, 0);
+
+  await options.evaluate(() => { globalThis.testNativeMode = 'unavailable'; });
+  await fromChat.click();
+  await status.filter({ hasText: 'Локальный Bratan недоступен. Запустите Bratan и повторите сбор.' }).waitFor();
   assert.equal(requests.length, 0);
 
   await options.evaluate(() => { globalThis.testNativeMode = 'wait'; });

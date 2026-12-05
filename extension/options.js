@@ -25,6 +25,7 @@ const uploadBatches = new Map();
 let uploadingBatch;
 let closingSettings;
 let styleCollection;
+let stylePermissionPending = false;
 let demoEnabled = false;
 let oauthEnabled = false;
 let oauthPending = false;
@@ -519,7 +520,7 @@ const styleTraits = {
 
 function updateStyleActions() {
   const disabled = knowledgeBusy || !!closingSettings || el('style-tab').hidden;
-  el('style-from-chat').disabled = disabled;
+  el('style-from-chat').disabled = disabled || stylePermissionPending;
   el('style-cancel').hidden = !styleCollection;
   el('style-generate').disabled = disabled;
   el('style-reset').disabled = disabled || !profile?.writingStyle;
@@ -727,22 +728,35 @@ el('style-form').addEventListener('submit', (event) => {
 });
 el('style-from-chat').addEventListener('click', async (event) => {
   const selected = knowledgeScope();
-  if (!event.isTrusted || !selected || knowledgeBusy || closingSettings) return;
+  if (!event.isTrusted || !selected || knowledgeBusy || closingSettings || stylePermissionPending) return;
   const status = el('style-status');
   if (typeof chrome.permissions?.request !== 'function') {
     status.textContent = 'Для сбора из Telegram откройте Watson.ai в Chrome с подключённым Bratan.';
     return;
   }
-  const granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
+  stylePermissionPending = true;
+  status.textContent = 'Запрашиваем разрешение Chrome на подключение к Bratan…';
+  updateStyleActions();
+  let granted;
+  try {
+    granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] });
+  } catch {
+    granted = null;
+  } finally {
+    stylePermissionPending = false;
+    updateStyleActions();
+  }
   if (!sameKnowledgeScope(selected) || closingSettings) return;
-  if (granted) updateShopStyle('generate', true);
-  else status.textContent = 'Разрешите Chrome подключиться к локальному Bratan, чтобы собрать сообщения.';
+  if (granted === null) status.textContent = 'Chrome не смог запросить доступ к Bratan. Перезагрузите расширение Watson.ai.';
+  else if (!granted) status.textContent = 'Разрешите Chrome подключиться к локальному Bratan, чтобы собрать сообщения.';
+  else if (knowledgeBusy) status.textContent = 'Дождитесь сохранения изменений и повторите сбор.';
+  else updateShopStyle('generate', true);
 });
 el('style-cancel').addEventListener('click', () => styleCollection?.abort());
 el('style-reset').addEventListener('click', () => updateShopStyle('reset'));
 el('style-samples').addEventListener('input', (event) => {
   event.currentTarget.removeAttribute('aria-invalid');
-  if (!knowledgeBusy) el('style-status').textContent = '';
+  if (!knowledgeBusy && !stylePermissionPending) el('style-status').textContent = '';
 });
 el('replace-options').addEventListener('toggle', () => {
   const select = el('replace-source');
