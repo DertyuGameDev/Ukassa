@@ -70,12 +70,33 @@ test('Hosted service persists isolated MCP transactions across handlers and retr
     assert.equal(payment.id, payments[1].data.payment.id);
     const checkout = new URL(payment.url);
     assert.equal(checkout.origin, origin);
+
+    const neighbor = { org: context.org, chat: digest('hosted-neighbor') };
+    const neighborOffer = await call('/api/v1/analyze', { ...analysis, ...neighbor }, { replay: 'analyze2' });
+    assert.equal(neighborOffer.status, 200);
+    const neighborCard = neighborOffer.data.card;
+    assert.notEqual(neighborCard.id, card.id);
+    assert.equal((await call('/api/v1/confirm', { ...confirm, ...neighbor })).status, 404);
+    const neighborConfirmation = await call('/api/v1/confirm', {
+      ...neighbor, orderId: neighborCard.id, approval: neighborCard.approval, version: neighborCard.version
+    }, { replay: 'confirm2' });
+    assert.equal(neighborConfirmation.status, 200);
+    assert.notEqual(neighborConfirmation.data.payment.id, payment.id);
+
     assert.equal((await call(checkout.pathname, new URLSearchParams({ result: 'succeeded' }), { key: '' })).status, 303);
     handler = createHostedHandler(settings, state);
     const checked = (await call('/api/v1/check', { ...context, orderId: card.id })).data;
     assert.equal(checked.status, 'succeeded');
     assert.equal(checked.payment.id, payment.id);
     assert(checked.payment.completion);
+    const neighborStatus = await call('/api/v1/check', { ...neighbor, orderId: neighborCard.id });
+    assert.equal(neighborStatus.data.status, 'pending');
+    assert.equal(neighborStatus.data.payment.id, neighborConfirmation.data.payment.id);
+    const resend = await call('/api/v1/analyze', {
+      ...neighbor, targetId: 'm2', messages: [{ id: 'm2', text: 'Скиньте ссылку ещё раз.' }]
+    });
+    assert.equal(resend.data.action, 'reuse_link');
+    assert.equal(resend.data.card.payment.url, neighborConfirmation.data.payment.url);
     assert.equal((await call('/api/v1/usage?org=kurs')).data.estimatedMinor, 550);
     assert(conflicts >= 1);
   } finally { await promisify(server.close.bind(server))(); }
