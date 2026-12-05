@@ -1,55 +1,192 @@
-body.ot-root { margin: 0; min-height: 100vh; background: var(--surface); }
-#message:empty, #oauth-status:empty { display: none; }
-.ot-root :is(.account-actions, #shop-choice) { display: grid; gap: 8px; }
-.ot-root .account-actions { justify-items: start; }
-.ot-root #demo-entry { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-.knowledge-settings { padding: 14px; border: 1px solid var(--border); border-radius: 15px; background: var(--chrome); }
-.knowledge-settings > * + *, #knowledge-account > * + * { margin-top: 10px; }
-.knowledge-settings fieldset { margin-inline: 0; min-width: 0; padding: 0; border: 0; }
-.knowledge-settings .knowledge-files { overflow-wrap: anywhere; }
-.knowledge-files h3 { font-size: 14px; }
-.knowledge-files .source-content { display: grid; gap: 6px; margin-top: 6px; }
-.knowledge-files .source-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.knowledge-files .action { width: auto; }
-.knowledge-settings .checkrow { font-weight: 500; }
-.knowledge-settings input[type=file] { min-width: 0; }
-
-body.ot-root[data-embedded="true"] {
-  min-height: 100dvh;
-  overflow-x: hidden;
-  background: var(--bg);
-  font-family: ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif;
-}
-.ot-root[data-embedded="true"] .settings-layout {
-  width: auto;
+body.ot-root {
+  --settings-background: #f1f4f9;
+  --settings-card: #ffffff;
+  --settings-field: #f1f3fa;
+  --settings-ink: #171b2c;
+  --settings-muted: #505971;
+  --settings-border: #dee3f0;
+  --settings-action: #132c50;
+  --settings-action-hover: #214572;
+  --settings-action-ink: #ffffff;
+  --settings-violet: #174eae;
+  --settings-wash: #e3edff;
+  --settings-shadow: 0 16px 48px rgb(34 42 100 / 8%);
   margin: 0;
-  padding: 6px clamp(12px, 4vw, 18px) 18px;
+  min-block-size: 100dvh;
+  background: var(--settings-background);
+  font: 15px/1.5 system-ui, sans-serif;
+  color: var(--settings-ink);
+}
+
+body.ot-root[data-scheme="dark"] {
+  --settings-background: #121b2c;
+  --settings-card: #1b2940;
+  --settings-field: #272e46;
+  --settings-ink: #f5f6ff;
+  --settings-muted: #bcc4de;
+  --settings-border: #39425e;
+  --settings-action: #c7d9ff;
+  --settings-action-hover: #dde8ff;
+  --settings-action-ink: #172044;
+  --settings-violet: #c0d5ff;
+  --settings-wash: #24395c;
+  --settings-shadow: 0 16px 48px rgb(0 0 0 / 16%);
+}
+
+.ot-root .settings-layout {
+  --text: var(--settings-ink);
+  --muted: var(--settings-muted);
+  --bg: var(--settings-card);
+  --surface: var(--settings-field);
+  --chrome: var(--settings-card);
+  --outline: var(--settings-border);
+  --border: var(--settings-border);
+  --accent: var(--settings-action);
+  --brand-action: var(--settings-action);
+  --brand-action-hover: var(--settings-action-hover);
+  --brand-on-action: var(--settings-action-ink);
+  --link: var(--settings-action);
+  --shade: var(--settings-action-hover);
+  --press: var(--settings-action-hover);
+  --ink: var(--settings-action-ink);
+  display: grid;
+  gap: 16px;
+  inline-size: min(calc(100% - 32px), 620px);
+  margin: clamp(20px, 6vh, 68px) auto;
+  padding: clamp(16px, 4vw, 28px);
+  border: 1px solid var(--settings-border);
+  border-radius: 24px;
+  background: var(--settings-card);
+  box-shadow: var(--settings-shadow);
+  overflow-wrap: anywhere;
+}
+
+.ot-root .settings-layout > * + * { margin-block-start: 0; }
+.ot-root .settings-layout > .settings-header { gap: 13px; padding: 0; border: 0; }
+.ot-root .settings-header .mark {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 14px;
+  background: var(--settings-wash);
+  color: var(--settings-violet);
+}
+.ot-root .settings-header .mark::after { inline-size: 24px; block-size: 24px; }
+.ot-root .settings-header .brand { display: block; font-size: 24px; font-weight: 780; line-height: 1.14; }
+.ot-root .settings-header .brand small { display: block; margin-top: 3px; font-size: 13px; }
+.ot-root #server { font-size: 13px; }
+.ot-root #message:empty, .ot-root #oauth-status:empty { display: none; }
+.ot-root #message:not(:empty) {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--settings-field);
+  color: var(--settings-ink);
+  font-size: 14px;
+}
+
+.ot-root .settings-layout :is(.account-actions, #shop-choice, form) { display: grid; gap: 8px; min-inline-size: 0; }
+.ot-root .settings-layout .account-actions { justify-items: start; }
+.ot-root .settings-layout :is(.settings-connection, #login, #demo-entry, #oauth, .knowledge-settings) {
+  padding: 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: 18px;
+}
+.ot-root .settings-layout #demo-entry {
+  background: var(--settings-wash);
+  border-color: transparent;
+}
+.ot-root .settings-layout #demo-entry .muted { font-size: 14px; }
+.ot-root .settings-connection { display: grid; gap: 12px; background: var(--settings-field); }
+.ot-root .settings-connection:not(:has(> :not([hidden]))) { display: none; }
+.ot-root .settings-connection #account {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.ot-root #identity { font-weight: 720; }
+.ot-root label[for="org"] { font-size: 13px; color: var(--settings-muted); }
+.ot-root .settings-layout .field {
+  min-block-size: 42px;
+  max-inline-size: 100%;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: var(--settings-field);
+}
+.ot-root .settings-connection .field { background: var(--settings-card); }
+.ot-root .settings-layout .action {
+  min-block-size: 40px;
+  padding: 7px 13px;
+  border-radius: 11px;
+  font-weight: 680;
+}
+.ot-root .settings-layout .action:not(.primary):hover:not(:disabled) { background: var(--settings-field); }
+.ot-root .settings-layout .action.primary { min-block-size: 44px; }
+.ot-root .settings-layout :is(#hint, #oauth-status) { font-size: 13px; }
+
+.ot-root .knowledge-settings { background: var(--settings-card); }
+.ot-root .knowledge-settings h2 { font-size: 17px; font-weight: 750; }
+.ot-root .knowledge-settings #knowledge-status { font-size: 14px; }
+.ot-root .knowledge-settings > * + *, .ot-root #knowledge-account > * + * { margin-top: 12px; }
+.ot-root .knowledge-settings fieldset { margin-inline: 0; min-inline-size: 0; padding: 0; border: 0; }
+.ot-root .knowledge-settings .knowledge-files:not(:empty) { display: grid; gap: 8px; }
+.ot-root .knowledge-files > li {
+  padding: 10px;
+  border: 1px solid var(--settings-border);
+  border-radius: 12px;
+  background: var(--settings-field);
+}
+.ot-root .knowledge-files h3 { margin: 0; font-size: 14px; }
+.ot-root .knowledge-files .source-content { display: grid; gap: 8px; margin-top: 6px; }
+.ot-root .knowledge-files .source-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ot-root .knowledge-files .action { width: auto; }
+.ot-root .knowledge-settings .checkrow { font-weight: 500; }
+.ot-root .settings-layout .tiny { font-size: 13px; }
+.ot-root .settings-layout input[type="file"] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.ot-root .settings-layout input[type="file"]::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--settings-border);
+  border-radius: 7px;
+  background: var(--settings-card);
+  color: var(--settings-ink);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ot-root #upload-report {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--settings-field);
+  font-size: 14px;
+}
+
+body.ot-root[data-embedded="true"] { overflow-x: hidden; background: var(--settings-card); }
+.ot-root[data-embedded="true"] .settings-layout {
+  inline-size: auto;
+  gap: 12px;
+  margin: 0;
+  padding: 8px clamp(12px, 4vw, 18px) 18px;
   border: 0;
   border-radius: 0;
-  background: transparent;
   box-shadow: none;
 }
-.ot-root[data-embedded="true"] .settings-layout > .bar {
+.ot-root[data-embedded="true"] .settings-header {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-  padding: 0;
-  border: 0;
 }
-.ot-root[data-embedded="true"] .settings-layout > * + * { margin-top: 10px; }
-.ot-root[data-embedded="true"] :is(h1, h2, h3, .action) { font-weight: 720; }
-.ot-root[data-embedded="true"] .knowledge-settings {
-  padding: 10px;
-  border: 0;
-  border-radius: 12px;
+@media (max-width: 380px) {
+  .ot-root .settings-layout { inline-size: calc(100% - 20px); padding: 12px; }
+  .ot-root .settings-layout :is(.settings-connection, #login, #demo-entry, #oauth, .knowledge-settings) { padding: 12px; }
+  .ot-root[data-embedded="true"] .settings-layout { inline-size: 100%; }
 }
-.ot-root[data-embedded="true"] :is(.field, .action) {
-  max-width: 100%;
-  min-height: 34px;
-  border-radius: 10px;
-}
-@media (pointer: coarse), (max-width: 400px) {
-  .ot-root[data-embedded="true"] :is(.field, .action) { min-height: 44px; }
+@media (pointer: coarse) {
+  .ot-root .settings-layout :is(.field, .action) { min-block-size: 44px; }
 }

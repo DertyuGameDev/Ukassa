@@ -12,7 +12,10 @@
 </head>
 <body class="ot-root">
   <main class="settings-layout" id="settings-view" hidden>
-    <header class="bar"><span class="mark" aria-hidden="true"></span><h1 class="brand">Watson.ai<small>Настройки расширения</small></h1></header>
+    <header class="bar settings-header">
+      <span class="mark" aria-hidden="true"></span>
+      <h1 class="brand">Watson.ai<small>Настройки расширения</small></h1>
+    </header>
     <p class="muted" id="server"></p>
     <div id="demo-entry" class="account-actions" hidden>
       <button class="action primary" id="demo-login" type="button" aria-describedby="demo-hint">Войти в демо</button>
@@ -33,13 +36,15 @@
         <input id="access-file" class="field" type="file" accept=".json,application/json" aria-describedby="message">
       </label>
     </form>
-    <div id="account" class="account-actions" hidden>
-      <p id="identity"></p>
-      <button class="action" id="logout" type="button">Выйти</button>
-    </div>
-    <div id="shop-choice" hidden>
-      <label for="org">Подключённый бизнес</label>
-      <select class="field" id="org"></select>
+    <div class="settings-connection">
+      <div id="account" class="account-actions" hidden>
+        <p id="identity"></p>
+        <button class="action" id="logout" type="button">Выйти</button>
+      </div>
+      <div id="shop-choice" hidden>
+        <label for="org">Подключённый бизнес</label>
+        <select class="field" id="org"></select>
+      </div>
     </div>
     <form id="setup" hidden>
       <button class="action" type="submit">Проверить каталог и MCP</button>
