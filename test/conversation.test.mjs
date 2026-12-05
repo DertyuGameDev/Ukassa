@@ -1,83 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { digest, fixtureKeys, readSettings } from '../server/config.mjs';
 import { makeApplication } from '../server/http.mjs';
 import { Knowledge } from '../server/knowledge.mjs';
-
-test('fast answers and first messages bypass the configured model relay', async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'watson-fast-conversation-'));
-  let relayCalls = 0;
-  const relay = createServer((req, res) => {
-    relayCalls++;
-    res.writeHead(503, { 'content-type': 'application/json' });
-    res.end('{}');
-  });
-  let app;
-  try {
-    await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
-    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: dataDir });
-    settings.conversationModel = { ...settings.model, provider: 'codex',
-      codexUrl: 'http://127.0.0.1:' + relay.address().port, key: 'test-bridge', timeout: 5000 };
-    app = makeApplication(settings);
-    const origin = await app.start({ port: 0, worker: false });
-    const knowledge = new Knowledge(app.store, settings);
-    const shop = settings.orgs.get('kurs');
-    let response;
-    const transcript = {
-      phase: 'reply', messages: [
-        { role: 'buyer', text: 'Хочу вводное занятие по акварели.' },
-        { role: 'staff', text: 'Вводное занятие по керамике тоже доступно.' },
-        { role: 'buyer', text: 'Подскажите, сколько по времени?' }
-      ],
-      summaries: [], complete: true, includeEvidence: true
-    };
-    const post = (path, body, key = fixtureKeys.crm) => fetch(origin + '/api/v1/' + path, {
-      method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-      body: JSON.stringify({ org: shop.id, chat: digest('fast-conversation'), ...body })
-    });
-
-    response = await post('conversation', { ...transcript, latency: 'fast' }, fixtureKeys.reader);
-    assert.equal(response.status, 403);
-    response = await post('conversation', { ...transcript, latency: 'fast' });
-    assert.equal(response.status, 409);
-
-    knowledge.register(shop, shop.storeRef);
-    const bytes = Buffer.from('Вводное занятие по акварели длится 45 минут. Вводное занятие по керамике длится 60 минут.');
-    await knowledge.upload(shop, { id: randomUUID(), name: 'Занятия.txt', mime: 'text/plain',
-      size: bytes.length, offset: 0, data: bytes.toString('base64') });
-
-    response = await post('conversation', { ...transcript, latency: 'fast' });
-    assert.equal(response.status, 200);
-    const reply = await response.json();
-    assert.match(reply.draft, /45 минут/u);
-    assert.equal(reply.orderRequested, false);
-    assert.deepEqual(reply.evidence, [{ source: 'Занятия.txt', quote: 'Вводное занятие по акварели длится 45 минут.' }]);
-    response = await post('conversation', { ...transcript, phase: 'digest', latency: 'fast' });
-    assert.equal(response.status, 200);
-    assert.match((await response.json()).summary, /акварел/u);
-
-    response = await post('outreach', { includeEvidence: true, latency: 'fast' });
-    assert.equal(response.status, 200);
-    const outreach = await response.json();
-    assert.match(outreach.draft, /45 минут/u);
-    assert.equal(outreach.evidence[0].source, 'Занятия.txt');
-    assert.equal(relayCalls, 0);
-
-    response = await post('outreach', { includeEvidence: true });
-    assert.equal(response.status, 200);
-    assert.equal(relayCalls, 1);
-    assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
-  } finally {
-    await app?.stop();
-    await new Promise((resolve) => relay.close(resolve));
-    await rm(dataDir, { recursive: true, force: true });
-  }
-});
 
 test('conversation digest and reply require authorization and a readable active knowledge source', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'watson-conversation-'));

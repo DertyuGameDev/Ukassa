@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browserOriginKey, digest, root, tokenPattern } from './config.mjs';
+import { browserOriginKey, digest, isSafariExtensionOrigin, root, tokenPattern } from './config.mjs';
 import { AppError } from './errors.mjs';
 import { readBody } from './http.mjs';
 import { createHostedHandler, requestedUrl } from './hosted.mjs';
@@ -70,10 +70,12 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     loginBudgets.set(source, bucket);
   }
 
-  function allowExtension(request, response) {
+  function allowExtension(request, response, safariDemo) {
     const origin = request.headers.origin;
     if (!origin) return;
-    if (!publicOrigins.has(browserOriginKey(origin))) throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
+    if (!safariDemo && !publicOrigins.has(browserOriginKey(origin))) {
+      throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
+    }
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
   }
@@ -85,7 +87,10 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
       memberships: { [demoOrg]: { role: 'admin', chats: '*' } } });
     const orgs = new Map([[demoOrg, { id: demoOrg, name: 'Линия курса', catalogPath,
       storeRef: 'fixture-' + sid, environment: 'test' }]]);
-    const settings = { mode: 'fixture', publicOrigin, publicOrigins, mcpTimeout, pollInterval, pollMax, retention,
+    const origin = request.headers.origin;
+    const sessionOrigins = token && isSafariExtensionOrigin(origin)
+      ? new Set([...publicOrigins, browserOriginKey(origin)]) : publicOrigins;
+    const settings = { mode: 'fixture', publicOrigin, publicOrigins: sessionOrigins, mcpTimeout, pollInterval, pollMax, retention,
       orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' }, conversationModel,
       loadKnowledgeChunk: state.loadKnowledgeChunk, saveKnowledgeChunk: state.saveKnowledgeChunk };
     await createHostedHandler(settings, state, { budgets })(request, response);
@@ -100,8 +105,15 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     const styles = source?.origin === publicOrigin && checkoutPath.test(source.pathname);
     const authorization = request.headers.authorization || '';
     const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
-    const demoApi = enabled && path.startsWith('/api/') && token.startsWith(bearerPrefix);
-    if (!entryMethod && !checkout && !styles && !demoApi) return false;
+    const api = path.startsWith('/api/');
+    const demoApi = enabled && api && token.startsWith(bearerPrefix);
+    const safariDemo = enabled && isSafariExtensionOrigin(request.headers.origin);
+    // Preflight names the Authorization header but cannot include the demo token itself.
+    const requestMethod = request.headers['access-control-request-method'];
+    const requestedHeaders = (request.headers['access-control-request-headers'] || '').toLowerCase().split(/\s*,\s*/);
+    const safariPreflight = safariDemo && api && !entryMethod && request.method === 'OPTIONS' &&
+      ['GET', 'POST'].includes(requestMethod) && requestedHeaders.includes('authorization');
+    if (!entryMethod && !checkout && !styles && !demoApi && !safariPreflight) return false;
 
     try {
       if (request.headers.host !== host) throw new AppError(421, 'host', 'Адрес не совпадает с адресом стенда.');
@@ -118,7 +130,13 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
         return await handleSession(request, response, checkout[1]);
       }
 
-      allowExtension(request, response);
+      allowExtension(request, response, safariDemo);
+      if (safariPreflight) {
+        response.writeHead(204, { ...privateHeaders, 'Access-Control-Allow-Methods': requestMethod,
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key', 'Access-Control-Max-Age': '300' });
+        response.end();
+        return true;
+      }
       if (entryMethod) {
         if (request.method === 'OPTIONS') {
           response.writeHead(204, { ...privateHeaders, 'Access-Control-Allow-Methods': entryMethod + ', OPTIONS',

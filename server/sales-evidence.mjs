@@ -1,3 +1,5 @@
+import { worksheetTitlePrefix } from './xlsx-source.mjs';
+
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
 const contentsTitle = /^(?:оглавление|содержание|table of contents)\s*:?$/iu;
@@ -146,7 +148,7 @@ function proseFacts(excerpt, name) {
     if (marker) { fence = marker; continue; }
     if (!line) continue;
     const heading = /^(#{1,6})\s+(.+?)\s*#*$/u.exec(line);
-    const underline = /^(?:={3,}|-{3,})\s*$/u.exec(lines[index + 1] || '');
+    const underline = /^(?:={3,}|-{3,}|—{3,})\s*$/u.exec(lines[index + 1] || '');
     if (heading || underline) {
       inPlainContents = false;
       const level = heading ? heading[1].length : underline[0].startsWith('=') ? 1 : 2;
@@ -203,7 +205,12 @@ export function salesEvidence(sources) {
   return sources.flatMap(({ name, excerpt }, sourceIndex) => {
     const file = name.split(/[\\/]/u).at(-1);
     if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(excerpt)) return [];
-    const facts = /\.(?:csv|tsv|xlsx)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
+    const facts = /\.xlsx$/iu.test(file) ? excerpt.split('\n\n').flatMap((table) => {
+      const newline = table.indexOf('\n');
+      return table.startsWith(worksheetTitlePrefix) && newline >= 0
+        ? csvFacts(table.slice(newline + 1), file + ' · ' + table.slice(worksheetTitlePrefix.length, newline))
+        : csvFacts(table, file);
+    }) : /\.(?:csv|tsv)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
     return facts.map((fact) => ({ sourceIndex, ...fact }));
   });
 }

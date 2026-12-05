@@ -10,7 +10,6 @@ const context = {
 };
 const uuid = z.uuid();
 const messageId = z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/);
-const latency = z.literal('fast').describe('Черновик и цитаты выбираются по локальным правилам и активной базе.').optional();
 export const orderReadQuery = z.strictObject(context);
 export const orderReadId = uuid;
 export const usageQuery = z.strictObject({ org: context.org, month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/).optional() });
@@ -29,11 +28,9 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput, knowledgeRequired: z.boolean().optional() }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
-  '/api/conversation': conversationInput.safeExtend({
-    ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional(), latency
-  }),
+  '/api/conversation': conversationInput.safeExtend({ ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional() }),
   '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
-  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional(), latency }),
+  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional() }),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
@@ -93,7 +90,7 @@ export function openApiDocument(origin) {
   const conversation = post('/api/conversation', 'Conversation', 'Сводка доступной переписки или черновик ответа');
   conversation.post.responses[409] = success(reference('Error'), 'В базе нет читаемых источников или база обновилась');
   conversation.post.responses[413] = success(reference('Error'), 'Тело запроса превышает 200 000 байт');
-  conversation.post.requestBody.description = 'Массивы summaries и messages перечислены от ранних к поздним. Хотя бы один массив содержит данные. В режиме fast свежие реплики и ранняя тема обрабатываются за один вызов reply.';
+  conversation.post.requestBody.description = 'Массивы summaries и messages перечислены от ранних к поздним. Хотя бы один массив содержит данные.';
   conversation.post.requestBody.content['application/json'].schema.anyOf = [
     { properties: { messages: { type: 'array', minItems: 1 } } },
     { properties: { summaries: { type: 'array', minItems: 1 } } }
@@ -135,9 +132,9 @@ export function openApiDocument(origin) {
       '/api/v1/knowledge/file': post('/api/knowledge/file', 'Upload', 'Загрузка части файла базы'),
       '/api/v1/knowledge/manage': post('/api/knowledge/manage', 'Knowledge', 'Доступность источника и выбор версии'),
       '/api/v1/knowledge/download': post('/api/knowledge/download', 'FileChunk', 'Скачивание части выбранной версии'),
-      '/api/v1/knowledge/index': post('/api/knowledge/index', 'Indexed', 'Распознавание загруженного вложения'),
+      '/api/v1/knowledge/index': post('/api/knowledge/index', 'Indexed', 'Повторное извлечение текста из загруженного файла'),
       '/api/v1/knowledge/settings': post('/api/knowledge/settings', 'Knowledge', 'Автоматизация активного диалога'),
-      '/api/v1/knowledge/guide': post('/api/knowledge/guide', 'Knowledge', 'Обновление указателя источников'),
+      '/api/v1/knowledge/guide': post('/api/knowledge/guide', 'Knowledge', 'Общий Markdown-контекст активных источников'),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
       '/api/v1/check': post('/api/check', 'Card', 'Сверка связанного платежа через MCP'),
       '/api/v1/orders/{orderId}': { get: { operationId: 'getOrder', summary: 'Сохранённая карточка заказа',
@@ -180,8 +177,11 @@ export function openApiDocument(origin) {
         KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) },
           { revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
         Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string),
-          guide: string, files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) },
+          guide: string, context: nullable(reference('KnowledgeContext')),
+          files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) },
           { shopId: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
+        KnowledgeContext: object({ markdown: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          sourceCount: integer, truncated: bool }),
         KnowledgeSource: object({ id, name:string, enabled:bool, deleted:bool, activeId:nullable(id), versions:array(reference('KnowledgeVersion')) }),
         KnowledgeVersion: object({ id, name:string, size:integer, received:integer, indexed:integer, updated:epoch }),
         FileChunk: object({ id, name:string, mime:string, size:integer, offset:integer, data:string, received:integer, complete:bool }),

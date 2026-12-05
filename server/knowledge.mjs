@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
-import { digest } from './config.mjs';
 import { AppError } from './errors.mjs';
-import { xlsxSource } from './xlsx-source.mjs';
+import { xlsxDocumentSource, xlsxSource } from './xlsx-source.mjs';
+import { decodeText, documentByteLimit, documentKind, portableDocumentText } from './document-text.mjs';
+import { buildKnowledgeContext, knowledgeRevision } from './knowledge-context.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
@@ -16,11 +17,12 @@ export const KB_DEMO_TOTAL_BYTES = 24_000_000;
 export const KB_DEMO_VERSIONS = 100;
 export const KB_DEMO_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 const demoCheckoutReserveBytes = 64 * 1024;
-const shop = z.string().regex(/^(?:[1-9]\d{0,14}|fixture-[a-f0-9]{32})$/);
+const shop = z.string().regex(/^(?:[1-9]\d{0,14}|fixture-(?:[a-f0-9]{32}|[a-z][a-z0-9-]{0,40}))$/);
 const org = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const chunkOffset = z.number().int().min(0).max(KB_MAX_FILE);
 const inlineDemoFileBytes = 128 * 1024;
 const inlineDemoVersions = 6;
+const emptyIndex = { text: '', truncated: false };
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -32,7 +34,7 @@ export const knowledgeRoutes = {
     action: z.enum(['enable', 'disable', 'delete', 'restore', 'activate']), version: z.uuid().optional() }),
   '/api/knowledge/download': z.strictObject({ org, id: z.uuid(), offset: chunkOffset }),
   '/api/knowledge/settings': z.strictObject({ org, autoDraft: z.boolean(), autoPay: z.boolean() }),
-  '/api/knowledge/index': z.strictObject({ org, id:z.uuid(), attachment:attachmentInput }),
+  '/api/knowledge/index': z.strictObject({ org, id:z.uuid(), attachment:attachmentInput.optional() }),
   '/api/knowledge/guide': z.strictObject({ org })
 };
 
@@ -62,9 +64,36 @@ const usableSources = `FROM knowledge_sources s JOIN knowledge_files f
   ON f.shop_ref = s.shop_ref AND f.id = s.active_id
   WHERE s.shop_ref = ? AND s.enabled = 1 AND s.deleted = 0 AND f.received = f.size AND f.excerpt != ''
   ORDER BY f.updated DESC, f.id`;
-const textTypes = new Set(['txt','md','csv','tsv','json','xml','yaml','yml','log','srt','vtt','ini','html']);
-const officeTypes = new Set(['pdf','doc','docx','odt','rtf','pptx']);
 const tokenize = (value) => [...new Set((value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).map((word) => word.slice(0, 7)))];
+
+function completeRows(text, limit) {
+  if (text.length <= limit) return text;
+  return text.slice(0, Math.max(0, text.lastIndexOf('\n', limit)));
+}
+
+function relevantExcerpt(name, excerpt, rank, limit) {
+  if (excerpt.length <= limit) return excerpt;
+  if (/\.xlsx$/iu.test(name)) {
+    const tables = excerpt.split('\n\n').map((table) => ({ table, points: rank(table.toLowerCase()) }))
+      .sort((a, b) => b.points - a.points).map(({ table }) => table).join('\n\n');
+    return completeRows(tables, limit);
+  }
+  if (/\.(?:csv|tsv)$/iu.test(name)) return completeRows(excerpt, limit);
+  let bestRank = 0;
+  let start = 0;
+  for (const match of excerpt.matchAll(/[^\n]+?(?:[.!?](?=\s|$)|(?=\n|$))/gu)) {
+    const points = rank(match[0].toLowerCase());
+    if (points > bestRank) {
+      bestRank = points;
+      start = Math.max(0, Math.min(match.index - 500, excerpt.length - limit));
+    }
+  }
+  if (start > 0) {
+    const nextLine = excerpt.indexOf('\n', start);
+    if (nextLine !== -1 && nextLine - start < 300) start = nextLine + 1;
+  }
+  return excerpt.slice(start, start + limit);
+}
 
 function sourceMissing() {
   return new AppError(404, 'source_missing', 'Источник не найден в базе этого магазина.');
@@ -84,7 +113,13 @@ export class Knowledge {
     this.settings = settings;
     this.externalDemoChunks = settings.demoProfile && !!(settings.saveKnowledgeChunk && settings.loadKnowledgeChunk);
     this.checkedInlineXlsx = new Set();
-    this.store.transaction(() => this.store.db.exec(versionSchema));
+    this.store.transaction(() => {
+      this.store.db.exec(versionSchema);
+      if (!this.store.all('PRAGMA table_info(knowledge_files)').some(({ name }) => name === 'truncated')) {
+        this.store.db.exec('ALTER TABLE knowledge_files ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0');
+        this.store.run('UPDATE knowledge_files SET truncated = 1 WHERE length(excerpt) >= 4800');
+      }
+    });
     if (settings.demoProfile) this.store.db.exec(`CREATE TABLE IF NOT EXISTS demo_files (
       shop_ref TEXT NOT NULL, file_id TEXT NOT NULL, data BLOB NOT NULL,
       PRIMARY KEY (shop_ref, file_id),
@@ -132,8 +167,13 @@ export class Knowledge {
       autoDraft: !!shop?.auto_draft,
       autoPay: !!shop?.auto_pay,
       sourceNames: active.map(({ name }) => name),
-      ...(shop && { revision: digest(JSON.stringify(active.map(({ id, updated }) => [id, updated]))) })
+      ...(shop && { revision: knowledgeRevision(active) })
     };
+  }
+
+  context(org) {
+    if (!this.current(org)) return null;
+    return buildKnowledgeContext(this.store.all('SELECT f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef));
   }
 
   details(org) {
@@ -159,7 +199,7 @@ export class Knowledge {
       }
     }
     files.sort((a, b) => b.updated - a.updated);
-    return { ...this.status(org), shopId: current?.shop_ref, guide: current?.guide || '', files,
+    return { ...this.status(org), shopId: current?.shop_ref, guide: current?.guide || '', context: this.context(org), files,
       sources: [...sources.values()] };
   }
 
@@ -308,12 +348,40 @@ export class Knowledge {
     }
   }
 
+  async indexFile(shopId, { id, name, mime, size }, finalChunk) {
+    const format = documentKind(name, mime);
+    const limit = this.settings.demoProfile ? 12_000 : 24_000;
+    if (!format) return emptyIndex;
+    const read = (offset) => finalChunk?.offset === offset ? finalChunk.bytes : this.readChunk(shopId, id, offset);
+    if (format === 'text') {
+      const bytes = await read(0);
+      const length = Math.min(bytes.length, limit * 4 + 4);
+      return decodeText(bytes.subarray(0, length), limit, length < size);
+    }
+    if (size > documentByteLimit) return emptyIndex;
+    const offsets = Array.from({ length: Math.ceil(size / KB_CHUNK_BYTES) }, (_, index) => index * KB_CHUNK_BYTES);
+    const chunks = await Promise.all(offsets.map(read));
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length !== size) throw new AppError(503, 'file_storage', 'Размер сохранённого файла изменился. Повторите запрос.');
+    if (format === 'xlsx') return xlsxDocumentSource(bytes, limit);
+    const portable = await portableDocumentText(format, bytes, limit);
+    if (portable.text || !['doc', 'rtf'].includes(format)) return portable;
+    if (this.settings.model.codexUrl && bytes.length <= 900_000) {
+      const result = await assistantTask(this.settings.model, 'attachment', { type:'document', format,
+        data: bytes.toString('base64') }).catch(() => null);
+      return { text: result?.text || result?.summary || '', truncated: !!(result?.text || result?.summary) };
+    }
+    if (process.platform !== 'darwin') return emptyIndex;
+    const text = await extractDocumentText({ format, data: bytes.toString('base64') });
+    return { text, truncated: text.length === 6000 };
+  }
+
   async upload(org, input) {
     if (input.shopId !== undefined && input.shopId !== org.storeRef) {
       throw new AppError(403, 'shop_scope', 'Загрузка предназначена для другого магазина. Выберите его в настройках.');
     }
     this.requireShop(org);
-    const { id, name, mime, size, offset, data } = input;
+    const { id, size, offset, data } = input;
     const bytes = Buffer.from(data, 'base64');
     if (data.length % 4 || data !== bytes.toString('base64') || offset % KB_CHUNK_BYTES ||
         bytes.length !== Math.min(KB_CHUNK_BYTES, size - offset) || !bytes.length) {
@@ -328,24 +396,12 @@ export class Knowledge {
     }
     await this.writeChunk(shopId, id, offset, bytes);
     const received = offset + bytes.length;
-    const extension = name.split('.').at(-1).toLowerCase();
-    let excerpt = row.excerpt || '';
-    if (extension === 'xlsx') {
-      if (offset === 0 && received === size) excerpt = xlsxSource(bytes).slice(0, 4800);
-    } else if (offset === 0 && (textTypes.has(extension) || mime.startsWith('text/'))) {
-      const text = bytes.subarray(0, 20_000).toString('utf8').trim();
-      if (!text.includes('\0')) excerpt = text.slice(0, 4800);
-    } else if (offset === 0 && received === size && officeTypes.has(extension)) {
-      if (this.settings.model.codexUrl) {
-        const result = await assistantTask(this.settings.model, 'attachment', { type:'document', format:extension, data }).catch(() => null);
-        excerpt = result?.text || result?.summary || '';
-      } else if (process.platform === 'darwin') excerpt = await extractDocumentText({ format:extension, data });
-    }
+    const indexed = received === size ? await this.indexFile(shopId, input, { bytes, offset }) : emptyIndex;
     return this.store.transaction(() => {
       const source = this.getSource(shopId, row.source_id);
       if (source.deleted) throw sourceDeleted();
-      const saved = this.store.run(`UPDATE knowledge_files SET received = ?, excerpt = ?, updated = ?
-        WHERE shop_ref = ? AND id = ? AND received = ?`, received, excerpt, Date.now(), shopId, id, offset);
+      const saved = this.store.run(`UPDATE knowledge_files SET received = ?, excerpt = ?, truncated = ?, updated = max(updated + 1, ?)
+        WHERE shop_ref = ? AND id = ? AND received = ?`, received, indexed.text, Number(indexed.truncated), Date.now(), shopId, id, offset);
       if (!saved.changes) {
         const latest = this.store.get('SELECT received FROM knowledge_files WHERE shop_ref = ? AND id = ?', shopId, id);
         return { received: latest.received, complete: latest.received === size };
@@ -395,60 +451,49 @@ export class Knowledge {
     return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '', forSales = false, context = '', productTerms = []) {
+  sources(org, question = '', forSales = false, context = '') {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     const support = tokenize(context).filter((word) => !words.includes(word));
+    const score = (text) => 3 * words.filter((word) => text.includes(word)).length +
+      support.filter((word) => text.includes(word)).length;
+    const limit = forSales ? 24_000 : 2200;
     return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
-        const lower = (name + ' ' + excerpt).toLowerCase();
-        let productRank = 0;
-        if (productTerms.length) {
-          const normalized = lower.replace(/ё/gu, 'е');
-          if (productTerms.every((term) => normalized.includes(term))) {
-            const titleWords = name.toLowerCase().replace(/ё/gu, 'е').replace(/\.[a-z0-9]+$/u, '')
-              .match(/[\p{L}\p{N}]+/gu) || [];
-            const inTitle = productTerms.every((term) => titleWords.some((word) => word.startsWith(term)));
-            productRank = Number(inTitle) + 1 + Number(inTitle && titleWords.length === productTerms.length);
-          }
-        }
-        return { name, excerpt, productRank, rank: 3 * words.filter((word) => lower.includes(word)).length +
-          support.filter((word) => lower.includes(word)).length,
-          factual: forSales ? Number(salesEvidence([{ name, excerpt }]).length > 0) : 0 };
+        const selected = relevantExcerpt(name, excerpt, score, limit);
+        return { name, excerpt: selected, rank: score((name + ' ' + selected).toLowerCase()),
+          factual: forSales ? Number(salesEvidence([{ name, excerpt: selected }]).length > 0) : 0 };
       })
-      .sort((a,b) => b.factual - a.factual || b.productRank - a.productRank || b.rank - a.rank)
-      .slice(0,4)
-      .map(({name, excerpt}) => ({ name, excerpt: excerpt.slice(0, forSales ? 4800 : 2200) }));
+      .sort((a,b) => b.factual - a.factual || b.rank - a.rank)
+      .slice(0, forSales ? 8 : 4)
+      .map(({name, excerpt}) => ({ name, excerpt }));
   }
 
-  async compile(org) {
+  compile(org) {
     this.requireShop(org);
-    const sources = this.sources(org);
-    if (!sources.length) return this.details(org);
-    const { guide } = await assistantTask(this.settings.model, 'knowledge', sources);
-    this.store.transaction(() => {
-      if (JSON.stringify(this.sources(org)) === JSON.stringify(sources)) {
-        this.store.run('UPDATE knowledge_shops SET guide = ? WHERE shop_ref = ? AND org = ?', guide, org.storeRef, org.id);
-      }
-    });
+    const guide = this.status(org).sourceNames.join(', ').slice(0, 1000);
+    this.store.run('UPDATE knowledge_shops SET guide = ? WHERE shop_ref = ? AND org = ?', guide, org.storeRef, org.id);
     return this.details(org);
   }
 
   async index(org, { id, attachment }) {
     this.requireShop(org);
-    const file = this.store.get('SELECT received,size FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
+    const file = this.store.get('SELECT * FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
     if (!file || file.received !== file.size) throw new AppError(404, 'file_missing', 'Сначала загрузите файл в эту базу.');
-    const parsed = await assistantTask(this.settings.model, 'attachment', attachment);
+    const parsed = attachment ? await assistantTask(this.settings.model, 'attachment', attachment) :
+      await this.indexFile(org.storeRef, file);
     const excerpt = parsed.text || parsed.summary;
+    const truncated = Number(attachment ? !!excerpt : parsed.truncated);
     if (excerpt) this.store.transaction(() => {
-      const updated = this.store.run(`UPDATE knowledge_files SET excerpt = ?, updated = ?
-        WHERE shop_ref = ? AND id = ? AND excerpt != ?`, excerpt, Date.now(), org.storeRef, id, excerpt);
+      const updated = this.store.run(`UPDATE knowledge_files SET excerpt = ?, truncated = ?, updated = max(updated + 1, ?)
+        WHERE shop_ref = ? AND id = ? AND (excerpt != ? OR truncated != ?)`,
+      excerpt, truncated, Date.now(), org.storeRef, id, excerpt, truncated);
       this.checkDemoMetadataCapacity();
       const active = updated.changes && this.store.get(`SELECT 1 FROM knowledge_sources
         WHERE shop_ref = ? AND active_id = ? AND enabled = 1 AND deleted = 0`, org.storeRef, id);
       if (active) this.clearGuide(org);
     });
-    return { indexed: !!excerpt };
+    return { indexed: !!(excerpt || file.excerpt) };
   }
 }

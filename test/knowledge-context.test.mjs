@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { assistantTask } from '../server/assistant.mjs';
+import { digest, fixtureKeys, readSettings } from '../server/config.mjs';
+import { makeApplication } from '../server/http.mjs';
+import { KB_CHUNK_BYTES, Knowledge } from '../server/knowledge.mjs';
+import { buildKnowledgeContext, knowledgeContextLimit } from '../server/knowledge-context.mjs';
+import { courseRefundCalculation } from '../server/refund-calculation.mjs';
+
+function searchablePdf() {
+  const contents = 'BT /F1 14 Tf 50 700 Td (Group classes start in March.) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + contents.length + ' >>\nstream\n' + contents + '\nendstream'
+  ];
+  let pdf = '%PDF-1.4\n';
+  for (let index = 0; index < 70; index++) pdf += '%' + ' '.repeat(9500) + '\n';
+  const offsets = [0];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(pdf.length);
+    pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+  }
+  const trailerOffset = pdf.length;
+  const xref = offsets.map((offset, index) => String(offset).padStart(10, '0') + (index ? ' 00000 n \n' : ' 65535 f \n'));
+  pdf += 'xref\n0 ' + offsets.length + '\n' + xref.join('') + 'trailer\n<< /Size ' + offsets.length +
+    ' /Root 1 0 R >>\nstartxref\n' + trailerOffset + '\n%%EOF\n';
+  return Buffer.from(pdf);
+}
+
+test('active uploads of mixed formats reach the model as the same Markdown displayed and downloaded by the UI', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-context-'));
+  const codexBin = join(dataDir, 'codex-fixture');
+  const promptFile = join(dataDir, 'prompt.json');
+  let bridgeRequest;
+  let app;
+  const bridge = createServer(async (request, response) => {
+    try {
+      const body = await Array.fromAsync(request);
+      bridgeRequest = JSON.parse(Buffer.concat(body));
+      const result = await assistantTask({ provider: 'codex', codexBin, timeout: 5000 }, bridgeRequest.task, bridgeRequest.input);
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+    } catch (error) {
+      response.writeHead(500).end(String(error));
+    }
+  });
+  try {
+    await writeFile(codexBin, `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require('node:fs');
+const input = readFileSync(0, 'utf8');
+writeFileSync(${JSON.stringify(promptFile)}, input);
+const { facts, sourceFacts, messages } = JSON.parse(input);
+const asksTeacher = messages.some(({ text }) => text.includes('ведёт'));
+const { sourceIndex, quote } = [...facts, ...sourceFacts].find((fact) => fact.quote.includes(asksTeacher ? 'Громова' : '45 минут'));
+const wrongNumber = messages.some(({ text }) => text.includes('точно'));
+const text = JSON.stringify({ summary: 'Вопрос о длительности.', recommendation: 'Проверьте правила записи.',
+  draft: asksTeacher ? 'Преподаватель — Марина Громова.' : 'По правилам, пробное занятие длится ' + (wrongNumber ? '90' : '45') + ' минут.',
+  orderRequested: false, evidence: [{ sourceIndex, quote }], callOpening: '' });
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+console.log(JSON.stringify({ type: 'turn.completed' }));
+`, { mode: 0o700 });
+    await once(bridge.listen(0, '127.0.0.1'), 'listening');
+    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: join(dataDir, 'app') });
+    const org = settings.orgs.get('kurs');
+    settings.conversationModel = { provider: 'codex', codexUrl: 'http://127.0.0.1:' + bridge.address().port,
+      key: 'local-fixture', timeout: 8000 };
+    app = makeApplication(settings);
+    const origin = await app.start({ port: 0, worker: false });
+
+    async function call(path, body) {
+      const response = await fetch(origin + '/api/v1/' + path, { method: 'POST',
+        headers: { authorization: 'Bearer ' + fixtureKeys.lead, 'content-type': 'application/json' },
+        body: JSON.stringify({ org: org.id, ...body }) });
+      const data = await response.json();
+      assert.equal(response.status, 200, path + ' · ' + (data.code || ''));
+      return data;
+    }
+
+    async function upload(name, mime, content, replace) {
+      const bytes = Buffer.from(content);
+      const id = randomUUID();
+      for (let offset = 0; offset < bytes.length; offset += KB_CHUNK_BYTES) {
+        const part = bytes.subarray(offset, offset + KB_CHUNK_BYTES);
+        const result = await call('knowledge/file', { id, name, mime, size: bytes.length,
+          offset, data: part.toString('base64'), replace });
+        assert.equal(result.received, offset + part.length);
+      }
+      return id;
+    }
+
+    new Knowledge(app.store, settings).register(org, org.storeRef);
+    assert.equal((await call('knowledge')).context, null);
+    const rules = await upload('Запись.txt', 'text/plain', 'Просим предупредить об отмене за сутки.');
+    const duration = 'Пробное занятие по гитаре длится 45 минут.';
+    await upload('Гитара.md', 'text/markdown', '# Гитара\n\n' + 'Вводная информация.\n'.repeat(250) + duration + '\nПреподаватель — Марина Громова.');
+    const pdf = await upload('Группы.pdf', 'application/pdf', searchablePdf());
+    await upload('Адрес.txt', 'text/plain', 'Студия рядом с парком.');
+    await upload('Вечер.md', 'text/markdown', 'Вечерние группы стартуют по четвергам.');
+    const unreadable = await upload('архив.bin', 'application/octet-stream', Buffer.from([0, 5, 6]));
+    const details = await call('knowledge');
+    assert.equal(details.sources.find(({ id }) => id === pdf).versions[0].indexed, 1);
+    assert.equal(details.sources.find(({ id }) => id === unreadable).versions[0].indexed, 0);
+    assert.equal(details.context.sourceCount, 5);
+    assert.equal(details.context.truncated, false);
+    assert.equal(details.context.revision, details.revision);
+    assert.match(details.context.markdown, /## Запись\.txt[\s\S]*предупредить об отмене/);
+    assert.match(details.context.markdown, /## Гитара\.md[\s\S]*45 минут/);
+    assert.match(details.context.markdown, /## Группы\.pdf[\s\S]*Group classes start in March\./);
+    assert.doesNotMatch(details.context.markdown, /архив\.bin/);
+
+    async function reply(text) {
+      return call('conversation', { chat: digest('mixed-context-test'), phase: 'reply', summaries: [], complete: true,
+        includeEvidence: true, messages: [{ role: 'buyer', text }] });
+    }
+    const answer = await reply('Сколько длится пробное занятие по гитаре?');
+    assert.equal(answer.draft, 'По правилам, пробное занятие длится 45 минут.');
+    assert.deepEqual(answer.evidence, [{ source: 'Гитара.md', quote: duration }]);
+    assert.equal(bridgeRequest.task, 'conversationReply');
+    assert.equal(bridgeRequest.input.contextMarkdown, details.context.markdown);
+    assert.equal(JSON.parse(await readFile(promptFile, 'utf8')).contextMarkdown, details.context.markdown);
+    assert.match((await reply('А точно сколько длится пробное занятие по гитаре?')).draft, /45 минут/u);
+    const teacher = await reply('Кто ведёт пробное занятие по гитаре?');
+    assert.equal(teacher.draft, 'Преподаватель — Марина Громова.');
+    assert.deepEqual(teacher.checks, teacher.evidence.map(({ source, quote }) => ({ label: 'Ответ по базе', status: 'confirmed', source, quote })));
+
+    await upload('Запись новая.txt', 'text/plain', 'Просим предупредить об отмене за два дня.', rules);
+    const updated = (await call('knowledge')).context;
+    assert.notEqual(updated.revision, details.context.revision);
+    assert.match(updated.markdown, /за два дня/u);
+    assert.doesNotMatch(updated.markdown, /за сутки/u);
+    await call('knowledge/manage', { sourceId: pdf, action: 'disable' });
+    const disabled = (await call('knowledge')).context;
+    assert.equal(disabled.sourceCount, 4);
+    assert.doesNotMatch(disabled.markdown, /Группы\.pdf|Group classes/);
+    assert.deepEqual(await call('knowledge/index', { id: pdf }), { indexed: true });
+    await call('knowledge/manage', { sourceId: pdf, action: 'enable' });
+    assert.match((await call('knowledge')).context.markdown, /Group classes start in March\./);
+  } finally {
+    await app?.stop();
+    if (bridge.listening) await new Promise((resolve) => bridge.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a refund amount can be calculated only from stated attendance, payment and a cited prorating policy', () => {
+  const buyer = 'Заплатили за математику полные 9 600 без скидки. По расписанию прошло три урока из двенадцати, один пропустили. Какая сумма вернётся и в какой срок?';
+  const quotes = ['После первого урока школа возвращает стоимость оставшихся групповых занятий пропорционально их количеству.',
+    'Для расчёта берётся фактическая оплата курса после скидок.',
+    'Занятие, которое уже прошло по расписанию группы, считается проведённым, даже если ученик отсутствовал.'];
+  const evidence = quotes.map((quote) => ({ sourceIndex: 0, quote }));
+  assert.deepEqual(courseRefundCalculation(buyer, evidence), {
+    paidRubles: 9600, total: 12, completed: 3, remaining: 9, refundRubles: 7200, evidence
+  });
+  assert.equal(courseRefundCalculation(buyer, evidence.slice(0, 2)), undefined);
+  assert.equal(courseRefundCalculation(buyer.replace('три урока из двенадцати', 'три урока'), evidence), undefined);
+});
+
+test('Markdown budget preserves a section for every active source and signals clipping', () => {
+  const sources = Array.from({ length: 100 }, (_, index) => ({
+    id: String(index), updated: index, name: 'Файл ' + index + '.txt', excerpt: 'Данные документа ' + index + '\n' + 'я'.repeat(1000)
+  }));
+  const context = buildKnowledgeContext(sources);
+  assert(context.markdown.length <= knowledgeContextLimit);
+  assert.equal(context.sourceCount, 100);
+  assert.equal(context.truncated, true);
+  for (let index = 0; index < sources.length; index++) assert(context.markdown.includes('Данные документа ' + index + '\n'));
+});

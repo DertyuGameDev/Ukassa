@@ -33,52 +33,73 @@
         </div>
         <span class="mode-badge" id="mode"></span>
       </div>
+      <div class="workspace-tabs" id="workspace-tabs" role="tablist" aria-label="Рабочая область" hidden>
+        <button type="button" class="workspace-tab" role="tab" id="tab-reply" aria-controls="reply-view" aria-selected="true">Ответ</button>
+        <button type="button" class="workspace-tab" role="tab" id="tab-sources" aria-controls="sources-view" aria-selected="false" tabindex="-1">Источники<span class="tab-count" id="verification-count"></span></button>
+        <button type="button" class="workspace-tab" role="tab" id="tab-payment" aria-controls="payment-view" aria-selected="false" tabindex="-1" hidden>Оплата</button>
+      </div>
       <div class="scroll">
         <p class="error" id="error" role="alert" hidden></p>
         <div class="panel-content">
           <div id="knowledge-gate" class="knowledge-gate" hidden>
-            <div class="knowledge-gate-copy"><strong id="knowledge-gate-title"></strong><p id="knowledge-gate-hint" role="status"></p></div>
+            <h2 id="knowledge-gate-title"></h2><p id="knowledge-gate-hint" role="status"></p>
             <button type="button" class="action primary" id="knowledge-action" hidden>Войти</button>
           </div>
-          <section class="section" id="suggestion" aria-labelledby="factcheck-title" hidden>
-            <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title">
-              <div class="row-between">
-                <h2 id="factcheck-title">Фактчек</h2>
-                <span class="tiny" id="conversation-status"></span>
+          <div class="workspace-view" id="reply-view" role="tabpanel" aria-labelledby="tab-reply" hidden>
+            <section id="suggestion" aria-labelledby="suggestion-title">
+              <span class="conversation-status" id="conversation-status"></span>
+              <h2 id="suggestion-title">Ответ клиенту</h2>
+              <blockquote class="factcheck-question" id="factcheck-question" hidden></blockquote>
+              <div class="compose" id="compose" hidden>
+                <div class="compose-head">
+                  <label for="suggestion-draft">Черновик</label>
+                  <div class="reply-versions" id="reply-versions" role="group" aria-label="Формат ответа" hidden>
+                    <button type="button" class="reply-version" id="reply-main" aria-controls="suggestion-draft" aria-pressed="true">Обычный</button>
+                    <button type="button" class="reply-version" id="reply-facts" aria-controls="suggestion-draft" aria-pressed="false">По пунктам</button>
+                  </div>
+                </div>
+                <textarea class="suggestion-draft" id="suggestion-draft" dir="auto" rows="4"></textarea>
               </div>
-              <p class="factcheck-question" id="factcheck-question" hidden></p>
-              <ul id="verified-sources" class="verified-sources"></ul>
-              <p class="muted" id="factcheck-empty" role="status" hidden></p>
+              <p class="response-hint" id="suggestion-next" role="status" hidden></p>
+              <button type="button" class="payment-nudge" id="payment-nudge" hidden><span>Оформить оплату</span><strong id="requested-amount"></strong></button>
+              <details class="trace" id="outreach-call" hidden>
+                <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
+              </details>
             </section>
-            <h2 id="suggestion-title" hidden>Предложенный ответ</h2>
-            <button type="button" class="suggestion-draft" id="suggestion-draft" aria-describedby="draft-send-hint" hidden></button>
-            <span class="sr" id="draft-send-hint">Отправляет этот ответ в открытый чат Telegram</span>
-            <p class="muted" id="suggestion-next" hidden></p>
-            <details class="trace" id="outreach-call" hidden>
-              <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
-            </details>
-            <div class="row" id="draft-actions" hidden>
-              <button type="button" class="action" id="copy">Копировать</button>
-              <button type="button" class="action" id="insert" title="Вставить ответ в поле ввода для редактирования">Вставить в Telegram</button>
-            </div>
-          </section>
-          <section class="section" id="deal" aria-labelledby="order-heading" hidden>
-            <div class="row-between"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
-            <ul id="facts" class="facts"></ul>
-            <p class="settled-total" id="settled-total" hidden></p>
-            <div id="conflict" class="conflict" hidden></div>
-            <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
-            <p id="next" class="muted" hidden></p>
-            <div class="row" id="payment-actions" hidden>
-              <button type="button" class="action" id="check">Проверить статус</button>
-              <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
-            </div>
-            <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
-          </section>
-          <label class="order-choice" id="order-choice" hidden><span class="muted">Заказ в этом чате</span><select id="order" class="field"></select></label>
+          </div>
+          <div class="workspace-view" id="sources-view" role="tabpanel" aria-labelledby="tab-sources" hidden>
+            <section id="factcheck" aria-labelledby="sources-heading">
+              <h2 id="sources-heading">Проверка по базе</h2>
+              <ul id="verified-sources" class="verified-sources"></ul>
+              <p class="muted" id="factcheck-empty" hidden></p>
+              <button type="button" class="action" id="open-knowledge">Открыть базу магазина</button>
+            </section>
+          </div>
+          <div class="workspace-view" id="payment-view" role="tabpanel" aria-labelledby="tab-payment" hidden>
+            <label class="order-choice" id="order-choice" hidden><span class="muted">Заказ в этом чате</span><select id="order" class="field"></select></label>
+            <section id="deal" aria-labelledby="order-heading" hidden>
+              <div class="payment-heading"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p><p class="settled-total" id="settled-total"></p></div>
+              <ul id="facts" class="facts"></ul>
+              <div id="conflict" class="conflict" hidden></div>
+              <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
+              <p id="next" class="muted" hidden></p>
+              <div class="row" id="payment-actions" hidden>
+                <button type="button" class="action" id="check">Проверить статус</button>
+                <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
+              </div>
+              <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
+            </section>
+          </div>
         </div>
       </div>
       <div class="notice" id="notice" role="status" hidden></div>
+      <footer class="draft-actions" id="draft-actions" hidden>
+        <button type="button" class="action primary" id="send-draft">Отправить в Telegram</button>
+        <div class="draft-tools">
+          <button type="button" class="action" id="insert">Вставить в чат</button>
+          <button type="button" class="action" id="copy">Копировать</button>
+        </div>
+      </footer>
       <footer class="confirmation" id="confirmation" hidden>
         <strong id="total" class="amount"></strong>
         <button type="button" class="primary action" id="confirm">Подтвердить</button>
@@ -92,9 +113,10 @@
   const get = (id) => shadow.getElementById(id);
   const panel = get('panel');
   const state = {
-    opened: false, openedAt: 0, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
-    card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: ''
+    opened: false, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
+    card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: '', view: 'reply'
   };
+  const views = ['reply', 'sources', 'payment'];
   const problems = {
     mcp_auth: 'Сверьте токен тестового магазина.', mcp_timeout: 'Ответ MCP задержался.',
     tool_schema: 'Схема инструмента изменилась.', payment_mismatch: 'Данные платежа расходятся с заказом.',
@@ -108,19 +130,17 @@
   };
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
   const dismissed = new Set();
-  const replyBudget = 2850;
-  const requestRows = 100;
-  const historyPages = 3;
-  const historyCacheSize = 600;
   let running;
-  let preloading;
-  let readingMedia;
+  let pausedRead;
   let probe;
   let observed;
   let observedWindow;
   let syncing = false;
   let selecting = false;
   let sendingDraft = false;
+  let factsVersionFor = null;
+  let editedDraftKey;
+  const draftEdits = new Map();
   let lastDispatch;
   let lastSync = 0;
   let epochOfSession = 0;
@@ -201,19 +221,33 @@
     return state.session?.mode === 'live' || (state.session?.mode === 'fixture' && (adapter.fixture || OT_CONFIG.telegramDemo || OT_CONFIG.remote));
   }
 
-  function draftText() {
+  function baseDraft() {
     const suggestion = state.suggestion;
     if (suggestion?.phase !== 'ready') return '';
-    const history = state.frame && histories.get(JSON.stringify([state.session?.id, state.org, state.frame.key]));
-    if (newerMarker(history?.buyer, suggestion.marker)) return '';
-    const { card } = state;
-    if (suggestion.orderId === card?.id && suggestion.orderVersion === card?.version &&
-        card?.payment?.url && checkoutAllowed()) return card.draft;
+    if (suggestion.orderRequested && state.card?.payment?.url && checkoutAllowed()) return state.card.draft;
     return suggestion.draft || '';
   }
 
-  function draftKey(text) {
-    return [state.epoch, state.suggestion?.marker, text].join('\n');
+  function factsVersion(suggestion) {
+    if (!suggestion?.draft || suggestion.orderRequested || suggestion.first || !Array.isArray(suggestion.checks)) return '';
+    const confirmed = suggestion.checks.filter(({ status, quote }) => status === 'confirmed' && quote?.trim());
+    if (confirmed.length < 2) return '';
+    return [...new Set(confirmed.map(({ label, quote }) => `${label === 'Покрытие' ? 'Что входит' : label} — ${quote}`))].join('\n');
+  }
+
+  function draftVariant() {
+    return factsVersionFor === state.suggestion && factsVersion(state.suggestion) ? 'facts' : 'main';
+  }
+
+  function draftText() {
+    const suggestion = state.suggestion;
+    const variant = draftVariant();
+    const original = variant === 'facts' ? factsVersion(suggestion) : baseDraft();
+    return original && editedDraftKey === draftKey() ? (draftEdits.get(variant) ?? original) : original;
+  }
+
+  function draftKey() {
+    return [state.epoch, state.suggestion?.marker, state.card?.payment?.url, baseDraft()].join('\n');
   }
 
   function questionPreview(text) {
@@ -224,41 +258,50 @@
   function renderEvidence(summary, result) {
     const checks = Array.isArray(result?.checks) ? result.checks : [];
     const sources = Array.isArray(result?.evidence) ? result.evidence : [];
-    const names = sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
+    const additional = sources.filter(({ source, quote }) => !checks.some((check) => check.source === source && check.quote === quote));
+    const names = checks.length || sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
     const question = summary?.question || '';
-    const empty = !!result && !(checks.length || sources.length || names.length) &&
-      (question.includes('?') || !!result.draft);
+    const empty = !(checks.length || sources.length || names.length);
+    const confirmedCount = checks.filter(({ status }) => status === 'confirmed').length + additional.length;
+    const total = checks.length + additional.length;
+    write('verification-count', checks.length && confirmedCount !== total
+      ? confirmedCount + ' из ' + total
+      : confirmedCount ? String(confirmedCount) : names.length ? String(names.length) : '');
     visible('factcheck-question', !!question);
     write('factcheck-question', question);
     visible('factcheck-empty', empty);
-    write('factcheck-empty', empty ? 'В активных файлах нет подтверждённых сведений по этой теме.' : '');
-    updateChildren('verified-sources', [checks, sources, names], () => checks.length
-      ? checks.map(({ label, status, source, quote }) => {
+    write('factcheck-empty', result ? 'В активных файлах нет подтверждённых сведений по этому вопросу.'
+      : 'Здесь появятся цитаты, когда Watson.ai сверит вопрос с базой.');
+    updateChildren('verified-sources', [checks, additional, names], () => [
+      ...checks.map(({ label, status, source, quote }) => {
         const row = textElement('li');
+        row.dataset.status = status;
         row.append(textElement('strong', label));
         if (status === 'confirmed') row.append(textElement('q', quote), textElement('span', source, 'tiny'));
         else row.append(textElement('span', 'Подтверждение в базе не найдено.', 'muted'));
         return row;
-      }) : [
-        ...sources.map(({ source, quote }) => {
-          const row = textElement('li');
-          row.append(textElement('strong', source), textElement('q', quote));
-          return row;
-        }),
-        ...names.map((source) => textElement('li', source))
-      ]);
+      }),
+      ...additional.map(({ source, quote }) => {
+        const row = textElement('li');
+        row.dataset.status = 'confirmed';
+        row.append(textElement('q', quote), textElement('span', source, 'tiny'));
+        return row;
+      }),
+      ...names.map((source) => textElement('li', source))
+    ]);
   }
 
   function renderDeal() {
     const card = state.card;
     visible('deal', !!card);
     const mayConfirm = eligible(state.knowledge) && !!card?.approval && Number(card.approval.split('.')[0]) >= Date.now() && checkoutAllowed();
-    visible('confirmation', mayConfirm);
+    visible('confirmation', mayConfirm && state.view === 'payment');
+    visible('payment-nudge', mayConfirm && !!state.suggestion?.orderRequested);
     if (!card) return;
     const { payment, snapshot } = card;
     write('total', rub(snapshot.amountMinor));
-    visible('settled-total', !mayConfirm);
-    write('settled-total', 'Итого ' + rub(snapshot.amountMinor));
+    write('settled-total', rub(snapshot.amountMinor));
+    write('requested-amount', rub(snapshot.amountMinor));
     updateChildren('facts', snapshot.items, () => factRows(snapshot.items));
     visible('conflict', snapshot.conflicts.length);
     updateChildren('conflict', snapshot.conflicts, () => snapshot.conflicts.map(({ messageId, amountMinor, scope, expected }) =>
@@ -286,6 +329,20 @@
       [time(event.at), event.tool, event.result, event.ms === null ? null : event.ms + ' мс', event.reason].filter(Boolean).join(' · '))));
   }
 
+  function showWorkspace(active) {
+    const hasOrders = !!state.card || !!state.orders.length;
+    if (state.view === 'payment' && !hasOrders) state.view = 'reply';
+    visible('workspace-tabs', active);
+    visible('tab-payment', hasOrders);
+    for (const view of views) {
+      const selected = view === state.view;
+      const button = get('tab-' + view);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      visible(view + '-view', active && selected);
+    }
+  }
+
   function render() {
     const { session, frame, knowledge, suggestion } = state;
     const orgs = session?.organizations || [];
@@ -295,10 +352,16 @@
     const connected = signedIn && !!state.org;
     const summary = ready && suggestion;
     const result = summary?.phase === 'ready' ? summary : null;
-    const draft = ready ? draftText() : '';
+    const key = draftKey();
+    if (editedDraftKey !== key) {
+      draftEdits.clear();
+      editedDraftKey = key;
+    }
+    const hasDraft = ready && !!baseDraft();
+    const draft = hasDraft ? draftText() : '';
     visible('session-context', signedIn);
     replaceOptions(get('org'), orgs.map(({ id, name, shopId }) =>
-      [id, shopId && session.profile?.provider !== 'demo' ? name + ' · ' + shopId : name]), state.org);
+      [id, shopId && session.mode === 'live' ? name + ' · ' + shopId : name]), state.org);
     get('org').disabled = selecting || orgs.length <= 1;
     write('mode', session?.mode === 'fixture' ? 'Демо' : 'Тест ЮKassa');
     visible('knowledge-gate', gate);
@@ -310,27 +373,33 @@
     write('knowledge-gate-hint', gateHint);
     visible('knowledge-action', !connected || !!(frame && knowledge && !ready));
     write('knowledge-action', connected ? 'Настроить' : 'Войти');
-    visible('suggestion', !!(frame && ready));
-    write('suggestion-title', summary?.first ? 'Первое сообщение' : 'Предложенный ответ');
-    visible('suggestion-title', !!draft);
+    showWorkspace(!!(frame && ready));
+    write('suggestion-title', summary?.first ? 'Первое сообщение' : hasDraft ? 'Ответ клиенту' : 'Разбор переписки');
     let status = 'Ждём сообщения';
+    if (summary?.phase === 'reading') status = summary.count ? `Читаем историю · ${numberOfMessages.format(summary.count)}` : 'Читаем историю…';
     if (summary?.phase === 'model') status = summary.first ? 'Готовим первое сообщение…' : 'Сверяем с базой…';
     if (summary?.phase === 'ready') status = summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
     if (summary?.phase === 'failed') status = 'Сверка недоступна';
-    if (readingMedia && readingMedia.record === summary && !draft) status = 'Читаем вложение…';
     write('conversation-status', status);
-    visible('suggestion-draft', !!draft);
-    write('suggestion-draft', draft);
-    get('suggestion-draft').disabled = sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
-      !!running || lastDispatch === draftKey(draft);
+    const hasVersions = !!(hasDraft && factsVersion(result));
+    const selectedFacts = hasVersions && factsVersionFor === result;
+    visible('reply-versions', hasVersions);
+    get('reply-main').setAttribute('aria-pressed', String(!selectedFacts));
+    get('reply-facts').setAttribute('aria-pressed', String(selectedFacts));
+    visible('compose', hasDraft);
+    const editor = get('suggestion-draft');
+    if (editor.value !== draft) editor.value = draft;
+    get('send-draft').disabled = !draft.trim() || sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
+      !!running || lastDispatch === draftKey();
     const recommendation = result?.recommendation;
     const hasConfirmedFact = result?.checks?.some(({ status }) => status === 'confirmed') || result?.evidence?.length;
     const repeatsFactcheck = hasConfirmedFact && /^Сверьте ответ с источником /u.test(recommendation || '');
     visible('suggestion-next', !!recommendation && !repeatsFactcheck);
     write('suggestion-next', recommendation || '');
     renderEvidence(summary, result);
-    visible('draft-actions', !!draft);
-    get('insert').disabled = !frame?.composer || !checkoutAllowed() || !!state.busy;
+    visible('draft-actions', hasDraft && state.view === 'reply');
+    get('insert').disabled = !draft.trim() || !frame?.composer || !checkoutAllowed() || !!state.busy;
+    get('copy').disabled = !draft.trim();
     visible('outreach-call', !!result?.callOpening);
     write('call-opening', result?.callOpening || '');
     visible('order-choice', state.orders.length > 1 || (state.orders.length === 1 && !state.card));
@@ -346,12 +415,10 @@
   function clear(keepFrame = false) {
     running?.controller.abort();
     running = null;
-    cancelBackground();
-    clearTimeout(pendingRead);
-    pendingRead = undefined;
+    pausedRead = null;
     state.epoch++;
     Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, telegramHistory: false,
-      selection: '', error: '', busy: '', message: '' });
+      selection: '', error: '', busy: '', message: '', view: 'reply' });
     if (!keepFrame) state.frame = null;
     lastSync = 0;
   }
@@ -437,7 +504,7 @@
       if (!eligible(response.knowledge) || (state.knowledge && response.knowledge?.revision !== state.knowledge.revision)) {
         running?.controller.abort();
         running = null;
-        cancelBackground();
+        pausedRead = null;
         state.suggestion = null;
       }
       state.orders = response.orders;
@@ -457,24 +524,37 @@
   const histories = new Map();
 
   function newerMarker(candidate, previous) {
-    if (!candidate || candidate === previous) return false;
     if (!previous) return true;
+    if (!candidate || candidate === previous) return false;
     return !(/^\d+$/.test(previous) && /^\d+$/.test(candidate)) || BigInt(candidate) > BigInt(previous);
+  }
+
+  function afterHistoryClear(id, clearedThrough) {
+    return !clearedThrough || /^\d+$/u.test(id) && BigInt(id) > BigInt(clearedThrough);
   }
 
   function planRead() {
     if (!state.opened || !eligible(state.knowledge)) return;
-    const observed = rememberHistory();
-    if (!observed) return;
-    if (running && !running.current()) running.controller.abort();
-    if (readingMedia && !readingMedia.current()) readingMedia.controller.abort();
-    if (preloading && !preloading.current()) preloading.controller.abort();
-    if (state.suggestion?.phase === 'ready' && newerMarker(observed.history.buyer, state.suggestion.marker)) render();
+    rememberHistory();
     if (pendingRead || running) return;
     pendingRead = setTimeout(() => {
       pendingRead = undefined;
       void processHistory();
-    }, 60);
+    }, 170);
+  }
+
+  function cleanMessages(messages) {
+    const lines = [];
+    for (const { role, text, media } of messages) {
+      const content = text || (media && '[' + (mediaLabels[media] || 'Вложение') + ']');
+      if (!content) continue;
+      const characters = [...content.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, ' ')];
+      for (let offset = 0; offset < characters.length; offset += 400) {
+        const line = characters.slice(offset, offset + 400).join('').trim();
+        if (line) lines.push({ role, text: line });
+      }
+    }
+    return lines;
   }
 
   function orderedHistory(messages) {
@@ -491,19 +571,27 @@
     if (!window) return null;
     const key = JSON.stringify([session.id, org, frame.key]);
     let history = histories.get(key);
-    if (!history) {
-      history = { messages: new Map(), ranges: [], remote: null };
+    const newClear = window.clearedThrough && newerMarker(window.clearedThrough, history?.clearedThrough);
+    if (!history || newClear) {
+      if (newClear) {
+        running?.controller.abort();
+        running = null;
+        pausedRead = null;
+        state.suggestion = null;
+        render();
+      }
+      history = { messages: new Map(), ranges: [], remote: null, clearedThrough: window.clearedThrough };
       histories.set(key, history);
     }
-    if (history.revision !== knowledge.revision || !Object.hasOwn(history, 'revision')) {
+    if (history.revision !== knowledge.revision || !history.digests) {
       Object.assign(history, { revision: knowledge.revision, cursor: null, failed: null, suggestion: null,
-        observedAt: performance.now() });
+        remoteTried: false, digests: new Map() });
     }
-    if (history.epoch !== state.epoch) Object.assign(history, { epoch: state.epoch, observedAt: performance.now() });
     if (history.window === window) return { history, atEnd: window.atEnd };
     history.window = window;
-    if (window.messages.length) {
-      const range = { ids: new Set(window.messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
+    const messages = window.messages.filter(({ id }) => afterHistoryClear(id, history.clearedThrough));
+    if (messages.length) {
+      const range = { ids: new Set(messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
       history.ranges = history.ranges.filter((old) => {
         if (![...range.ids].some((id) => old.ids.has(id))) return true;
         for (const id of old.ids) range.ids.add(id);
@@ -512,155 +600,51 @@
         return false;
       });
       history.ranges.push(range);
-      for (const message of window.messages) history.messages.set(message.id, message);
+      for (const message of messages) history.messages.set(message.id, message);
       if (window.atEnd) {
-        const latest = window.messages.at(-1)?.id;
+        const latest = messages.at(-1)?.id;
         if (newerMarker(latest, history.latest)) history.latest = latest;
-        const buyer = window.messages.findLast(({ role }) => role === 'buyer')?.id;
-        if (newerMarker(buyer, history.buyer)) Object.assign(history, { buyer, observedAt: performance.now() });
+        const buyer = messages.findLast(({ role }) => role === 'buyer')?.id;
+        if (buyer && newerMarker(buyer, history.buyer)) history.buyer = buyer;
       }
     }
     return { history, atEnd: window.atEnd };
   }
 
-  function until(signal, work) {
-    signal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const abort = () => reject(signal.reason);
-      signal.addEventListener('abort', abort, { once: true });
-      Promise.resolve().then(() => {
-        signal.throwIfAborted();
-        return work();
-      }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-    });
-  }
-
-  function availableHistory(history) {
-    const tail = history.ranges.findLast(({ end, ids }) => end && ids.has(history.latest));
-    const remote = history.remote;
-    const connected = remote && tail && [...tail.ids].some((id) => remote.messages.has(id));
-    const cache = connected ? new Map([...remote.messages, ...history.messages]) : history.messages;
-    const messages = orderedHistory(cache).filter(({ id }) => !/^\d+$/u.test(id) || !/^\d+$/u.test(history.latest) ||
-      BigInt(id) <= BigInt(history.latest));
-    return { messages, complete: !!(tail?.start || (connected && remote.complete)) };
-  }
-
-  function fastRows(rows) {
-    if (rows.length <= requestRows) return rows;
-    const early = rows.slice(0, 10);
-    const recent = rows.slice(-72);
-    const middle = rows.slice(early.length, -recent.length);
-    const buyers = middle.filter(({ role, text }) => role === 'buyer' && text);
-    const named = buyers.filter(({ text }) => /«[^»]+»|"[^"]+"/u.test(text));
-    const keep = new Set(named.slice(-9));
-    for (let index = buyers.length - 1; index >= 0 && keep.size < 18; index--) keep.add(buyers[index]);
-    for (let index = middle.length - 1; index >= 0 && keep.size < 18; index--) keep.add(middle[index]);
-    return [...early, ...middle.filter((message) => keep.has(message)), ...recent];
-  }
-
-  function conversationInput(messages, complete) {
-    const selected = fastRows(messages);
-    let shortened = selected.length !== messages.length;
-    const rows = [];
-    for (const { role, text, media } of selected) {
-      const content = (text || (media ? '[' + (mediaLabels[media] || 'Вложение') + ']' : ''))
-        .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, ' ').trim();
-      if (!content) continue;
-      const characters = [...content];
-      shortened ||= characters.length > 400;
-      rows.push({ role, text: characters.length <= 400 ? content
-        : characters.slice(0, 160).join('') + ' … ' + characters.slice(-237).join('') });
+  async function conversation(run, messages, complete) {
+    const rows = cleanMessages(messages);
+    if (!rows.length) return null;
+    const base = { org: run.org, chat: run.chat, complete };
+    const send = async (phase, messages, summaries) => {
+      if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
+      return api('/api/conversation', { ...base, phase, messages, summaries, ...(phase === 'reply' && { includeEvidence: true }) });
+    };
+    const digests = new Map();
+    async function digest(messages, summaries) {
+      const key = JSON.stringify([complete, messages, summaries]);
+      const summary = run.history.digests.get(key) ?? (await send('digest', messages, summaries)).summary;
+      digests.set(key, summary);
+      return summary;
     }
-    return { messages: rows, complete: complete && !shortened };
-  }
-
-  function conversation(run, input) {
-    return api('/api/conversation', { org: run.org, chat: run.chat, phase: 'reply', latency: 'fast',
-      summaries: [], includeEvidence: true, ...input });
-  }
-
-  function currentContext(epoch, frame, knowledge) {
-    return isActive() && stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision;
-  }
-
-  function cancelBackground() {
-    preloading?.controller.abort();
-    readingMedia?.controller.abort();
-    preloading = null;
-    readingMedia = null;
-  }
-
-  async function preloadHistory(frame, history) {
-    const { epoch, org, knowledge } = state;
-    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
-    const marker = history.buyer ?? history.latest;
-    if (!peer || preloading || (history.preloadMarker === marker &&
-        (history.remote?.complete || history.remote?.capped || performance.now() < (history.preloadAfter || 0)))) return;
-    const controller = new AbortController();
-    const current = () => !controller.signal.aborted && state.telegramHistory && (history.buyer ?? history.latest) === marker &&
-      currentContext(epoch, frame, knowledge);
-    const run = { controller, current };
-    preloading = run;
-    history.preloadMarker = marker;
-    history.preloadAfter = performance.now() + 15_000;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
-    adapter.watchHistoryInterruption(signal, () => controller.abort());
-    frame.list.addEventListener('scroll', () => controller.abort(), { passive: true, signal });
-    try {
-      const chat = await until(signal, () => history.chat ??= adapter.chatHash(frame.key));
-      const cached = history.remote;
-      let messages = new Map();
-      let beforeId;
-      let complete = false;
-      let joined = false;
-      for (let index = 0; index < historyPages && current(); index++) {
-        const page = await until(signal, () => api('/api/telegram/history', { org, chat, peer, ...(beforeId && { beforeId }) }));
-        if (!current()) return;
-        let next = page.nextBeforeId;
-        if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) return;
-        let overlaps = false;
-        for (const message of page.messages) {
-          const id = String(message.id);
-          overlaps ||= cached?.messages.has(id);
-          messages.set(id, { ...message, id });
-        }
-        if (next === null) {
-          complete = true;
-          break;
-        }
-        if (overlaps && (cached.complete || cached.capped)) {
-          messages = new Map([...cached.messages, ...messages]);
-          beforeId = cached.beforeId;
-          complete = cached.complete;
-          break;
-        }
-        if (overlaps && !joined) {
-          joined = true;
-          messages = new Map([...cached.messages, ...messages]);
-          if (cached.beforeId && cached.beforeId < next) next = cached.beforeId;
-        }
-        beforeId = next;
+    const summaries = [];
+    const maximumRows = 100;
+    const retainedRows = rows.length > maximumRows ? 36 : rows.length;
+    const older = rows.slice(0, -retainedRows);
+    for (let start = 0; start < older.length; start += maximumRows) {
+      summaries.push(await digest(older.slice(start, start + maximumRows), []));
+      if (summaries.length === 8 && start + maximumRows < older.length) {
+        const merged = await digest([], summaries);
+        summaries.splice(0, summaries.length, merged);
       }
-      if (!current()) return;
-      const ordered = orderedHistory(messages);
-      if (ordered.length > historyCacheSize) {
-        const retained = ordered.slice(-historyCacheSize);
-        beforeId = Number(retained[0].id);
-        messages = new Map(retained.map((message) => [message.id, message]));
-        complete = false;
-      }
-      history.remote = { messages, beforeId, complete, capped: !complete && messages.size >= historyCacheSize };
-    } catch {
-      // The visible dialogue remains readable when the optional history service is unavailable.
-    } finally {
-      controller.abort();
-      if (preloading === run) preloading = null;
     }
+    const reply = await send('reply', rows.slice(-retainedRows), summaries);
+    if (run.current()) run.history.digests = digests;
+    return reply;
   }
 
   async function prepareOrder(run, messages) {
     const target = messages.findLast(({ role, text }) => role === 'buyer' && text);
-    if (target?.id !== run.record.marker || !run.current() || state.busy) return;
+    if (!target || !run.current()) return;
     const included = messages.slice(Math.max(0, messages.indexOf(target) - 3), messages.indexOf(target) + 1)
       .filter(({ text }) => !!text).map(({ id, text }) => ({ id, text: text.slice(0, 800) }));
     const result = await api('/api/analyze', { org: run.org, chat: run.chat, messages: included, targetId: target.id,
@@ -670,109 +654,174 @@
     if (!state.orders.some(({ id }) => id === card.id)) state.orders.push({ id: card.id, number: card.number,
       title: card.snapshot.items.map(({ name }) => name).join(', '), status: card.status });
     state.selection = card.id;
-    Object.assign(run.record, { orderId: card.id, orderVersion: card.version });
     showCard(card);
   }
 
-  function insertAutomatic(run) {
-    const draft = draftText();
-    if (run.current() && state.knowledge.autoDraft && checkoutAllowed() && draft && lastDispatch !== draftKey(draft)) {
-      state.message = adapter.insert(run.frame, draft) || 'Ответ готов в поле ввода.';
-    }
+  async function telegramHistory(run, peer, progress, signal) {
+    const cached = run.history.remote;
+    const messages = new Map();
+    let beforeId;
+    do {
+      signal.throwIfAborted();
+      if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
+      const page = await api('/api/telegram/history', { org: run.org, chat: run.chat, peer, ...(beforeId && { beforeId }) });
+      signal.throwIfAborted();
+      let overlaps = false;
+      for (const message of page.messages) {
+        const id = String(message.id);
+        if (messages.has(id) || !afterHistoryClear(id, run.history.clearedThrough)) continue;
+        if (cached?.messages.has(id)) overlaps = true;
+        messages.set(id, { ...message, id });
+      }
+      if (overlaps && cached.complete) {
+        const combined = new Map([...cached.messages, ...messages]);
+        progress({ count: combined.size });
+        return { messages: combined, complete: true };
+      }
+      progress({ count: messages.size });
+      const next = page.nextBeforeId;
+      if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) {
+        return { messages, complete: false };
+      }
+      if (next !== null && !afterHistoryClear(String(next), run.history.clearedThrough)) break;
+      beforeId = next;
+    } while (beforeId);
+    return { messages, complete: true };
   }
 
-  async function completeOrder(run, messages) {
-    try {
-      await prepareOrder(run, messages);
-      insertAutomatic(run);
-    } catch (error) {
-      if (run.current()) state.error = error.message;
-    } finally {
-      if (run.current()) render();
-    }
-  }
-
-  async function enrichMedia(run, messages, buyer, complete) {
-    if (!run.current() || !state.session.assistant) return;
-    const element = adapter.attachment(run.frame);
-    if (!element || element.closest('[data-message-id]')?.dataset.messageId !== buyer.id) return;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
-    const current = () => !signal.aborted && run.current() && lastDispatch !== draftKey(draftText());
-    const waiting = { controller, current, record: run.record };
-    readingMedia?.controller.abort();
-    readingMedia = waiting;
-    render();
-    try {
-      const attachment = await until(signal, () => globalThis.watsonAttachments.fromChat(element));
-      if (!current() || !attachment) return;
-      const parsed = await until(signal, () => api('/api/attachment', { org: run.org, chat: run.chat, attachment }));
-      const text = parsed.text || parsed.summary;
-      if (!current() || !text) return;
-      const enriched = messages.map((message) => message.id === buyer.id
-        ? { ...message, text: [message.text, text].filter(Boolean).join('\n') } : message);
-      const result = await until(signal, () => conversation(run, conversationInput(enriched, complete)));
-      if (!current()) return;
-      const { draft, evidence } = run.record;
-      if ((draft && !result.draft) || (evidence?.length && !result.evidence?.length)) return;
-      Object.assign(run.record, result, { orderRequested: false });
-      insertAutomatic(run);
-    } catch {
-      // The first reply already used the visible message and its attachment type.
-    } finally {
-      controller.abort();
-      if (readingMedia === waiting) {
-        readingMedia = null;
-        if (run.current()) render();
+  async function collectChatHistory(run, peer, onProgress) {
+    const history = run.history;
+    const newestBeforeRead = history.buyer;
+    if (peer) {
+      const waiting = new AbortController();
+      const signal = AbortSignal.any([run.controller.signal, waiting.signal]);
+      const interruption = new Promise((resolve) => {
+        adapter.watchHistoryInterruption(signal, (interrupted) => {
+          resolve({ messages: [], complete: false, interrupted, newestBeforeRead });
+          waiting.abort();
+        });
+      });
+      try {
+        const remote = await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
+        if (remote.interrupted) return remote;
+        if (run.current()) {
+          history.remote = remote;
+          history.remoteTried = true;
+        }
+        const messages = orderedHistory(remote.messages);
+        const remoteBuyer = messages.findLast(({ role }) => role === 'buyer')?.id;
+        if (!newestBeforeRead || remote.messages.has(newestBeforeRead) ||
+            (remoteBuyer && newerMarker(remoteBuyer, newestBeforeRead))) return { messages, complete: remote.complete };
+      } catch (error) {
+        if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
+        history.remoteTried = true;
+      } finally {
+        waiting.abort();
       }
     }
+    const complete = history.ranges.some(({ ids, start, end }) => start && end && ids.has(history.latest));
+    const messages = orderedHistory(history.messages);
+    onProgress({ count: messages.length });
+    return { messages, complete };
   }
 
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
-    if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || running || !isActive()) return;
+    if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
     const observed = rememberHistory();
-    if (!observed?.atEnd) return;
-    const { history } = observed;
-    const marker = history.buyer;
+    if (!observed) return;
+    const { history, atEnd } = observed;
+    const marker = atEnd ? history.buyer : null;
+    if (pausedRead) {
+      if (!marker) return;
+      if (!pausedRead.marker) {
+        pausedRead.marker = marker;
+        return;
+      }
+      if (!newerMarker(marker, pausedRead.marker)) return;
+      pausedRead = null;
+    }
+    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
     const prior = state.suggestion || history.suggestion;
     if (!state.suggestion && prior) {
       state.suggestion = prior;
       render();
     }
-    const first = !history.messages.size && adapter.isEmptyDirect(frame);
-    if (first ? prior?.first : !newerMarker(marker, history.cursor) || marker === history.failed) {
-      void preloadHistory(frame, history);
-      return;
-    }
-    const { messages, complete } = availableHistory(history);
-    const buyer = history.messages.get(marker);
-    const input = conversationInput(messages, complete);
-    if (!first && !input.messages.length) return;
-    const record = { marker, first, phase: 'model', count: input.messages.length,
-      complete: input.complete, question: questionPreview(buyer?.text) };
+    const first = !peer && !history.messages.size && adapter.isEmptyDirect(frame);
+    const initialRemote = peer && !history.remoteTried;
+    if (first ? prior?.first : !initialRemote &&
+        (!marker || !newerMarker(marker, history.cursor) || marker === history.failed)) return;
     const controller = new AbortController();
-    const run = { org, frame, record, controller, current: () => !controller.signal.aborted &&
-      state.suggestion === record && history.buyer === marker && currentContext(epoch, frame, knowledge) };
+    const record = { marker, first, phase: 'reading', count: 0, question: questionPreview(history.messages.get(marker)?.text) };
+    const run = { org, controller, history, current: () => running === run && !controller.signal.aborted && isActive() &&
+      stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision };
     state.suggestion = record;
     state.message = '';
-    state.error = '';
     running = run;
     render();
     try {
-      const startedAt = Math.max(history.observedAt, state.openedAt);
-      const remaining = first ? replyBudget : Math.ceil(startedAt + replyBudget - performance.now());
-      if (remaining <= 0) throw new DOMException('Срок сверки истёк.', 'TimeoutError');
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(remaining)]);
-      run.chat = await until(signal, () => history.chat ??= adapter.chatHash(frame.key));
+      if (!(await rpc({ kind: 'active', href: location.href }))?.data || !run.current()) return;
+      run.chat = await adapter.chatHash(frame.key);
       if (!run.current()) return;
-      const result = await until(signal, () => first
-        ? api('/api/outreach', { org, chat: run.chat, includeEvidence: true, latency: 'fast' })
-        : conversation(run, input));
-      signal.throwIfAborted();
-      if (!run.current() || (first && !adapter.isEmptyDirect(frame))) return;
-      Object.assign(record, result, { phase: 'ready' });
-      Object.assign(history, { cursor: marker, failed: null, suggestion: record });
+      async function proposeOutreach() {
+        Object.assign(record, { phase: 'model', first: true });
+        render();
+        const result = await api('/api/outreach', { org, chat: run.chat, includeEvidence: true });
+        if (!run.current() || !adapter.isEmptyDirect(frame)) return;
+        Object.assign(record, result, { phase: 'ready' });
+        history.suggestion = record;
+      }
+      if (first) {
+        await proposeOutreach();
+      } else {
+        const latestMedia = state.session.assistant && adapter.attachment(frame);
+        const mediaId = latestMedia && latestMedia.closest('[data-message-id]')?.dataset.messageId;
+        const attachment = mediaId === marker ? globalThis.watsonAttachments.fromChat(latestMedia).catch(() => null) : null;
+        const onProgress = ({ count }) => {
+          if (run.current() && count !== record.count) {
+            record.count = count;
+            render();
+          }
+        };
+        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, peer, onProgress);
+        if (!run.current()) return;
+        if (interrupted) {
+          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || history.buyer };
+          return;
+        }
+        if (!messages.length) {
+          if (peer && !prior?.first && adapter.isEmptyDirect(frame)) await proposeOutreach();
+          return;
+        }
+        const buyer = messages.findLast(({ role }) => role === 'buyer');
+        if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
+        const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
+        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id,
+          question: questionPreview(buyer.text) });
+        render();
+        let contextMessages = messages;
+        if (attachment && buyer.id === mediaId) {
+          const captured = await attachment;
+          if (!run.current() || superseded()) return;
+          if (captured) {
+            const parsed = await api('/api/attachment', { org, chat: run.chat, attachment: captured }).catch(() => null);
+            if (parsed?.text || parsed?.summary) {
+              contextMessages = messages.map((message) => message.id === buyer.id
+                ? { ...message, text: [message.text, parsed.text || parsed.summary].filter(Boolean).join('\n') } : message);
+            }
+          }
+        }
+        if (!run.current() || superseded()) return;
+        const result = await conversation(run, contextMessages, complete);
+        if (!run.current() || superseded() || !result) return;
+        Object.assign(record, result, { phase: 'ready' });
+        Object.assign(history, { cursor: buyer.id, failed: null, suggestion: record });
+        render();
+        if (result.orderRequested) await prepareOrder(run, contextMessages);
+        if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
+          state.message = adapter.insert(frame, draftText()) || 'Ответ готов в поле ввода.';
+        }
+      }
       announce(record.draft ? 'Ответ готов' : 'Сверка завершена');
     } catch (error) {
       if (run.current() && error.name !== 'AbortError') {
@@ -780,29 +829,22 @@
           state.knowledge = null;
           lastSync = 0;
         } else {
-          history.failed = marker;
-          record.phase = 'failed';
-          state.error = error.name === 'TimeoutError' || error.code === 'reply_timeout'
-            ? 'Сверка не завершилась вовремя.' : error.message;
+          if (record.phase !== 'ready') {
+            if (record.marker) history.failed = record.marker;
+            else if (peer) history.remoteTried = true;
+            record.phase = 'failed';
+          }
+          state.error = error.message;
         }
       }
     } finally {
       if (running === run) {
         running = null;
-        if (state.suggestion === record && record.phase === 'model') state.suggestion = prior || null;
+        if (state.suggestion === record && ['reading', 'model'].includes(record.phase)) state.suggestion = prior || null;
         render();
+        if (record.marker && newerMarker(history.buyer, record.marker)) planRead();
       }
     }
-    if (record.phase === 'ready' && run.current()) {
-      if (record.orderRequested) void completeOrder(run, messages);
-      else {
-        insertAutomatic(run);
-        render();
-        if (buyer?.media && messages.at(-1)?.id === buyer.id) void enrichMedia(run, messages, buyer, complete);
-      }
-    }
-    if (run.current()) void preloadHistory(frame, history);
-    else if (history.buyer !== marker) planRead();
   }
 
   async function probeChat() {
@@ -849,7 +891,7 @@
     panel.hidden = !open;
     panel.inert = !open;
     if (open) {
-      state.openedAt = performance.now();
+      pausedRead = null;
       updateFrame();
       render();
       if (focus) get('close').focus({ preventScroll: true });
@@ -859,9 +901,6 @@
       const key = adapter.routeKey();
       if (key) dismissed.add(key);
       running?.controller.abort();
-      cancelBackground();
-      clearTimeout(pendingRead);
-      pendingRead = undefined;
       watch(null);
       get('open').focus({ preventScroll: true });
     }
@@ -925,9 +964,26 @@
     }
   }
 
-  for (const id of ['settings', 'knowledge-action']) get(id).addEventListener('click', (event) => {
+  for (const id of ['settings', 'knowledge-action', 'open-knowledge']) get(id).addEventListener('click', (event) => {
     if (!globalThis.watsonTelegramSettings?.open(event.currentTarget)) void rpc({ kind: 'openOptions' });
   });
+  function selectView(view) {
+    state.view = view;
+    render();
+    get('tab-' + view).focus();
+    get(view + '-view').closest('.scroll').scrollTop = 0;
+  }
+  for (const view of views) get('tab-' + view).addEventListener('click', () => selectView(view));
+  get('workspace-tabs').addEventListener('keydown', (event) => {
+    const available = views.filter((view) => !get('tab-' + view).hidden);
+    const position = available.indexOf(state.view);
+    const next = { ArrowLeft: (position + available.length - 1) % available.length,
+      ArrowRight: (position + 1) % available.length, Home: 0, End: available.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectView(available[next]);
+  });
+  get('payment-nudge').addEventListener('click', () => selectView('payment'));
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
   panel.addEventListener('keydown', (event) => {
@@ -957,13 +1013,20 @@
   get('accept').addEventListener('change', (event) => { state.accepted = event.target.checked; render(); });
   get('confirm').addEventListener('click', () => void payment('confirm'));
   get('check').addEventListener('click', () => void payment('check'));
-  get('suggestion-draft').addEventListener('click', async (event) => {
+  get('reply-main').addEventListener('click', () => { factsVersionFor = null; render(); });
+  get('reply-facts').addEventListener('click', () => { factsVersionFor = state.suggestion; render(); });
+  get('suggestion-draft').addEventListener('input', (event) => {
+    if (editedDraftKey !== draftKey()) return;
+    draftEdits.set(draftVariant(), event.currentTarget.value);
+    render();
+  });
+  get('send-draft').addEventListener('click', async (event) => {
     if (!event.isTrusted || sendingDraft || running || state.busy || !checkoutAllowed()) return;
     const { epoch, frame } = state;
-    const draft = draftText();
-    const key = draftKey(draft);
+    const draft = draftText().trim();
+    const key = draftKey();
     if (!draft || !frame?.composer || !eligible(state.knowledge) || lastDispatch === key) return;
-    const current = () => state.opened && stillHere(epoch, frame) && eligible(state.knowledge) && key === draftKey(draftText());
+    const current = () => state.opened && stillHere(epoch, frame) && eligible(state.knowledge) && key === draftKey() && draft === draftText().trim();
     sendingDraft = true;
     render();
     try {
@@ -978,7 +1041,7 @@
     }
   });
   get('copy').addEventListener('click', async () => {
-    const draft = draftText();
+    const draft = draftText().trim();
     if (!draft || !eligible(state.knowledge)) return;
     try {
       await navigator.clipboard.writeText(draft);
@@ -991,9 +1054,9 @@
   });
   get('insert').addEventListener('click', async () => {
     const { epoch, frame } = state;
-    const draft = draftText();
+    const draft = draftText().trim();
     if (!draft || !frame || !eligible(state.knowledge) || !(await rpc({ kind: 'active', href: location.href }))?.data ||
-        !stillHere(epoch, frame) || draft !== draftText()) return;
+        !stillHere(epoch, frame) || draft !== draftText().trim()) return;
     state.message = adapter.insert(frame, draft) || 'Ответ готов в поле ввода.';
     render();
   });
@@ -1014,10 +1077,7 @@
     if (state.opened) { updateFrame(); void sync(true); }
     else void probeChat();
   });
-  window.addEventListener('pagehide', () => {
-    running?.controller.abort();
-    cancelBackground();
-  });
+  window.addEventListener('pagehide', () => running?.controller.abort());
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     safeTheme();

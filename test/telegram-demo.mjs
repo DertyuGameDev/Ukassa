@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { root } from '../server/config.mjs';
-import { Knowledge } from '../server/knowledge.mjs';
 import { evidence, launchFixture, signIn } from './fixture-browser.mjs';
 
 const webA = 'https://web.telegram.org/a/';
@@ -25,20 +24,35 @@ context.on('request', (request) => {
 });
 
 async function seedLocalProfile() {
-  const knowledge = new Knowledge(app.store, {
-    mode: 'fixture', model: { provider: model }, dataDir: dirname(app.store.get('PRAGMA database_list').file)
-  });
-  const org = { id: 'kurs', storeRef: 'fixture-kurs' };
-  const bytes = Buffer.from('Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.');
-  knowledge.register(org, org.storeRef);
-  await knowledge.upload(org, {
-    id: randomUUID(), name: 'Прайс.txt', mime: 'text/plain', size: bytes.length, offset: 0, data: bytes.toString('base64')
-  });
   const worker = context.serviceWorkers().find((candidate) => new URL(candidate.url()).hostname === env.extensionId);
   assert(worker, 'Fixture extension service worker is missing.');
   // Disable the bundled demo account in this isolated browser to exercise the staff sign-in form.
   await worker.evaluate(() => chrome.storage.session.set({ demoSignedOut: true }));
   await signIn(env);
+  const options = await context.newPage();
+  try {
+    await options.goto('chrome-extension://' + env.extensionId + '/options.html');
+    await options.getByRole('button', { name: 'Создать базу магазина' }).click();
+    await options.getByLabel('Файлы о компании').setInputFiles([
+      { name: 'Прайс.txt', mimeType: 'text/plain', buffer: Buffer.from('Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.') },
+      { name: 'Занятия.md', mimeType: 'text/markdown', buffer: Buffer.from('# Занятия\n\nТариф «Стандарт» включает две встречи с преподавателем.') }
+    ]);
+    await options.getByRole('button', { name: 'Загрузить файлы' }).click();
+    await options.locator('#upload-summary').filter({ hasText: 'Сохранено 2 из 2' }).waitFor();
+    await options.locator('#knowledge-status').filter({ hasText: 'База подключена.' }).waitFor();
+    await options.screenshot({ path: join(evidence, 'knowledge-files-redesign.png'), animations: 'disabled' });
+    await options.getByRole('tab', { name: 'Контекст модели' }).click();
+    const markdown = await options.locator('#context-markdown').textContent();
+    assert.match(markdown, /## Прайс\.txt[\s\S]*1990 ₽/u);
+    assert.match(markdown, /## Занятия\.md[\s\S]*две встречи/u);
+    const [download] = await Promise.all([options.waitForEvent('download'), options.getByRole('button', { name: 'Скачать .md' }).click()]);
+    assert.equal(download.suggestedFilename(), 'context.md');
+    assert.equal(await readFile(await download.path(), 'utf8'), markdown);
+    await options.screenshot({ path: join(evidence, 'knowledge-context-redesign.png'), animations: 'disabled' });
+  } finally {
+    await options.close();
+    await page.bringToFront();
+  }
 }
 
 async function seedHostedDemo() {
@@ -98,13 +112,14 @@ try {
   await panel.locator('#conversation-status').filter({ hasText: 'Прочитано · 2' }).waitFor({ timeout });
   const suggestion = panel.locator('#suggestion-draft');
   await suggestion.waitFor({ timeout });
-  assert.ok((await suggestion.textContent()).trim());
+  assert.ok((await suggestion.inputValue()).trim());
   assert.equal(await page.locator('#editable-message-text').innerText(), '');
+  await shot('proposal');
+  await hold();
+  await panel.getByRole('tab', { name: 'Оплата' }).click({ timeout });
   const confirmation = panel.getByRole('button', { name: publicOrigin ? /Подтвердить 19,90/u : /Подтвердить 3\s?980/u });
   await confirmation.waitFor({ timeout });
   assert.equal(confirmations, 0);
-  await shot('proposal');
-  await hold();
   await confirmation.click();
 
   const payment = panel.locator('#payment');
