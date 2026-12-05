@@ -228,6 +228,7 @@ try {
   const question = { id: 12, role: 'buyer', text: 'Сколько оно длится?' };
   const followup = { id: 13, role: 'buyer', text: 'Подскажите, сколько минут длится занятие?' };
   let transcript = [older, question];
+  let olderRequest;
   await context.route(origin + '/api/v1/context', async (route) => {
     contextRequests.push(route.request().postDataJSON());
     const response = await route.fetch();
@@ -243,6 +244,7 @@ try {
     replies.push(body);
     const response = await route.fetch();
     if (replies.length === 2) {
+      olderRequest = route.request();
       assert.match((await response.json()).draft, /45 минут/u);
       rendered.resolve();
       await releaseOldReply.promise;
@@ -333,7 +335,9 @@ try {
   releaseIndex.resolve();
   await settings.waitFor({ state: 'detached' });
   await draftWith('75 минут');
+  const olderDelivered = context.waitForEvent('requestfinished', { predicate: (request) => request === olderRequest });
   releaseOldReply.resolve();
+  await olderDelivered;
   await page.waitForFunction(() => document.getElementById('otmetka-extension').shadowRoot.getElementById('panel')
     .getAttribute('aria-busy') === 'false');
   assert.equal(forced(), beforeRefresh + 1);
@@ -353,6 +357,7 @@ try {
   await page.keyboard.press('Enter');
   await settings.waitFor({ state: 'detached' });
   await unchangedCheck;
+  await page.waitForTimeout(250);
   assert.equal(forced(), beforeRefresh + 2);
   assert.equal(replies.length, 3);
   assert.equal(historyRequests.length, 2);
