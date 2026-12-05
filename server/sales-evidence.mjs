@@ -32,6 +32,7 @@ const labels = {
   description: 'Описание', audience: 'Кому подходит', coverage: 'Покрытие', duration: 'Срок',
   exclusions: 'Исключения', price: 'Стоимость', limit: 'Лимит выплаты'
 };
+const identity = (value) => value;
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 });
 
 function clean(value) {
@@ -88,9 +89,10 @@ function tableSchema(header) {
   return { header, kinds };
 }
 
-function tableFacts(schema, row, fallback, raw) {
+function tableFacts(schema, row, fallback, raw, annotate = identity) {
   if (!row || row.length !== schema.kinds.length) return [];
-  const item = row[schema.kinds.indexOf('product')];
+  const productColumn = schema.kinds.indexOf('product');
+  const item = row[productColumn];
   const product = item?.value && !placeholder.test(item.value) && !contact.test(item.value) ? item.value : '';
   const context = product || fallback;
   const category = row[schema.kinds.indexOf('category')]?.value;
@@ -110,25 +112,28 @@ function tableFacts(schema, row, fallback, raw) {
     const descriptor = product ? ' для «' + product + '»' : '';
     const valueUnit = unit || (kind === 'duration' && /\bdays?$/iu.test(heading) ? 'дней' : '');
     const suffix = (valueUnit ? ' (' + valueUnit + ')' : '') + ' — ' + value + (/[.!]$/u.test(value) ? '' : '.');
-    return [{ quote, text: label + descriptor + suffix, context, statement: label + suffix, kind, value, product,
-      category, section: fallback, ...(minorUnits && { normalizedAmount: value }) }];
+    return [annotate({ quote, text: label + descriptor + suffix, context, statement: label + suffix, kind, value, product,
+      category, section: fallback, ...(minorUnits && { normalizedAmount: value }) }, index)];
   });
   const quote = item?.quote.length >= 5 ? item.quote : raw.trim();
   if (product && (facts.length || category) && usable(quote, product)) {
     const description = facts.find(({ kind }) => kind === 'description')?.value;
-    facts.push({ quote, text: 'В каталоге есть «' + product + '».', context, kind: 'product', product,
-      category, section: [description, fallback].filter(Boolean).join(' ') });
+    facts.push(annotate({ quote, text: 'В каталоге есть «' + product + '».', context, kind: 'product', product,
+      category, section: [description, fallback].filter(Boolean).join(' ') }, productColumn));
   }
   return facts;
 }
 
-function csvRecords(excerpt, name, truncated = false) {
+function delimitedTable(excerpt, truncated, headerSchema) {
+  const lines = excerpt.split(/(?<=\n)/u);
   for (const delimiter of ['\t', ';', ',']) {
     let record = '';
+    let rowNumber;
     let schema;
     let header;
     const records = [];
-    for (const line of excerpt.split(/(?<=\n)/u)) {
+    for (const [index, line] of lines.entries()) {
+      if (!record) rowNumber = index + 1;
       record += line;
       const row = cells(record, delimiter);
       if (row === null) continue;
@@ -137,19 +142,25 @@ function csvRecords(excerpt, name, truncated = false) {
       record = '';
       if (incomplete) break;
       if (!row.some(({ quote }) => quote)) continue;
-      if (schema) {
-        const facts = tableFacts(schema, row, name, raw);
-        if (facts.length) records.push({ raw, facts });
-      }
+      if (schema) records.push({ raw, row, rowNumber });
       else {
-        schema = tableSchema(row);
+        schema = headerSchema(row);
         if (!schema) break;
         header = raw;
       }
     }
-    if (schema) return { header, records };
+    if (schema) return { header, schema, records };
   }
   return null;
+}
+
+function csvRecords(excerpt, name, truncated = false) {
+  const table = delimitedTable(excerpt, truncated, tableSchema);
+  if (!table) return null;
+  return { header: table.header, records: table.records.flatMap(({ raw, row }) => {
+    const facts = tableFacts(table.schema, row, name, raw);
+    return facts.length ? [{ raw, facts }] : [];
+  }) };
 }
 
 export function archiveKnowledgeParts(name, excerpt) {
@@ -166,11 +177,11 @@ export function knowledgeSourceKind(name, excerpt) {
   return ['\t', ';', ','].some((separator) => firstLine.includes(separator) && tableSchema(cells(firstLine, separator))) ? 'table' : 'text';
 }
 
-function tablesInSource(name, excerpt, truncated = false) {
+function tablesInSource(name, excerpt, truncated = false, parse = csvRecords) {
   if (sourceScaffolding.test(name)) return [];
   const structured = [worksheetCheckPrefix, ...tablePrefixes].some((prefix) => excerpt.startsWith(prefix));
   if (!structured) {
-    const table = csvRecords(excerpt, name, truncated && !/\.(?:xlsx|xlsm)$/iu.test(name));
+    const table = parse(excerpt, name, truncated && !/\.(?:xlsx|xlsm)$/iu.test(name));
     return table ? [{ title: '', ...table }] : [];
   }
   return excerpt.split('\n\n').flatMap((block) => {
@@ -180,8 +191,8 @@ function tablesInSource(name, excerpt, truncated = false) {
     if (!prefix || newline < 0) return [];
     const title = block.slice(0, newline);
     const label = title.slice(prefix.length);
-    const table = !sourceScaffolding.test(label) && csvRecords(block.slice(newline + 1), name + ' · ' + label);
-    return table ? [{ title, ...table }] : [];
+    const table = !sourceScaffolding.test(label) && parse(block.slice(newline + 1), name + ' · ' + label);
+    return table ? [{ title, label, prefix, ...table }] : [];
   });
 }
 
@@ -213,7 +224,7 @@ export function focusTableSource(name, excerpt, { rank, target, limit, truncated
   return [...chosen].map(([table, rows]) => [table.title, table.header, ...rows].filter(Boolean).join('\n')).join('\n\n');
 }
 
-function proseFacts(excerpt, name) {
+function proseFacts(excerpt, name, annotate) {
   const lines = excerpt.split(/(?<=\n)/u);
   const facts = [];
   const sections = [];
@@ -262,25 +273,34 @@ function proseFacts(excerpt, name) {
         index++;
         while (lines[index + 1]?.includes('|')) {
           const raw = lines[++index];
-          if (schema) facts.push(...tableFacts(schema, cells(raw, '|'), context, raw));
+          if (!schema) continue;
+          const locate = annotate && ((fact, column) => annotate(fact, { row: index + 1, column: schema.header[column].quote,
+            ...(context !== name && { section: context }) }));
+          facts.push(...tableFacts(schema, cells(raw, '|'), context, raw, locate));
         }
       }
       continue;
     }
 
+    const firstLine = index + 1;
     let content = lines[index].trimStart().replace(/^(?:[-*+]\s+|\d+[.)]\s+)/u, '');
     while (!/[.!?]$/u.test(content.trimEnd()) && lines[index + 1]) {
       const next = lines[index + 1].trim();
       if (!/^\p{Ll}/u.test(next) || placeholder.test(next) || next.includes('|')) break;
       content += lines[++index];
     }
+    let previousEnd = 0;
     for (const part of content.split(/(?<=[!?])\s+|(?<=\.)\s+(?=[\p{Lu}\p{N}«"])/u)) {
       const quote = part.trim();
+      const start = annotate ? content.indexOf(part, previousEnd) : 0;
+      previousEnd = start + part.length;
       const text = clean(quote);
       if (!usable(quote, text) || sectionScaffolding.test(text) || !/\s/u.test(text) ||
           !(/[.!]$/u.test(text) || /\d/u.test(text) ||
             /(?<!\p{L})(?:действу|покрыва|защища|включа|предусмотр|проход|провод|доступ|стои|дли|работа|возмеща|компенсиру|подход|предназнач|рассчитан|предлага)\p{L}*/iu.test(text))) continue;
-      facts.push({ quote, text, context, paragraph });
+      const fact = { quote, text, context, paragraph };
+      const row = annotate ? firstLine + (content.slice(0, start + part.indexOf(quote)).match(/\n/gu)?.length || 0) : 0;
+      facts.push(annotate ? annotate(fact, { row, ...(context !== name && { section: context }) }) : fact);
     }
   }
   return facts;
@@ -301,4 +321,93 @@ function fileFacts(name, excerpt, archive = true) {
 export function salesEvidence(sources) {
   return sources.flatMap(({ name, excerpt }, sourceIndex) =>
     fileFacts(name, excerpt).map((fact) => ({ sourceIndex, ...fact })));
+}
+
+const indexedHeaders = {
+  productId: /^(?:(?:tariff|product|service|plan)\s+(?:id|code)|(?:код|id|идентификатор)\s+(?:тарифа|товара|продукта|полиса|услуги))$/u,
+  recordId: /^(?:id|record id|row id|код записи|id записи)$/u,
+  alias: /^(?:alias|псевдоним|синоним)$/u,
+  available: /^(?:available|is available|доступность|доступен|доступно)$/u,
+  caseId: /^(?:case id|scenario id|id случая|код случая|идентификатор случая)$/u,
+  title: /^(?:ситуация|случай|сценарий|case|scenario|case title|situation)$/u,
+  details: /^(?:что произошло|вводные|details|case description|what happened)$/u,
+  decision: /^(?:решение|decision|вердикт)$/u,
+  reason: /^(?:почему|обоснование|причина решения|reason|rationale|quote)$/u,
+  ask: /^(?:что уточнить|уточняющий вопрос|ask|clarifying question)$/u
+};
+
+function indexTableHeader(header) {
+  const names = header.map(({ value }) => value.replace(/([a-z])([A-Z])/gu, '$1 $2')
+    .replace(/[\s_-]+/gu, ' ').toLowerCase());
+  const columns = Object.fromEntries(Object.entries(indexedHeaders).map(([field, pattern]) =>
+    [field, names.findIndex((name) => pattern.test(name))]));
+  const sales = tableSchema(header);
+  if (columns.caseId >= 0) {
+    return columns.decision >= 0 && columns.reason >= 0 && (columns.title >= 0 || columns.details >= 0)
+      ? { header, columns, caseTable: true } : null;
+  }
+  return sales || (columns.productId >= 0 && columns.alias >= 0) ? { header, columns, sales } : null;
+}
+
+function indexTableRecords(table, name, reference, output) {
+  const { schema, prefix, label, records } = table;
+  const { header, columns, sales, caseTable } = schema;
+  const location = prefix === worksheetTitlePrefix ? { sheet: label } : prefix ? { table: label } : {};
+  const hasRows = !prefix && !/\.(?:xlsx|xlsm)$/iu.test(name);
+  const fallback = label ? name + ' · ' + label : name;
+  for (const { raw, row, rowNumber } of records) {
+    if (row.length !== header.length) continue;
+    const cell = (field) => row[columns[field]]?.value;
+    const productId = cell('productId');
+    const caseId = cell('caseId');
+    const recordId = caseId || cell('recordId') || productId;
+    const locate = (index) => ({ ...reference, ...location, ...(hasRows && { row: rowNumber }),
+      ...(recordId && { recordId }), ...(header[index]?.quote && { column: header[index].quote }) });
+    if (caseTable) {
+      const title = cell('title');
+      const details = cell('details');
+      const situation = title && details && title !== details ? title + (/[.!?…]$/u.test(title) ? ' ' : '. ') + details : title || details;
+      const decision = cell('decision');
+      const quote = row[columns.reason]?.quote;
+      if (caseId && situation && decision && quote) {
+        const product = row[header.findIndex(({ value }) => column(value) === 'product')]?.value;
+        const ask = cell('ask');
+        output.cases.push({ caseId, ...(productId && { productId }), ...(product && { product }), situation,
+          decision, quote, ...(ask && { ask }), locator: locate(columns.reason) });
+      }
+      continue;
+    }
+    const alias = cell('alias');
+    if (productId && alias) output.aliases.push({ productId, alias });
+    if (!sales) continue;
+    const flag = cell('available')?.toLowerCase();
+    const available = flag === '1' || flag === 'true' ? true : flag === '0' || flag === 'false' ? false : undefined;
+    const annotate = (fact, column) => ({ ...fact, ...(productId && { productId }),
+      ...(available !== undefined && { available }), locator: locate(column) });
+    output.facts.push(...tableFacts(sales, row, fallback, raw, annotate));
+  }
+}
+
+export function indexKnowledgeSource({ name, excerpt, id, sourceId, truncated = false }) {
+  const output = { facts: [], aliases: [], cases: [] };
+  const reference = { ...(sourceId && { sourceId }), ...(id && { versionId: id }) };
+  function visit(path, text, location, partial, archive = true) {
+    const file = path.split(/[\\/]/u).at(-1);
+    if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) ||
+        text.startsWith(sqlTextPrefix.trimEnd() + '\n') || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(text)) return;
+    const parts = archive && archiveKnowledgeParts(file, text);
+    if (parts) {
+      for (const { name: member, content } of parts) visit(member, content, { ...location, member }, partial, false);
+      return;
+    }
+    const tables = tablesInSource(file, text, partial, (body, _, clipped) => delimitedTable(body, clipped, indexTableHeader));
+    if (tables.length || knowledgeSourceKind(file, text) === 'table') {
+      for (const table of tables) indexTableRecords(table, file, location, output);
+      return;
+    }
+    const intact = partial && !/[.!?\n]\s*$/u.test(text) ? text.slice(0, text.lastIndexOf('\n') + 1) : text;
+    output.facts.push(...proseFacts(intact, file, (fact, anchor) => ({ ...fact, locator: { ...location, ...anchor } })));
+  }
+  visit(name, excerpt, reference, truncated);
+  return output;
 }
