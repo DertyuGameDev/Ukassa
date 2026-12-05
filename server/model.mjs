@@ -71,10 +71,11 @@ export class LanguageModel {
       : { model: name, messages: conversation, temperature: 0,
           response_format: { type: 'json_schema', json_schema: { name: 'chat_extraction', strict: true, schema: format } } };
     try {
+      const credential = typeof key === 'function' ? await key() : key;
       const response = await fetch(url + (ollama ? '/api/chat' : '/chat/completions'), {
         method: 'POST', redirect: 'error',
         signal: AbortSignal.timeout(timeout),
-        headers: { 'content-type': 'application/json', ...(key && { authorization: 'Bearer ' + key }) },
+        headers: { 'content-type': 'application/json', ...(credential && { authorization: 'Bearer ' + credential }) },
         body: JSON.stringify(body)
       });
       if (!response.ok) throw new Error('model_http_' + response.status);

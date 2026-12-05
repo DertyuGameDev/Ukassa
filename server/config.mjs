@@ -97,7 +97,7 @@ async function fixtureConfig() {
   };
 }
 
-export async function readSettings(env = process.env) {
+export async function readSettings(env = process.env, { modelKey } = {}) {
   const mode = env.APP_MODE || 'fixture';
   if (!['fixture', 'live'].includes(mode)) throw new Error('APP_MODE must be fixture or live');
   const provider = env.MODEL_PROVIDER || 'ollama';
@@ -169,7 +169,7 @@ export async function readSettings(env = process.env) {
       memberships: { [org]: { role: 'integration', chats: '*' } } });
   }
   const modelUrl = readUrl(env.MODEL_URL || 'http://127.0.0.1:11439', 'MODEL_URL');
-  if (provider === 'openai-compatible' && new URL(modelUrl).protocol === 'https:' && !env.MODEL_API_KEY) {
+  if (provider === 'openai-compatible' && new URL(modelUrl).protocol === 'https:' && !env.MODEL_API_KEY && !modelKey) {
     throw new Error('MODEL_API_KEY is required for a remote model');
   }
   return {
@@ -180,7 +180,7 @@ export async function readSettings(env = process.env) {
     port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin,
     model: {
       provider, url: modelUrl, name: provider === 'codex' ? (env.MODEL_CODEX_MODEL || 'Codex default') : (env.MODEL_NAME || 'qwen3:4b'),
-      key: env.MODEL_API_KEY || '', codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,
+      key: env.MODEL_API_KEY || modelKey || '', codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,
       timeout: bounded(env, 'MODEL_TIMEOUT_MS', provider === 'codex' ? 80000 : 45000, 1000, 90000)
     },
     mcpTimeout: bounded(env, 'MCP_TIMEOUT_MS', 12000, 250, 30000),

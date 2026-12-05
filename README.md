@@ -49,7 +49,7 @@ npm run demo:api -- --confirm --wait
 
 ### Стенд на Vercel
 
-`api/index.mjs` запускает те же обработчики API с симулятором MCP. Для развёртывания используются Node.js 24 и отдельное приватное Vercel Blob, подключённое к проекту. Функция хранит снимок SQLite с проверкой ETag. Если другое выполнение сохранило изменения раньше, запрос повторяется на новом снимке. Тестовые платежи и журнал фиксируются до отправки ответа.
+`api/index.mjs` запускает те же обработчики API с симулятором MCP. Для развёртывания используются Node.js 24+ и отдельное приватное Vercel Blob, подключённое к проекту. Функция хранит снимок SQLite с проверкой ETag. Если другое выполнение сохранило изменения раньше, запрос повторяется на новом снимке. Тестовые платежи и журнал фиксируются до отправки ответа.
 
 Задайте `APP_MODE=fixture`, `APP_PUBLIC_ORIGIN`, `APP_ALLOWED_ORIGINS`, `APP_BUSINESSES_FILE=businesses.example.json` и отдельные ключи сотрудников и интеграций из примера конфигурации. Для AI Gateway используйте `MODEL_PROVIDER=openai-compatible`, `MODEL_URL=https://ai-gateway.vercel.sh/v1` и доступную модель, например `MODEL_NAME=openai/gpt-4.1-mini`. Приложение получает OIDC-токен из среды Vercel. [Авторизация Gateway](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [Приватное хранилище](https://vercel.com/docs/vercel-blob/private-storage)
 

@@ -1,4 +1,5 @@
 import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
+import { getVercelOidcToken } from '@vercel/oidc';
 import { readSettings } from '../server/config.mjs';
 import { createHostedHandler } from '../server/hosted.mjs';
 
@@ -28,17 +29,14 @@ let application;
 export default async function handle(request, response) {
   try {
     application ||= (async () => {
-      const environment = { ...process.env };
-      if (environment.MODEL_URL === 'https://ai-gateway.vercel.sh/v1') {
-        environment.MODEL_API_KEY ||= process.env.VERCEL_OIDC_TOKEN;
-      }
-      return createHostedHandler(await readSettings(environment), state);
+      const key = process.env.MODEL_URL === 'https://ai-gateway.vercel.sh/v1' ? getVercelOidcToken : undefined;
+      return createHostedHandler(await readSettings(process.env, { modelKey: key }), state);
     })();
     const run = await application;
     await run(request, response);
   } catch (error) {
-    console.error(JSON.stringify({ event: 'hosted_startup', kind: error.name,
-      gatewayAuth: Boolean(process.env.VERCEL_OIDC_TOKEN), storageConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN) }));
+    console.error(JSON.stringify({ event: 'hosted_startup', kind: error.name, code: error.code,
+      storageConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN) }));
     response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify({ code: 'hosted_config', message: 'Проверьте конфигурацию HTTPS-стенда.' }));
   }
