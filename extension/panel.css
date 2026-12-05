@@ -14,10 +14,10 @@
   --danger: #a32135;
   --brand-blue: #156abd;
   --chrome: #f3f7fc;
-  --glass-fill: rgb(239 246 255 / 82%);
-  --glass-edge: rgb(187 206 232 / 71%);
-  --glass-reflection: rgb(255 255 255 / 72%);
-  --glass-shadow: 0 14px 36px rgb(21 46 79 / 17%), 0 3px 8px rgb(21 46 79 / 8%);
+  --glass-fill: rgb(236 245 255 / 68%);
+  --glass-edge: rgb(177 201 231 / 74%);
+  --glass-reflection: rgb(255 255 255 / 76%);
+  --glass-shadow: 0 14px 36px rgb(21 46 79 / 15%), 0 3px 8px rgb(21 46 79 / 6%);
   --watson-fill: rgb(222 235 253 / 66%);
   --watson-edge: rgb(41 97 177 / 18%);
   --watson-hover: #e3eeff;
@@ -58,9 +58,9 @@
   --danger: #ff9aa7;
   --brand-blue: #81c5ff;
   --chrome: #1e2735;
-  --glass-fill: rgb(20 30 47 / 81%);
-  --glass-edge: rgb(164 194 233 / 32%);
-  --glass-reflection: rgb(194 216 248 / 22%);
+  --glass-fill: rgb(18 27 43 / 73%);
+  --glass-edge: rgb(164 194 233 / 36%);
+  --glass-reflection: rgb(194 216 248 / 24%);
   --glass-shadow: 0 14px 38px rgb(5 12 23 / 40%), 0 3px 9px rgb(5 12 23 / 22%);
   --watson-fill: rgb(43 75 119 / 72%);
   --watson-edge: rgb(139 179 231 / 26%);
@@ -129,8 +129,8 @@
 @supports (backdrop-filter: blur(1px)) {
   .ot-root :is(.panel, .launcher) {
     border-color: var(--glass-edge);
-    background: linear-gradient(165deg, color-mix(in srgb, var(--watson-fill) 33%, transparent), transparent 43%), var(--glass-fill);
-    backdrop-filter: blur(24px) saturate(138%);
+    background: linear-gradient(165deg, color-mix(in srgb, var(--glass-reflection) 28%, transparent), transparent 43%), var(--glass-fill);
+    backdrop-filter: blur(26px) saturate(155%);
     box-shadow: inset 0 1px 0 var(--glass-reflection), var(--glass-shadow);
   }
 }
@@ -220,12 +220,33 @@
 .ot-root .close::after { transform: rotate(-45deg); }
 
 .ot-root .dock-positions {
-  display: flex;
-  gap: 2px;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(2, var(--icon-size));
   margin-inline-end: 3px;
-  padding-inline-end: 5px;
-  border-inline-end: 1px solid var(--glass-edge);
+  border-radius: 100px;
+  background: color-mix(in srgb, var(--selected) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--watson-edge);
 }
+.ot-root .dock-positions::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-block: 2px;
+  inset-inline-start: 2px;
+  inline-size: calc(var(--icon-size) - 4px);
+  border: 1px solid var(--watson-edge);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--bg) 62%, var(--watson-fill));
+  box-shadow: inset 0 1px 0 var(--glass-reflection), 0 1px 3px color-mix(in srgb, var(--watson-text) 16%, transparent);
+  transform: translateX(var(--icon-size));
+  transition: transform 165ms var(--arrival);
+  pointer-events: none;
+}
+.ot-root[data-dock-side=left] .dock-positions::before { transform: translateX(0); }
+.ot-root .dock-side { border-radius: inherit; }
+.ot-root .dock-side:is(:hover, :active) { background: transparent; }
 .ot-root .dock-side::before {
   inline-size: 15px;
   block-size: 12px;
@@ -234,7 +255,7 @@
 }
 .ot-root #dock-left::before { background: linear-gradient(to right, currentColor 32%, transparent 32%); }
 .ot-root #dock-right::before { background: linear-gradient(to left, currentColor 32%, transparent 32%); }
-.ot-root .dock-side[aria-pressed=true] { color: var(--watson-text); background: var(--watson-fill); }
+.ot-root .dock-side[aria-pressed=true] { color: var(--watson-text); }
 .ot-root .dock-resize {
   position: absolute;
   z-index: 1;
@@ -274,12 +295,18 @@
 .ot-root .scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 10px 12px 12px; }
 .ot-root .panel-content { display: grid; gap: 9px; min-inline-size: 0; }
 .ot-root :is(.section, .order-choice) { display: grid; gap: 6px; min-inline-size: 0; }
-.ot-root :is(.knowledge-gate, #suggestion, #deal, .factcheck, .draft, .error, .conflict) {
+.ot-root :is(.knowledge-gate, #suggestion, #deal, .draft, .error, .conflict) {
   padding: 9px 10px;
   border-radius: 10px;
   overflow-wrap: anywhere;
 }
-.ot-root :is(.knowledge-gate, #suggestion, #deal, .factcheck, .draft) { background: var(--tile); }
+.ot-root :is(.knowledge-gate, #suggestion, #deal, .draft) { background: var(--tile); }
+.ot-root .factcheck {
+  margin-block-end: 3px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+}
+.ot-root #factcheck-empty { font-size: 12px; }
 .ot-root .suggestion-draft {
   display: grid;
   justify-items: start;
@@ -304,6 +331,7 @@
 .ot-root .suggestion-draft:hover:not(:disabled) { background: var(--watson-hover); }
 .ot-root .suggestion-draft:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .ot-root .verified-sources { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.ot-root .verified-sources:empty { display: none; }
 .ot-root .verified-sources li {
   display: grid;
   grid-template-columns: 5px minmax(0, 1fr);
@@ -321,7 +349,7 @@
   border-radius: 50%;
   background: currentColor;
 }
-.ot-root .verified-sources :is(strong, q) { grid-column: 2; }
+.ot-root .verified-sources li > * { grid-column: 2; }
 .ot-root .verified-sources q { color: var(--muted); font-size: 12px; quotes: '«' '»'; }
 .ot-root .knowledge-gate { display: flex; align-items: center; gap: 10px; }
 .ot-root .knowledge-gate-copy { flex: 1; min-inline-size: 0; }
@@ -443,6 +471,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ot-root :is(.panel, .panel[hidden], .action, .launcher, .suggestion-draft),
   .ot-root .dock-resize::before { transition: none; transform: none; }
+  .ot-root .dock-positions::before { transition: none; }
 }
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .ot-root :is(.panel, .launcher) { background: var(--bg); backdrop-filter: none; border-color: var(--outline); }

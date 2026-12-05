@@ -10,6 +10,12 @@ const archiveRoot = 'watson-ai-integrator';
 const timestamp = new Date('2000-01-01T00:00:00Z');
 const extensionDependencies = new Set(['lottie-web']);
 const runtimeFiles = [
+  '.agents/skills/LICENSE.apache-2.0',
+  '.agents/skills/README.md',
+  '.agents/skills/call-prep/SKILL.md',
+  '.agents/skills/close-plan/SKILL.md',
+  '.agents/skills/draft-outreach/SKILL.md',
+  '.agents/skills/handle-objection/SKILL.md',
   'api/index.mjs',
   'config/api-dialogue.json',
   'config/api-dialogue-official.json',

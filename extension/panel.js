@@ -41,6 +41,11 @@
             <button type="button" class="action primary" id="knowledge-action" hidden>Войти</button>
           </div>
           <section class="section" id="suggestion" aria-labelledby="suggestion-title" hidden>
+            <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title" hidden>
+              <h2 id="factcheck-title">Проверенные источники</h2>
+              <ul id="verified-sources" class="verified-sources"></ul>
+              <p class="muted" id="factcheck-empty" role="status" hidden></p>
+            </section>
             <div class="row-between">
               <h2 id="suggestion-title">Предложенный ответ</h2>
               <span class="tiny" id="conversation-status"></span>
@@ -55,10 +60,6 @@
               <button type="button" class="action" id="copy">Копировать</button>
               <button type="button" class="action" id="insert" title="Вставить ответ в поле ввода для редактирования">Вставить в Telegram</button>
             </div>
-          </section>
-          <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title" hidden>
-            <h2 id="factcheck-title">Проверенные источники</h2>
-            <ul id="verified-sources" class="verified-sources"></ul>
           </section>
           <section class="section" id="deal" aria-labelledby="order-heading" hidden>
             <div class="row-between"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
@@ -206,17 +207,30 @@
   }
 
   function renderEvidence(result) {
+    const checks = Array.isArray(result?.checks) ? result.checks : [];
     const sources = Array.isArray(result?.evidence) ? result.evidence : [];
     const names = sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
-    visible('factcheck', Boolean(sources.length || names.length));
-    updateChildren('verified-sources', [sources, names], () => [
-      ...sources.map(({ source, quote }) => {
+    const hasEntries = Boolean(checks.length || sources.length || names.length);
+    const empty = !hasEntries && !!result?.draft;
+    visible('factcheck', hasEntries || empty);
+    write('factcheck-title', 'Фактчек');
+    visible('factcheck-empty', empty);
+    write('factcheck-empty', empty ? 'К этому ответу нет цитат из базы.' : '');
+    updateChildren('verified-sources', [checks, sources, names], () => checks.length
+      ? checks.map(({ label, status, source, quote }) => {
         const row = textElement('li');
-        row.append(textElement('strong', source), textElement('q', quote));
+        row.append(textElement('strong', label));
+        if (status === 'confirmed') row.append(textElement('q', quote), textElement('span', source, 'tiny'));
+        else row.append(textElement('span', 'Подтверждение в базе не найдено.', 'muted'));
         return row;
-      }),
-      ...names.map((source) => textElement('li', source))
-    ]);
+      }) : [
+        ...sources.map(({ source, quote }) => {
+          const row = textElement('li');
+          row.append(textElement('strong', source), textElement('q', quote));
+          return row;
+        }),
+        ...names.map((source) => textElement('li', source))
+      ]);
   }
 
   function renderDeal() {
@@ -649,7 +663,7 @@
       async function proposeOutreach() {
         Object.assign(record, { phase: 'model', first: true });
         render();
-        const result = await api('/api/outreach', { org, chat: run.chat });
+        const result = await api('/api/outreach', { org, chat: run.chat, includeEvidence: true });
         if (!run.current() || !adapter.isEmptyDirect(frame)) return;
         Object.assign(record, result, { phase: 'ready' });
         history.suggestion = record;
