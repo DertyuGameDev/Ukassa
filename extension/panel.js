@@ -451,6 +451,10 @@
     return !(/^\d+$/.test(previous) && /^\d+$/.test(candidate)) || BigInt(candidate) > BigInt(previous);
   }
 
+  function afterHistoryClear(id, clearedThrough) {
+    return !clearedThrough || /^\d+$/u.test(id) && BigInt(id) > BigInt(clearedThrough);
+  }
+
   function planRead() {
     if (!state.opened || !eligible(state.knowledge)) return;
     rememberHistory();
@@ -489,8 +493,16 @@
     if (!window) return null;
     const key = JSON.stringify([session.id, org, frame.key]);
     let history = histories.get(key);
-    if (!history) {
-      history = { messages: new Map(), ranges: [], remote: null };
+    const newClear = window.clearedThrough && newerMarker(window.clearedThrough, history?.clearedThrough);
+    if (!history || newClear) {
+      if (newClear) {
+        running?.controller.abort();
+        running = null;
+        pausedRead = null;
+        state.suggestion = null;
+        render();
+      }
+      history = { messages: new Map(), ranges: [], remote: null, clearedThrough: window.clearedThrough };
       histories.set(key, history);
     }
     if (history.revision !== knowledge.revision || !history.digests) {
@@ -499,8 +511,9 @@
     }
     if (history.window === window) return { history, atEnd: window.atEnd };
     history.window = window;
-    if (window.messages.length) {
-      const range = { ids: new Set(window.messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
+    const messages = window.messages.filter(({ id }) => afterHistoryClear(id, history.clearedThrough));
+    if (messages.length) {
+      const range = { ids: new Set(messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
       history.ranges = history.ranges.filter((old) => {
         if (![...range.ids].some((id) => old.ids.has(id))) return true;
         for (const id of old.ids) range.ids.add(id);
@@ -509,11 +522,11 @@
         return false;
       });
       history.ranges.push(range);
-      for (const message of window.messages) history.messages.set(message.id, message);
+      for (const message of messages) history.messages.set(message.id, message);
       if (window.atEnd) {
-        const latest = window.messages.at(-1)?.id;
+        const latest = messages.at(-1)?.id;
         if (newerMarker(latest, history.latest)) history.latest = latest;
-        const buyer = window.messages.findLast(({ role }) => role === 'buyer')?.id;
+        const buyer = messages.findLast(({ role }) => role === 'buyer')?.id;
         if (buyer && newerMarker(buyer, history.buyer)) history.buyer = buyer;
       }
     }
@@ -578,7 +591,7 @@
       let overlaps = false;
       for (const message of page.messages) {
         const id = String(message.id);
-        if (messages.has(id)) continue;
+        if (messages.has(id) || !afterHistoryClear(id, run.history.clearedThrough)) continue;
         if (cached?.messages.has(id)) overlaps = true;
         messages.set(id, { ...message, id });
       }
@@ -592,6 +605,7 @@
       if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) {
         return { messages, complete: false };
       }
+      if (next !== null && !afterHistoryClear(String(next), run.history.clearedThrough)) break;
       beforeId = next;
     } while (beforeId);
     return { messages, complete: true };

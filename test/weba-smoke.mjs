@@ -95,6 +95,8 @@ try {
   const incoming = { id: 29, role: 'buyer', text: 'Будут ли занятия по воскресеньям?' };
   const newBuyer = { id: 30, role: 'buyer', text: 'Как проходит консультация?' };
   const lastBuyer = { id: 31, role: 'buyer', text: 'Можно уточнить время занятия?' };
+  const cleared = { id: 32, role: 'action', text: 'History was cleared' };
+  const afterClear = { id: 33, role: 'buyer', text: 'Сколько стоит пробное занятие и сколько оно длится?' };
   async function setWindow(messages, atEnd) {
     return list.evaluate((element, { messages, atEnd }) => {
       element.style.height = '180px';
@@ -105,10 +107,11 @@ try {
       for (const { id, role, text, media } of messages) {
         const row = document.createElement('article');
         row.dataset.messageId = id;
-        row.className = 'Message' + (role === 'staff' ? ' own' : '');
+        row.className = role === 'action' ? 'ActionMessage message-list-item' : 'Message' + (role === 'staff' ? ' own' : '');
         row.style.minHeight = '48px';
         const paragraph = document.createElement('p');
         paragraph.className = 'text-content';
+        if (role === 'action') paragraph.setAttribute('role', 'button');
         paragraph.textContent = text;
         row.append(paragraph);
         if (media === 'photo') row.insertAdjacentHTML('beforeend', '<img class="full-media" width="1" height="1" alt="">');
@@ -153,6 +156,8 @@ try {
     } else if (provider === 'initial') {
       await route.fulfill({ json: beforeId ? { messages: older, nextBeforeId: null }
         : { messages: [...standard, outgoing, incoming, newBuyer], nextBeforeId: 20 } });
+    } else if (provider === 'cleared') {
+      await route.fulfill({ json: { messages: [...older, lastBuyer, afterClear], nextBeforeId: cleared.id } });
     } else {
       await route.fulfill({ json: { messages: [newBuyer, lastBuyer], nextBeforeId: 30 } });
     }
@@ -198,9 +203,18 @@ try {
   await status('Прочитано · 14');
   assert.deepEqual(pages, [null, null, null, 20, null]);
   assert.equal(requests.length, 4);
+  provider = 'cleared';
+  const freshReply = context.waitForEvent('request', { predicate: (request) => request.url() === origin + '/api/v1/conversation' &&
+    request.postDataJSON()?.phase === 'reply' });
+  await setWindow([lastBuyer, cleared, afterClear], true);
+  const freshBody = (await freshReply).postDataJSON();
+  assert.deepEqual(freshBody.messages, [{ role: 'buyer', text: afterClear.text }]);
+  assert.deepEqual(freshBody.summaries, []);
+  assert.equal(freshBody.complete, true);
+  assert.deepEqual(pages, [null, null, null, 20, null, null]);
   assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
   console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
-    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true }));
+    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true, clearedHistory: true }));
 } finally {
   await preview.close();
 }

@@ -12,6 +12,7 @@
   const mediaSelector = '.media-inner :is(img, video, canvas), :is(img, video, canvas):is(.full-media, .sticker-media), :is(.sticker-media, .animated-sticker, .round-video) :is(img, video, canvas)';
   const mediaMarker = '.media-inner, .sticker-media, .animated-sticker, .round-video, .File, .Document, .Audio, .Voice, .unsupported-plate';
   const historyIds = messageSelector + ', .ActionMessage[data-message-id]';
+  const clearedLabel = /^(?:history was cleared|история(?: чата| переписки)? (?:была )?очищена)[.!…]?$/iu;
   const emptyLabel = /^(?:no messages(?: (?:here|in this chat))?(?: yet)?|(?:в этом чате |здесь )?(?:сообщений (?:пока |ещ[её] )?нет|(?:пока |ещ[её] )?нет сообщений))[\s.!…]*$/iu;
   let previousRoute;
   let previousList;
@@ -178,6 +179,12 @@
       .filter((element) => !element.matches(nonReadable) && visible(element) && /^[A-Za-z0-9:_.-]{1,80}$/u.test(element.dataset.messageId));
   }
 
+  function isHistoryClear(row) {
+    if (!row.matches('.ActionMessage') || !/^\d+$/u.test(row.dataset.messageId)) return false;
+    const label = row.querySelector('[role="button"]') || row;
+    return clearedLabel.test(label.textContent.trim().replace(/\s+/gu, ' '));
+  }
+
   function historyMarker(context, { atNewest = false } = {}) {
     if (!activeContext(context) || context.list.matches(nonReadable)) return null;
     const rows = historyRows(context);
@@ -250,8 +257,10 @@
     if (!activeContext(context) || context.list.matches(nonReadable) || !historyForeground()) return null;
     const messages = new Map();
     const rows = historyRows(context);
-    storeHistory(rows, messages);
-    return { messages: [...messages.values()], atStart: historyEnd(context, rows, -1), atEnd: historyEnd(context, rows, 1) };
+    const clearIndex = rows.findLastIndex(isHistoryClear);
+    storeHistory(rows.slice(clearIndex + 1), messages);
+    return { messages: [...messages.values()], atStart: clearIndex >= 0 || historyEnd(context, rows, -1),
+      atEnd: historyEnd(context, rows, 1), clearedThrough: rows[clearIndex]?.dataset.messageId };
   }
 
   async function collectHistory(context, { signal, onProgress } = {}) {
