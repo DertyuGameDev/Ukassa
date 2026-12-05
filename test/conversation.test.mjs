@@ -115,3 +115,77 @@ test('conversation digest and reply require authorization and a readable active 
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('insurance dialogue answers each confirmed condition and stops after a refusal', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-sales-'));
+  let app;
+  try {
+    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: dataDir });
+    app = makeApplication(settings);
+    const origin = await app.start({ port: 0, worker: false });
+    const knowledge = new Knowledge(app.store, settings);
+    const shop = settings.orgs.get('kurs');
+    knowledge.register(shop, shop.storeRef);
+    const addSource = async (name, value) => {
+      const id = randomUUID();
+      const bytes = Buffer.from(value);
+      await knowledge.upload(shop, { id, name, mime: 'text/plain', size: bytes.length, offset: 0, data: bytes.toString('base64') });
+      return id;
+    };
+    await addSource('00-Оглавление.md', '# База знаний страховой компании\n| Учебные ответы на вопросы после покупки |');
+    await addSource('Сырые сценарии.csv', 'sport,Страхование для спорта,Покрытие,Травма на тренировке,Участник получил травму.');
+    const contract = await addSource('Условия полисов.csv', [
+      'Продукт;Покрытие;Срок;Исключения;Цена',
+      'Страхование для спорта;Травмы на любительских тренировках;12 месяцев;Профессиональные соревнования;1250 ₽',
+      'Страхование квартиры;Повреждение водой;6 месяцев;Косметические дефекты;2490 ₽'
+    ].join('\n'));
+    const buyer = (text) => ({ role: 'buyer', text });
+    const staff = (text) => ({ role: 'staff', text });
+    async function reply(messages) {
+      const response = await fetch(origin + '/api/v1/conversation', {
+        method: 'POST', headers: { authorization: 'Bearer ' + fixtureKeys.crm, 'content-type': 'application/json' },
+        body: JSON.stringify({ org: shop.id, chat: digest('sales-fixture'), phase: 'reply', messages, summaries: [],
+          complete: false, includeEvidence: true })
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+
+    const cold = await reply([staff('/start'), buyer('Готов к новому прогону. Напишите мне холодное предложение от имени страховой компании.')]);
+    assert.match(cold.callOpening, /Удобно/u);
+    assert.doesNotMatch(cold.draft, /оглавление|база знаний|учебные ответы|sport,/iu);
+
+    const question = buyer('Меня интересует «Страхование для спорта». Что входит в покрытие?');
+    const warm = await reply([staff('Здравствуйте! Могу подобрать полис.'), question]);
+    assert.match(warm.draft, /травмы на любительских тренировках/iu);
+    assert.doesNotMatch(warm.draft, /^(?:здравствуйте)|sport,|участник получил/iu);
+    assert.equal(warm.checks[0].status, 'confirmed');
+
+    const second = await reply([question, staff(warm.draft), buyer('На какой срок действует страховка, какие есть исключения и сколько стоит один полис?')]);
+    assert.match(second.draft, /12 месяцев/);
+    assert.match(second.draft, /профессиональные соревнования/iu);
+    assert.match(second.draft, /1250 ₽/);
+    assert.doesNotMatch(second.draft, /травмы на любительских тренировках|2490 ₽/iu);
+    assert.equal(second.checks.length, 3);
+    assert(second.checks.every(({ status, source }) => status === 'confirmed' && source === 'Условия полисов.csv'));
+
+    const hot = await reply([question, buyer('Беру «Страхование для спорта», пришлите ссылку на оплату.')]);
+    assert.equal(hot.orderRequested, true);
+    assert.match(hot.callOpening, /оформление|оформлени|сверить/iu);
+
+    const refusal = await reply([staff('Могу предложить вам страховку. Вам интересно такое предложение?'), buyer('нет.')]);
+    assert.equal(refusal.draft, '');
+    assert.equal(refusal.callOpening, '');
+    assert.equal(refusal.orderRequested, false);
+
+    knowledge.manage(shop, { sourceId: contract, action: 'disable' });
+    const missing = await reply([question, buyer('А сколько стоит полис?')]);
+    assert.equal(missing.checks[0].status, 'missing');
+    assert.deepEqual(missing.evidence, []);
+    assert.doesNotMatch(missing.draft, /₽|спорт,|Участник получил/iu);
+    assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
+  } finally {
+    await app?.stop();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

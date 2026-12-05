@@ -21,11 +21,11 @@ test('outreach requires readable active sources in the authenticated shop', asyn
     knowledge.register(shop, shop.storeRef);
     knowledge.register(otherShop, otherShop.storeRef);
 
-    async function outreach(org, key = fixtureKeys.kurs) {
+    async function outreach(org, key = fixtureKeys.kurs, includeEvidence) {
       const response = await fetch(origin + '/api/v1/outreach', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-        body: JSON.stringify({ org, chat: digest('outreach-empty-chat') })
+        body: JSON.stringify({ org, chat: digest('outreach-empty-chat'), includeEvidence })
       });
       return { status: response.status, data: await response.json() };
     }
@@ -64,6 +64,8 @@ test('outreach requires readable active sources in the authenticated shop', asyn
     assert.match(allowed.data.draft, /акварели для начинающих/u);
     assert.ok(allowed.data.callOpening.trim());
     assert.deepEqual(allowed.data.sources, [currentName]);
+    const cited = await outreach(shop.id, fixtureKeys.crm, true);
+    assert.deepEqual(cited.data.evidence, [{ source: currentName, quote: 'Школа проводит занятия по акварели для начинающих.' }]);
 
     knowledge.manage(shop, { sourceId: old, action: 'disable' });
     const noActive = await outreach(shop.id);

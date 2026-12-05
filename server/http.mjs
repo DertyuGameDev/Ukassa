@@ -10,7 +10,7 @@ import { readCatalog } from './catalog.mjs';
 import { root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
-import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
+import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -94,12 +94,23 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
-  function readableSources(org, question) {
-    const sources = knowledge.sources(org, question);
+  function readableSources(org, question, forSales = false) {
+    const sources = knowledge.sources(org, question, forSales);
     if (!sources.length) {
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
     return sources;
+  }
+
+  async function salesReply(run) {
+    if (!settings.conversationModel) return run(settings.model);
+    try {
+      limit('demo-codex-conversation', 12);
+      return await run(settings.conversationModel);
+    } catch (error) {
+      if (!['rate_limit', 'model_timeout', 'codex_unavailable', 'codex_output'].includes(error.code)) throw error;
+      return run(settings.model);
+    }
   }
 
   function canReadTelegram(org, actor) {
@@ -388,21 +399,23 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { revision } = knowledge.status(org);
       const recentBuyer = messages.filter(({ role }) => role === 'buyer').slice(-3).map(({ text }) => text);
       const question = [...summaries.slice(-1), ...recentBuyer].join(' ').slice(-1500);
-      const sources = readableSources(org, question);
+      const sources = readableSources(org, question, !isDigest);
       const batch = { messages, summaries, complete };
-      const result = await assistantTask(settings.model, isDigest ? 'conversationDigest' : 'conversationReply',
-        isDigest ? batch : { ...batch, business: org.name, sources });
+      const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch)
+        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources }));
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
       }
       if (isDigest) return json(res, result);
-      const { evidence, ...reply } = result;
-      return json(res, input.includeEvidence ? { ...reply, evidence: conversationEvidence(sources, reply.draft, evidence) } : reply);
+      const { evidence, callOpening, ...reply } = result;
+      return json(res, input.includeEvidence ? { ...reply, callOpening,
+        evidence: conversationEvidence(sources, reply.draft, evidence), checks: conversationChecks(sources, batch, evidence) } : reply);
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);
       const { revision } = knowledge.status(org);
-      const draft = await outreachDraft(settings.model, org.name, knowledge.sources(org));
+      const activeSources = knowledge.sources(org, '', true);
+      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence));
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
       }

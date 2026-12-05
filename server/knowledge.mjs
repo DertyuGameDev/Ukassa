@@ -3,6 +3,7 @@ import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
+import { salesEvidence } from './sales-evidence.mjs';
 import { digest } from './config.mjs';
 import { AppError } from './errors.mjs';
 
@@ -323,18 +324,19 @@ export class Knowledge {
     return { ...file, offset, data: Buffer.from(bytes).toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '') {
+  sources(org, question = '', forSales = false) {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
         const lower = (name + ' ' + excerpt).toLowerCase();
-        return { name, excerpt, rank: words.reduce((score, word) => score + Number(lower.includes(word)), 0) };
+        return { name, excerpt, rank: words.reduce((score, word) => score + Number(lower.includes(word)), 0),
+          factual: forSales ? Number(salesEvidence([{ name, excerpt }]).length > 0) : 0 };
       })
-      .sort((a,b) => b.rank - a.rank)
+      .sort((a,b) => b.factual - a.factual || b.rank - a.rank)
       .slice(0,4)
-      .map(({name, excerpt}) => ({ name, excerpt: excerpt.slice(0, 2200) }));
+      .map(({name, excerpt}) => ({ name, excerpt: excerpt.slice(0, forSales ? 4800 : 2200) }));
   }
 
   async compile(org) {

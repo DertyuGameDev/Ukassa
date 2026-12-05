@@ -32,6 +32,8 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     throw new Error('Demo session configuration is incomplete');
   }
   const { publicOrigin, publicOrigins, mcpTimeout, pollInterval, pollMax, retention } = baseSettings;
+  const conversationModel = baseSettings.model?.provider === 'codex' && baseSettings.model.codexUrl
+    ? { ...baseSettings.model, timeout: Math.min(baseSettings.model.timeout, 20_000) } : undefined;
   const host = new URL(publicOrigin).host;
   const budgets = new Map();
   const loginBudgets = new Map();
@@ -84,7 +86,7 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     const orgs = new Map([[demoOrg, { id: demoOrg, name: 'Линия курса', catalogPath,
       storeRef: 'fixture-' + sid, environment: 'test' }]]);
     const settings = { mode: 'fixture', publicOrigin, publicOrigins, mcpTimeout, pollInterval, pollMax, retention,
-      orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' } };
+      orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' }, conversationModel };
     await createHostedHandler(settings, state, { budgets })(request, response);
     return true;
   }
