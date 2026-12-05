@@ -6,9 +6,11 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
 import { digest, tokenPattern } from './config.mjs';
+import { attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
 
 const database = 'otmetka.sqlite';
-const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session']);
+const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session',
+  '/api/attachment', '/api/v1/attachment', '/api/recommendations', '/api/v1/recommendations']);
 
 function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
@@ -17,13 +19,13 @@ function requestedUrl(request) {
   return (route && url.pathname === '/api/index' ? route : url.pathname) + url.search;
 }
 
-async function requestBody(request) {
+async function requestBody(request, sizeLimit = 12_000) {
   if (request.method !== 'POST') return Buffer.alloc(0);
   const chunks = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > 12_000) {
+    if (length > sizeLimit) {
       request.resume();
       throw new AppError(413, 'request_size', 'Слишком большой запрос.');
     }
@@ -58,12 +60,14 @@ export function createHostedHandler(settings, state) {
   return async (request, output) => {
     try {
       const url = requestedUrl(request);
-      const raw = await requestBody(request);
       const path = url.split('?')[0];
       const api = path.startsWith('/api/');
       const header = request.headers.authorization || '';
       const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
       const authorized = tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
+      const bodyLimit = authorized && path.endsWith('/attachment') ? attachmentBodyLimit
+        : authorized && path.endsWith('/recommendations') ? historyBodyLimit : undefined;
+      const raw = await requestBody(request, bodyLimit);
       const useSnapshot = !stateless.has(path) && (!api || authorized);
       for (let attempt = 0; attempt < 4; attempt++) {
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));

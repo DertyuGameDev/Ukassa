@@ -50,4 +50,4 @@ open -n -a "$browser" --args \
   --load-extension="$extension" \
   --no-first-run --no-default-browser-check --window-size=1440,900 \
   "$telegram_url"
-printf 'Telegram WebA открыт в отдельном профиле Chrome с расширением «Отметка».\n'
+printf 'Telegram WebA открыт в отдельном профиле Chrome с расширением Watson.ai.\n'

@@ -12,7 +12,7 @@
   "content_scripts": [
     {
       "matches": ["https://web.telegram.org/a/*"],
-      "js": ["runtime-config.js", "weba.js", "confetti.js", "panel.js"],
+      "js": ["runtime-config.js", "weba.js", "attachments.js", "confetti.js", "panel.js"],
       "run_at": "document_idle"
     }
   ],
