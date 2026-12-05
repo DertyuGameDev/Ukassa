@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import test from 'node:test';
+import { digest, readSettings } from '../server/config.mjs';
+import { createDemoHandler } from '../server/demo-hosted.mjs';
+
+test('Demo login creates isolated fixture sessions and completes a simulated checkout', async () => {
+  const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture' });
+  const states = new Map();
+  let demo;
+  const server = createServer((req, res) => {
+    demo(req, res).then((handled) => {
+      if (!handled) res.writeHead(404).end();
+    }).catch(() => res.writeHead(500).end());
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  demo = createDemoHandler({ ...settings, publicOrigin: origin }, {
+    secret: 'fixture-demo-signature-test-secret-2026',
+    stateFor(id) {
+      return {
+        read: async () => states.get(id),
+        async write(data, etag) {
+          if (states.get(id)?.etag !== etag) return false;
+          states.set(id, { data, etag: String(Number(etag || 0) + 1) });
+          return true;
+        }
+      };
+    }
+  });
+  const call = (path, body, token) => fetch(origin + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      ...(token && { authorization: 'Bearer ' + token }),
+      ...(body && { 'content-type': body instanceof URLSearchParams ? 'application/x-www-form-urlencoded' : 'application/json' })
+    },
+    ...(body && { body: body instanceof URLSearchParams ? body : JSON.stringify(body) }),
+    redirect: 'manual'
+  });
+  async function json(path, body, token) {
+    const response = await call(path, body, token);
+    assert.equal(response.status, 200, path);
+    return response.json();
+  }
+
+  try {
+    assert.deepEqual(await json('/api/demo/config'), { enabled: true });
+    const first = await json('/api/demo/login', {});
+    const second = await json('/api/demo/login', {});
+    assert.notEqual(first.token, second.token);
+    const session = await json('/api/v1/session', undefined, first.token);
+    assert.equal(session.mode, 'fixture');
+    const { id: org } = session.organizations[0];
+    const context = { org, chat: digest('demo-telegram-chat') };
+
+    const { card } = await json('/api/v1/analyze', { ...context, targetId: 'message-1',
+      messages: [{ id: 'message-1', text: session.testExample }] }, first.token);
+    assert.equal(card.snapshot.amountMinor, 1990);
+    const confirm = { ...context, orderId: card.id, version: card.version, approval: card.approval };
+    const orderPath = '/api/v1/orders/' + card.id + '?' + new URLSearchParams(context);
+    const otherOrder = await call(orderPath, undefined, second.token);
+    assert.equal(otherOrder.status, 404);
+    await otherOrder.text();
+    const pending = await json('/api/v1/confirm', confirm, first.token);
+    assert.equal(pending.status, 'pending');
+
+    const checkout = new URL(pending.payment.url);
+    assert.equal(checkout.origin, origin);
+    assert.match(checkout.pathname, /^\/demo\/pay\/fixture-/);
+    const paid = await call(checkout.pathname, new URLSearchParams({ result: 'succeeded' }));
+    assert.equal(paid.status, 303);
+    await paid.text();
+    const completed = await json('/api/v1/check', { ...context, orderId: card.id }, first.token);
+    assert.equal(completed.status, 'succeeded');
+    assert.equal(completed.payment.id, pending.payment.id);
+    assert(completed.payment.completion);
+    assert.equal((await json(orderPath, undefined, first.token)).status, 'succeeded');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
