@@ -21,3 +21,19 @@ test('fixture conversation recognizes payment links and leaves catalog links alo
     assert.equal(reply.orderRequested, orderRequested, text);
   }
 });
+
+test('a short request to resend a link uses the last staff message to resolve the payment intent', async () => {
+  for (const [staff, text, orderRequested] of [
+    ['Вот ссылка на оплату.', 'Скиньте ссылку ещё раз, пожалуйста.', true],
+    ['Вот ссылка на каталог.', 'Скиньте ссылку ещё раз, пожалуйста.', false],
+    ['Вот ссылка на оплату.', 'Скиньте ссылку на каталог, пожалуйста.', false],
+    ['Вот ссылка на оплату.', 'А что за страховка?', false]
+  ]) {
+    const reply = await assistantTask({ provider: 'fixture' }, 'conversationReply', {
+      business: 'Линия курса', complete: true, summaries: [],
+      messages: [{ role: 'staff', text: staff }, { role: 'buyer', text }],
+      sources: [{ name: 'Прайс.txt', excerpt: 'Одно место на тарифе «Стандарт» стоит 1990 ₽.' }]
+    });
+    assert.equal(reply.orderRequested, orderRequested, text);
+  }
+});

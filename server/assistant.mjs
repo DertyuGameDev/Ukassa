@@ -59,6 +59,7 @@ const contactRedaction = new RegExp(contact.source, 'giu');
 const pressure = /(?<!\p{L})(?:только сегодня|последний шанс|поспешите|не упустите)(?!\p{L})/iu;
 const requestedOrder = /(?<!\p{L})(?:беру|бер[её]м|куплю|хочу купить|готов[аы]? оплатить|давайте оформим|оформите заказ|(?:пришлите|продублируйте|повторите)\s+ссылку(?:\s+(?:на\s+оплату|для\s+оплаты)|(?=[\s,.!?]*$))|проверьте (?:оплату|плат[её]ж)|прошла ли оплата)(?!\p{L})/iu;
 const declinedOrder = /(?<!\p{L})не\s+(?:готов[аы]?|хочу|буду|смогу)\s+(?:покупать|купить|оформлять|оформить|оплачивать|оплатить)(?!\p{L})/iu;
+const asksQuestion = /\?|(?<!\p{L})(?:уточните|расскажите|подскажите|объясните|поясните)(?!\p{L})/iu;
 // Adapted for short chat and phone drafts from the project's installed Anthropic sales skills.
 const salesStyle = {
   cold: 'Представь компанию от первого лица, назови одну конкретную пользу и закончи коротким вопросом об интересе. Уложись в два-три предложения. В начале звонка скажи, по какому поводу звонишь, и спроси, удобно ли говорить.',
@@ -99,7 +100,7 @@ const tasks = {
     instructions: [
       'Подготовь резюме, следующее действие для менеджера и короткий редактируемый черновик ответа от указанного бизнеса.',
       'Сводки summaries идут от ранних к поздним. Следом идут более свежие сообщения messages от ранних к поздним. Отвечай прежде всего на последнюю просьбу покупателя, используя более ранний контекст.',
-      'Ответь на то, о чём спросил клиент. Факты бери только из facts. Если для ответа не хватает конкретного условия, скажи, что его нужно уточнить. При неполной истории не додумывай договорённости.',
+      'Ответь на то, о чём спросил клиент. Факты бери только из facts. Если для ответа не хватает конкретного условия, назови его в рекомендации менеджеру. В черновике не обещай уточнить и вернуться позже. При неполной истории не додумывай договорённости.',
       'В evidence перечисли использованные пары sourceIndex и quote дословно из facts. Поле text описывает смысл цитаты, его можно естественно пересказать. Заголовки документов, таблицы, служебные поля, цитаты покупателя и технический JSON в черновик не попадают.',
       'Пиши так, как менеджер написал бы человеку в Telegram. Если переписка уже идёт, начни с сути без нового приветствия. Не повторяй прежнее предложение. В callOpening дай короткое начало возможного звонка. Если для звонка нет повода, оставь поле пустым.',
       'Уважай возражения и решение клиента. При явном отказе или просьбе прекратить контакт оставь draft пустым.',
@@ -152,10 +153,10 @@ function safeSalesEvidence(sources) {
 
 function prepareConversation(data) {
   const dialogue = salesDialogue(data);
-  const all = safeSalesEvidence(data.sources);
+  const all = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
   const insurance = /страхов|полис/iu.test(dialogue.buyer);
   const facts = dialogue.stage === 'cold'
-    ? all.filter(({ text, context }) => !insurance || /страхов|полис/iu.test(text + ' ' + context)).slice(0, 4)
+    ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
     : selectSalesFacts(dialogue, all);
   return { ...dialogue, facts };
 }
@@ -164,9 +165,43 @@ const sentence = (text) => /[.!?]$/u.test(text) ? text : text + '.';
 const numberedValues = (text) => (text.match(/\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?/gu) || [])
   .map((number) => number.replace(/\s/gu, '').replace(',', '.'));
 const conditionNames = {
-  coverage: 'покрытие', term: 'срок', exclusions: 'исключения', price: 'цену'
+  product: 'название и назначение продукта', options: 'доступные варианты', audience: 'кому подходит предложение',
+  coverage: 'покрытие', term: 'срок действия', exclusions: 'исключения', price: 'цену'
 };
 const listedConditions = new Intl.ListFormat('ru', { type: 'conjunction' });
+
+function fromBuyer({ stage, buyer, paymentFollowup }) {
+  return stage === 'hot' && (paymentFollowup || requestedOrder.test(buyer)) && !declinedOrder.test(buyer);
+}
+
+function salesStatements(facts, fields) {
+  const answers = [];
+  const seen = new Set();
+  const variants = facts.filter(({ field, product }) => field === 'options' && product);
+  for (const fact of facts) {
+    const { field, kind, product, value, statement, text, sourceIndex, quote } = fact;
+    const key = sourceIndex + ':' + quote;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (field === 'options' && product) {
+      if (fact === variants[0]) answers.push('Можно выбрать ' + listedConditions.format(variants.map((item) => '«' + item.product + '»')) + '.');
+    } else if (field === 'product' && product && (kind === 'product' || kind === 'description' || kind === 'coverage')) {
+      const insurance = fields.some(({ label }) => label === 'Что за страховка');
+      const title = 'Это ' + (insurance ? 'полис ' : '') + '«' + product + '».';
+      if (insurance && kind === 'coverage' && !/^(?:нет|не|по)\s/iu.test(value)) {
+        const coverage = value.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLocaleLowerCase('ru'));
+        answers.push(sentence('Полис «' + product + '» покрывает ' + coverage));
+      } else if (kind === 'description' && /^(?:полис|страхование|курс|занятие|урок|тариф)\s+(?:для|от|по|на)\s/iu.test(value)) {
+        answers.push(sentence('«' + product + '» — ' + value.charAt(0).toLocaleLowerCase('ru') + value.slice(1)));
+      } else {
+        answers.push(title + (value ? ' ' + sentence(kind === 'description' ? value : statement || text) : ''));
+      }
+    } else {
+      answers.push(sentence(statement || text));
+    }
+  }
+  return answers;
+}
 
 function preparedConversationReply(data, conversation = prepareConversation(data)) {
   const { stage, buyer, fields, facts } = conversation;
@@ -184,27 +219,29 @@ function preparedConversationReply(data, conversation = prepareConversation(data
       callOpening: 'Здравствуйте! Звоню коротко рассказать ' + (insurance ? 'о вариантах страхования' : 'о наших услугах') + '. Удобно сейчас поговорить?',
       evidence: fact ? [{ sourceIndex: fact.sourceIndex, quote: fact.quote }] : [] };
   }
-  const orderRequested = stage === 'hot' && requestedOrder.test(buyer) && !declinedOrder.test(buyer);
-  const used = [...new Map(facts.map((fact) => [fact.sourceIndex + ':' + fact.quote, fact])).values()];
+  const orderRequested = fromBuyer(conversation);
   const missing = fields.filter(({ id }) => !facts.some(({ field }) => field === id));
-  const reply = used.map(({ statement, text }) => sentence(statement || text));
-  if (missing.length) {
-    const detail = listedConditions.format(missing.map(({ id }) => conditionNames[id]));
-    reply.push('Уточню ' + detail + '.');
+  const reply = salesStatements(facts, fields);
+  if (orderRequested) reply.push('Сверю заказ и пришлю ссылку на оплату.');
+  let recommendation;
+  if (missing.length) recommendation = 'Проверьте по актуальному источнику ' + listedConditions.format(missing.map(({ id }) => conditionNames[id])) + '.';
+  else if (facts.length) recommendation = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
+  else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
+  else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
+    recommendation = 'Уточните бюджет клиента.';
+    reply.push('На какую сумму вы рассчитываете?');
+  } else {
+    recommendation = asksQuestion.test(buyer)
+      ? 'В активных источниках нет подтверждения ответа. Найдите материал по вопросу клиента.'
+      : 'Уточните, что сейчас важно клиенту.';
   }
-  if (orderRequested) reply.push('Сверю детали перед оформлением.');
-  if (!reply.length) reply.push('Что именно хотите уточнить?');
-  return { ...base, draft: reply.join(' ').slice(0, 600), orderRequested,
-    recommendation: missing.length ? 'Проверьте недостающие условия перед отправкой.' : used.length
-      ? 'Сверьте ответ с источником «' + data.sources[used[0].sourceIndex].name + '».' : 'Уточните запрос клиента.',
-    callOpening: stage === 'hot'
-      ? 'Здравствуйте! Вы уточняли оформление. Удобно сейчас сверить условия и следующий шаг?'
-      : 'Здравствуйте! Вы спрашивали об условиях. Удобно сейчас коротко их обсудить?',
-    evidence: used.map(({ sourceIndex, quote }) => ({ sourceIndex, quote })) };
+  return { ...base, draft: reply.join(' ').slice(0, 600), orderRequested, recommendation,
+    callOpening: facts.length ? 'Здравствуйте! Вы спрашивали об условиях. Удобно сейчас коротко их обсудить?'
+      : orderRequested ? 'Здравствуйте! Вы уточняли оформление. Удобно сейчас сверить детали?' : '',
+    evidence: [...new Map(facts.map(({ sourceIndex, quote }) => [sourceIndex + ':' + quote, { sourceIndex, quote }])).values()] };
 }
 
-export function conversationEvidence(sources, draft, evidence) {
-  if (!draft) return [];
+export function conversationEvidence(sources, evidence) {
   const allowed = new Set(safeSalesEvidence(sources).map(({ sourceIndex, quote }) => sourceIndex + ':' + quote));
   const found = new Set();
   return (evidence || []).flatMap(({ sourceIndex, quote }) => {
@@ -216,13 +253,20 @@ export function conversationEvidence(sources, draft, evidence) {
   });
 }
 
-export function conversationChecks(sources, input, evidence) {
-  const { fields, facts } = prepareConversation({ ...input, sources });
-  return fields.map(({ id, label }) => {
-    const fact = facts.find(({ field, sourceIndex, quote }) => field === id &&
-      evidence?.some((item) => item.sourceIndex === sourceIndex && item.quote === quote));
-    return fact ? { label, status: 'confirmed', source: sources[fact.sourceIndex].name, quote: fact.quote }
-      : { label, status: 'missing' };
+export function conversationChecks(sources, input) {
+  const dialogue = prepareConversation({ ...input, sources });
+  const { fields, facts, buyer, stage } = dialogue;
+  if (!['warm', 'hot'].includes(stage)) return [];
+
+  const confirmed = (label, fact) => ({ label, status: 'confirmed', source: sources[fact.sourceIndex].name, quote: fact.quote });
+  if (!fields.length) {
+    if (facts.length) return facts.map((fact) => confirmed('Ответ по базе', fact));
+    return asksQuestion.test(buyer) && !fromBuyer(dialogue) ? [{ label: 'Ответ на вопрос', status: 'missing' }] : [];
+  }
+  return fields.flatMap(({ id, label }) => {
+    const matches = facts.filter(({ field }) => field === id);
+    return matches.length ? matches.map((fact) => confirmed(id === 'options' && fact.product ? fact.product : label, fact))
+      : [{ label, status: 'missing' }];
   });
 }
 
@@ -258,7 +302,7 @@ export async function outreachDraft(settings, business, activeSources, includeEv
   }
   const cited = evidence.map(({ sourceIndex }) => sources[sourceIndex]);
   return { draft, callOpening, sources: [...new Set(cited.map(({ sourceIndex }) => activeSources[sourceIndex].name))],
-    ...(includeEvidence && { evidence: conversationEvidence(activeSources, draft, cited) }) };
+    ...(includeEvidence && { evidence: conversationEvidence(activeSources, cited) }) };
 }
 
 export async function extractDocumentText({ format, data }) {
@@ -295,7 +339,8 @@ export async function assistantTask(settings, name, input) {
   const data = parsed.data;
   const conversationReply = name === 'conversationReply';
   const dialogue = conversationReply ? prepareConversation(data) : null;
-  if (dialogue && (dialogue.fields.length || ['closed', 'waiting'].includes(dialogue.stage))) {
+  if (dialogue && (dialogue.fields.length || fromBuyer(dialogue) || ['closed', 'waiting'].includes(dialogue.stage) ||
+      (dialogue.stage !== 'cold' && !dialogue.facts.length))) {
     // Keep verified conditions attached to their own source text in both demo and live mode.
     return preparedConversationReply(data, dialogue);
   }
@@ -338,11 +383,13 @@ export async function assistantTask(settings, name, input) {
     const factualClaim = /(?:стоит(?:\s|$)|действует\s+(?:до|\d)|покрывает\s|включает\s|гарантируем\s|\d+\s*(?:₽|руб))/iu;
     const unsafe = [draft, callOpening].some((text) => contact.test(text) || pressure.test(text) || rawSource.test(text) ||
       numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !supported.length));
-    if (unsafe || supported.length !== evidence.length || !draft.trim()) return preparedConversationReply(data, dialogue);
+    if (unsafe || supported.length !== evidence.length || (dialogue.facts.length && !supported.length) || !draft.trim()) {
+      return preparedConversationReply(data, dialogue);
+    }
     return {
       summary: withoutContactDetails(summary), recommendation: withoutContactDetails(recommendation),
       draft, callOpening,
-      orderRequested: dialogue.stage === 'hot' && requestedOrder.test(dialogue.buyer) && !declinedOrder.test(dialogue.buyer) && orderRequested,
+      orderRequested: fromBuyer(dialogue) && orderRequested,
       evidence: supported
     };
   }
