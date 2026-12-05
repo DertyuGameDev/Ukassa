@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { attachmentInput, historyInput } from './assistant.mjs';
 import { knowledgeRoutes } from './knowledge.mjs';
+import { oauthStatePattern, oauthVerifierPattern } from './oauth.mjs';
 
 const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
@@ -25,6 +26,8 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
+  '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
+  '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
   ...knowledgeRoutes
 };
@@ -58,11 +61,12 @@ const errorResponses = Object.fromEntries([
 ].map(([status, description]) => [status, success(reference('Error'), description)]));
 
 export function openApiDocument(origin) {
-  function post(path, result, summary, replayable = false) {
+  function post(path, result, summary, replayable = false, security) {
     return {
       post: {
         summary,
         operationId: path.slice(5),
+        ...(security && { security }),
         ...(replayable && { parameters: [{
           name: 'Idempotency-Key', in: 'header', required: false,
           description: 'Повторяет сохранённый результат для того же ключа и тела в течение суток. Конфликт ключа или запрос в работе возвращают 409.',
@@ -85,6 +89,12 @@ export function openApiDocument(origin) {
         responses: { 200: success({ type: 'object' }), 421: errorResponses[421] } } },
       '/api/v1/session': { get: { operationId: 'session', summary: 'Доступные бизнесы и права',
         responses: { 200: success(reference('Session')), ...errorResponses } } },
+      '/api/v1/oauth/config': { get: { operationId: 'oauthConfig', security: [], summary: 'Доступность входа через ЮKassa',
+        responses: { 200: success(object({ enabled: bool })), ...errorResponses } } },
+      '/api/v1/oauth/start': post('/api/oauth/start', 'OAuthStart', 'Открытие подключения магазина ЮKassa', false, [{ bearerAuth: [] }, {}]),
+      '/api/v1/oauth/claim': post('/api/oauth/claim', 'OAuthClaim', 'Получение результата подключения', false, []),
+      '/api/v1/oauth/logout': { post: { operationId: 'oauthLogout', summary: 'Завершение сессии ЮKassa',
+        responses: { 200: success(object({ ok: { const: true } })), ...errorResponses } } },
       '/api/v1/context': post('/api/context', 'Context', 'Сохранённое состояние сделок'),
       '/api/v1/analyze': post('/api/analyze', 'Analysis', 'Разбор фразы и предложение к подтверждению', true),
       '/api/v1/attachment': post('/api/attachment', 'Attachment', 'Текст и содержание файла'),
@@ -92,6 +102,9 @@ export function openApiDocument(origin) {
       '/api/v1/knowledge': post('/api/knowledge', 'Knowledge', 'Состояние и файлы базы магазина'),
       '/api/v1/knowledge/register': post('/api/knowledge/register', 'Knowledge', 'Регистрация базы по проверенному Shop ID'),
       '/api/v1/knowledge/file': post('/api/knowledge/file', 'Upload', 'Загрузка части файла базы'),
+      '/api/v1/knowledge/manage': post('/api/knowledge/manage', 'Knowledge', 'Доступность источника и выбор версии'),
+      '/api/v1/knowledge/download': post('/api/knowledge/download', 'FileChunk', 'Скачивание части выбранной версии'),
+      '/api/v1/knowledge/index': post('/api/knowledge/index', 'Indexed', 'Распознавание загруженного вложения'),
       '/api/v1/knowledge/settings': post('/api/knowledge/settings', 'Knowledge', 'Автоматизация активного диалога'),
       '/api/v1/knowledge/guide': post('/api/knowledge/guide', 'Knowledge', 'Обновление указателя источников'),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
@@ -118,14 +131,22 @@ export function openApiDocument(origin) {
         Error: object({ code: string, message: string }),
         Health: object({ status: { const: 'ready' }, mode: choices('fixture', 'live') }, { model: string }),
         Access: object({ id: string, name: string, role: choices('admin', 'manager', 'integration') },
-          { permissions: array(choices('read', 'analyze', 'confirm')) }),
+          { shopId: string, permissions: array(choices('read', 'analyze', 'confirm')) }),
         Session: object({ id: string, name: string, mode: choices('fixture', 'live'), model: string, organizations: array(reference('Access')) },
-          { checkout: { const: 'hosted' }, testExample: string, assistant: bool }),
+          { checkout: { const: 'hosted' }, testExample: string, assistant: bool,
+            profile: object({ provider: { const: 'yookassa' }, name: string }) }),
+        OAuthStart: object({ state: string, authorizeUrl: link }),
+        OAuthClaim: object({ status: choices('pending', 'ready', 'declined', 'unavailable') }, { token: string, org: string }),
         Attachment: object({ text: string, summary: string }),
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
-        KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool }),
-        Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, guide: string, files: array({ type:'object' }) }, { shopId: string }),
+        KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) }),
+        Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string),
+          guide: string, files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) }, { shopId: string }),
+        KnowledgeSource: object({ id, name:string, enabled:bool, deleted:bool, activeId:nullable(id), versions:array(reference('KnowledgeVersion')) }),
+        KnowledgeVersion: object({ id, name:string, size:integer, received:integer, indexed:integer, updated:epoch }),
+        FileChunk: object({ id, name:string, mime:string, size:integer, offset:integer, data:string, received:integer, complete:bool }),
         Upload: object({ received: integer, complete: bool }),
+        Indexed: object({ indexed: bool }),
         Source: object({ name: string, id: string, version: string, updatedAt: date }),
         Item: object({ id: string, name: string, quantity: nullable(integer), unitMinor: integer, currency, available: bool, terms: string, source: reference('Source') }),
         ReportedPrice: object({ messageId: string, quote: string, amountMinor: integer, expected: integer, scope: choices('unit', 'total') }),

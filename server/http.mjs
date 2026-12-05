@@ -7,12 +7,13 @@ import { Payments } from './payments.mjs';
 import { Agent } from './agent.mjs';
 import { Fixture } from './fixture.mjs';
 import { readCatalog } from './catalog.mjs';
-import { root, digest, tokenPattern } from './config.mjs';
+import { root, digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
+import { YooKassaOAuth } from './oauth.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -21,6 +22,12 @@ function respond(res, status, data, type = 'application/json; charset=utf-8') {
 }
 const json = (res, value) => respond(res, 200, value);
 const paymentRequest = /(?<![\p{L}\p{N}])(?:беру|бер[её]м|покупаю|покупаем|готов[аы]? оплатить|пришлите ссылку|скиньте ссылку|хочу купить)(?![\p{L}\p{N}])/iu;
+const oauthCompletePath = '/auth/yookassa/complete';
+const oauthCompletePage = `<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watson.ai · ЮKassa</title>
+<h1>Вернитесь в Watson.ai</h1>
+<p>Результат подключения появится в настройках расширения. Эту вкладку можно закрыть.</p></html>`;
 
 async function readBody(req, format = 'json', sizeLimit = 12_000) {
   const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
@@ -38,11 +45,15 @@ async function readBody(req, format = 'json', sizeLimit = 12_000) {
   try { return JSON.parse(raw); } catch { throw new AppError(400, 'invalid_json', 'Проверьте параметры запроса.'); }
 }
 
-function authenticated(req, settings) {
+function bearerToken(req) {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const actor = tokenPattern.test(token) && settings.credentials.get(digest(token));
-  if (!actor) throw new AppError(401, 'access_key', 'Требуется действующий ключ сотрудника или интеграции.');
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+function authenticated(req, settings, oauth) {
+  const token = bearerToken(req);
+  const actor = tokenPattern.test(token) && (settings.credentials.get(digest(token)) || oauth.actor(token));
+  if (!actor) throw new AppError(401, 'access_key', 'Требуется действующий вход или ключ доступа.');
   return actor;
 }
 
@@ -73,6 +84,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const payments = new Payments(store, settings);
   const agent = new Agent(store, payments, settings);
   const knowledge = new Knowledge(store, settings);
+  const oauth = new YooKassaOAuth(store, settings);
 
   function limit(key, ceiling) {
     const now = Date.now();
@@ -212,12 +224,21 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       return json(res, { status: 'ready', mode: settings.mode, ...(!external && { model: settings.model.provider }) });
     }
     if (req.method === 'GET' && path === '/openapi.json') return json(res, openApiDocument(origin));
+    if (req.method === 'GET' && path === yooKassaCallbackPath && oauth.enabled &&
+        url.origin + path === settings.oauth.callback) {
+      await oauth.callback(url.searchParams);
+      res.writeHead(303, { Location: oauthCompletePath });
+      return res.end();
+    }
+    if (req.method === 'GET' && path === oauthCompletePath) {
+      return respond(res, 200, oauthCompletePage, 'text/html; charset=utf-8');
+    }
     if ((!external || settings.hostedCheckout) && await handleFixture(req, res, path, external)) return;
     if (!path.startsWith('/api/')) throw new AppError(404, 'route_missing', 'Страница не найдена.');
     const orderRead = /^\/api\/orders\/([^/]+)$/.exec(path);
     allowOrigin(req, res, external);
     if (req.method === 'OPTIONS' && req.headers.origin &&
-        (orderRead || Object.hasOwn(routes, path) || ['/api/session', '/api/usage'].includes(path))) {
+        (orderRead || Object.hasOwn(routes, path) || ['/api/session', '/api/usage', '/api/oauth/config', '/api/oauth/logout'].includes(path))) {
       res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key',
         'Access-Control-Max-Age': '300' });
@@ -225,7 +246,22 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       return;
     }
     limit((external ? 'ingress:' : 'source:') + req.socket.remoteAddress, external ? 1200 : 3600);
-    const actor = authenticated(req, settings);
+    if (req.method === 'GET' && path === '/api/oauth/config') return json(res, { enabled: oauth.enabled });
+    if (req.method === 'POST' && ['/api/oauth/start', '/api/oauth/claim'].includes(path)) {
+      const decoded = routes[path].safeParse(await readBody(req, 'json', 1024));
+      requireInput(decoded.success);
+      if (path === '/api/oauth/claim') {
+        const result = oauth.claim(decoded.data.state, decoded.data.verifier);
+        const connected = result.status === 'ready' && settings.orgs.get(result.org);
+        if (connected && !knowledge.current(connected)) knowledge.register(connected, connected.storeRef);
+        return json(res, result);
+      }
+      limit('oauth-start:' + req.socket.remoteAddress, 30);
+      const token = req.headers.authorization === undefined ? undefined : bearerToken(req);
+      return json(res, oauth.start(decoded.data.challenge, token));
+    }
+    if (req.method === 'POST' && path === '/api/oauth/logout') return json(res, oauth.logout(bearerToken(req)));
+    const actor = authenticated(req, settings, oauth);
     const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations'].includes(path);
     const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
@@ -237,8 +273,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
         ...(['codex', 'fixture'].includes(settings.model.provider) && { assistant: true }),
         ...(settings.hostedCheckout && { checkout: 'hosted' }),
         ...(settings.demoMessage && { testExample: settings.demoMessage }),
+        ...(actor.oauthSession && { profile: { provider: 'yookassa', name: actor.name } }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
           id, name: settings.orgs.get(id).name, role: member.role,
+          ...(settings.mode === 'live' && { shopId: settings.orgs.get(id).storeRef }),
           ...(actor.permissions && { permissions: actor.permissions })
         }))
       });
@@ -261,7 +299,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
-    const bodyLimit = path === '/api/attachment' ? attachmentBodyLimit
+    const bodyLimit = ['/api/attachment', '/api/knowledge/index'].includes(path) ? attachmentBodyLimit
       : path === '/api/recommendations' ? historyBodyLimit : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
@@ -270,11 +308,23 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (path === '/api/knowledge' || path.startsWith('/api/knowledge/')) {
       if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки базы доступны администратору магазина.');
       if (path === '/api/knowledge') return json(res, knowledge.details(org));
+      if (path === '/api/knowledge/manage') {
+        limit('knowledge-manage:' + actor.id, 40);
+        return json(res, knowledge.manage(org, input));
+      }
+      if (path === '/api/knowledge/download') {
+        limit('knowledge-download:' + actor.id, 140);
+        return json(res, await knowledge.download(org, input));
+      }
       if (path === '/api/knowledge/file') {
         limit('knowledge-upload:' + actor.id, 140);
         return json(res, await knowledge.upload(org, input));
       }
       if (path === '/api/knowledge/settings') return json(res, knowledge.update(org, input));
+      if (path === '/api/knowledge/index') {
+        limit('knowledge-index:' + actor.id, 12);
+        return json(res, await knowledge.index(org, input));
+      }
       if (path === '/api/knowledge/guide') {
         limit('knowledge-guide:' + actor.id, 4);
         return json(res, await knowledge.compile(org));

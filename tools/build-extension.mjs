@@ -15,6 +15,9 @@ export async function build({ fixture = false, telegramDemo = false, origin, por
     : telegramDemo ? 'extension-telegram' : fixture ? 'extension-fixture' : 'extension');
   await mkdir(target, { recursive: true });
   await cp(source, target, { recursive: true });
+  const lottie = join(root, 'node_modules', 'lottie-web');
+  await cp(join(lottie, 'build', 'player', 'esm', 'lottie_light_canvas.min.js'), join(target, 'sticker-renderer.js'));
+  await cp(join(lottie, 'LICENSE.md'), join(target, 'sticker-renderer.LICENSE.md'));
   const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'));
   if (localChat) {
     manifest.name += telegramDemo ? ' · локальный тест' : ' · стенд';
