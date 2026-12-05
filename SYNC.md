@@ -1,6 +1,6 @@
 # Синхронизация команды Watson.ai
 
-Обновлено 5 декабря 2026 года после публичной приёмки `426a2ac`. Общая ветка — `main` в приватном репозитории `DertyuGameDev/Ukassa`.
+Обновлено 5 декабря 2026 года после повторной проверки стенда Vercel. Общая ветка — `main` в приватном репозитории `DertyuGameDev/Ukassa`.
 
 [Обсуждение текущих задач в GitHub](https://github.com/DertyuGameDev/Ukassa/issues/1)
 
@@ -45,6 +45,8 @@
 
 ### Текущая проверка
 
+- После восстановления relay на `dpl_3NGBENsvtwUibbszJzQx3CVg6JKg` оба клиента прошли длинный диалог, раннюю сводку, смену выбора и отключение выбранного источника. Текстовое и визуальное вложения при активной базе получили HTTP 200. После отключения последнего источника запрос с обязательной проверкой базы получил HTTP 409. [Публичный прогон](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7441219158) · [Chromium](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7441053462)
+- На Vercel проверены импорт SQL и SQLite, записи в Markdown, цитаты в ответе и побайтовое скачивание исходников. На `141a0bf` прошли 57 тестов, встроенные настройки и учебная оплата в Chromium. Архивы этой сборки и контрольные суммы лежат в `.local/independent-release-141a0bf/` на Mac команды. [Прогон SQL и SQLite](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7441219158) · [Сборка](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7441309889)
 - Запросы опубликованного расширения 0.1.11 с `latency: fast` поддержаны в `99fc732`. Прошёл 51 тест на Node.js 24.0.0, изолированный перезапуск и Chromium с кодом расширения из `fcee1e2`. После выкладки `426a2ac` текущий запрос и запрос 0.1.11 получили HTTP 200 и дословную цитату. Первое сообщение 0.1.11 также вернуло HTTP 200. [Результаты](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7439265671)
 - Памятка пре-чека указывает на `mcp-34dceb6`. Текст для семи полей находится в `.local/precheck/Watson.ai-precheck.txt` на Mac команды. [Памятка](docs/precheck-submit.md)
 - Агент диалога ведёт вопросы о продукте и вариантах после реплики продавца. Основная сессия показывает фактчек и черновик по последней входящей реплике.
