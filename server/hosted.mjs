@@ -43,6 +43,15 @@ async function requestBody(request, sizeLimit = 12_000) {
   return Buffer.concat(chunks);
 }
 
+function attachmentUsesKnowledge(request, raw) {
+  if (request.method !== 'POST' || !request.headers['content-type']?.startsWith('application/json')) return false;
+  try {
+    return JSON.parse(raw.toString('utf8'))?.knowledgeRequired === true;
+  } catch {
+    return false;
+  }
+}
+
 function bufferResponse() {
   return {
     headers: {}, statusCode: 200, body: '', writableEnded: false,
@@ -99,7 +108,8 @@ export function createHostedHandler(settings, state, { budgets = new Map() } = {
       const raw = await requestBody(request, bodyLimit);
       const openOAuthWriter = oauthCallback || (oauth && oauthPost);
       const useSnapshot = openOAuthWriter || (oauthBearer && ['/api/session', '/api/attachment'].includes(route)) ||
-        (!stateless.has(path) && (!api || authorized));
+        (!stateless.has(path) && (!api || authorized)) ||
+        (authorized && route === '/api/attachment' && attachmentUsesKnowledge(request, raw));
       const writeApi = api && request.method === 'POST' && !stateless.has(path) && !readOnlyPosts.has(path);
       for (let attempt = 0; attempt < 4; attempt++) {
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));

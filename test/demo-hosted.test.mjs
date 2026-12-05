@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -11,6 +12,8 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
   const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture',
     APP_ALLOWED_ORIGINS: safariOrigin.replace('ab', 'AB') });
   const states = new Map();
+  let stateReads = 0;
+  let stateWrites = 0;
   let demo;
   const server = createServer((req, res) => {
     demo(req, res).then((handled) => {
@@ -23,8 +26,12 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     secret: 'fixture-demo-signature-test-secret-2026',
     stateFor(id) {
       return {
-        read: async () => states.get(id),
+        async read() {
+          stateReads++;
+          return states.get(id);
+        },
         async write(data, etag) {
+          stateWrites++;
           if (states.get(id)?.etag !== etag) return false;
           states.set(id, { data, etag: String(Number(etag || 0) + 1) });
           return true;
@@ -76,8 +83,35 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     assert.equal(regularKey.status, 404); // Only the regular hosted handler can process this request.
     const session = await json('/api/v1/session', undefined, first.token);
     assert.equal(session.mode, 'fixture');
-    const { id: org } = session.organizations[0];
+    const { id: org, shopId } = session.organizations[0];
     const context = { org, chat: digest('demo-telegram-chat') };
+
+    await json('/api/v1/knowledge/register', { org, shopId }, first.token);
+    const source = Buffer.from('Учебное занятие по акварели длится 47 минут.');
+    const sourceId = randomUUID();
+    await json('/api/v1/knowledge/file', { org, shopId, id: sourceId, name: 'Акварель.txt',
+      mime: 'text/plain', size: source.length, offset: 0, data: source.toString('base64') }, first.token);
+    const text = 'Уточните продолжительность занятия.';
+    const attachment = { ...context, attachment: { type: 'text', text } };
+    const gated = { ...attachment, knowledgeRequired: true };
+    const beforeAttachment = { reads: stateReads, writes: stateWrites };
+    for (const path of ['/api/attachment', vercelRoute('/api/v1/attachment')]) {
+      assert.equal((await json(path, gated, first.token)).text, text);
+    }
+    assert.equal(stateReads, beforeAttachment.reads + 2);
+    assert.equal(stateWrites, beforeAttachment.writes);
+    const otherAttachment = await call('/api/v1/attachment', gated, second.token);
+    assert.equal(otherAttachment.status, 409);
+    assert.equal((await otherAttachment.json()).code, 'knowledge_missing');
+
+    await json('/api/v1/knowledge/manage', { org, sourceId, action: 'disable' }, first.token);
+    const disabledAttachment = await call('/api/v1/attachment', gated, first.token);
+    assert.equal(disabledAttachment.status, 409);
+    assert.equal((await disabledAttachment.json()).code, 'knowledge_missing');
+    const readsWithoutKnowledge = stateReads;
+    assert.equal((await json('/api/v1/attachment', attachment, first.token)).text, text);
+    assert.equal((await json('/api/v1/attachment', { ...attachment, knowledgeRequired: false }, first.token)).text, text);
+    assert.equal(stateReads, readsWithoutKnowledge);
 
     const { card } = await json('/api/v1/analyze', { ...context, targetId: 'message-1',
       messages: [{ id: 'message-1', text: session.testExample }] }, first.token);
