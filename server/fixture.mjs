@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 
 const iso = z.iso.datetime({ offset: true });
@@ -43,12 +44,12 @@ export class Fixture {
       '<button class="secondary" name="result" value="canceled">Отменить тестовый платёж</button></form>' : '';
     return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>Тестовая оплата · Отметка</title><link rel="stylesheet" href="/demo/demo.css">' +
-      '<body class="checkout"><main><p class="eyebrow">Локальный MCP-стенд</p><h1>' + amount +
+      '<body class="checkout"><main><p class="eyebrow">Симулятор MCP</p><h1>' + amount +
       '</h1><p role="status">' + status + '</p><p class="muted">Действие меняет статус в симуляторе.</p>' + actions +
       '<small>Платёж ' + row.id + '</small></main></body></html>';
   }
 
-  async serveMcp(req, res, body, org) {
+  toolServer(org, req, res) {
     const server = new McpServer({ name: 'yookassa-simulator', version: '0.1.0' });
     const text = (raw) => ({ content: [{ type: 'text', text: JSON.stringify(raw) }], structuredContent: raw });
     const error = (reason) => ({ isError: true, content: [{ type: 'text', text: reason }] });
@@ -85,6 +86,18 @@ export class Fixture {
       return text({ items: rows.slice(0, limit).map((row) => this.result(row)),
         ...(rows.length > limit && { next_cursor: String(offset + limit) }) });
     });
+    return server;
+  }
+
+  async localTransport(org) {
+    const [client, endpoint] = InMemoryTransport.createLinkedPair();
+    const server = this.toolServer(org);
+    await server.connect(endpoint);
+    return { client, close: () => server.close() };
+  }
+
+  async serveMcp(req, res, body, org) {
+    const server = this.toolServer(org, req, res);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => { void server.close().catch(() => {}); });
     await server.connect(transport);

@@ -57,12 +57,12 @@ const imageAssets = new Map([
   ['/demo/demo.js', ['demo.js', 'text/javascript; charset=utf-8']]
 ]);
 
-export function makeApplication(settings) {
+export function makeApplication(settings, { budgets = new Map(), embeddedFixture = false } = {}) {
   const store = new Store(settings);
+  const fixture = settings.mode === 'fixture' ? new Fixture(store, settings) : null;
+  if (embeddedFixture && fixture) settings.embeddedMcp = (org) => fixture.localTransport(org);
   const payments = new Payments(store, settings);
   const agent = new Agent(store, payments, settings);
-  const fixture = settings.mode === 'fixture' ? new Fixture(store, settings) : null;
-  const budgets = new Map();
 
   function limit(key, ceiling) {
     const now = Date.now();
@@ -72,10 +72,10 @@ export function makeApplication(settings) {
     budgets.set(key, budget);
   }
 
-  async function handleFixture(req, res, path) {
+  async function handleFixture(req, res, path, checkoutOnly) {
     if (!fixture) return false;
     const asset = imageAssets.get(path);
-    if (asset && req.method === 'GET') {
+    if (asset && req.method === 'GET' && (!checkoutOnly || path === '/demo/demo.css')) {
       respond(res, 200, await readFile(join(root, 'demo', asset[0])), asset[1]);
       return true;
     }
@@ -96,6 +96,7 @@ export function makeApplication(settings) {
       }
       return true;
     }
+    if (checkoutOnly) return false;
     const mcpRoute = path.match(/^\/fixture\/mcp\/(fixture-[a-z0-9-]+)$/);
     if (mcpRoute) {
       const org = [...settings.orgs.values()].find((item) => item.storeRef === mcpRoute[1]);
@@ -152,7 +153,7 @@ export function makeApplication(settings) {
       return json(res, { status: 'ready', mode: settings.mode, ...(!external && { model: settings.model.provider }) });
     }
     if (req.method === 'GET' && path === '/openapi.json') return json(res, openApiDocument(origin));
-    if (!external && await handleFixture(req, res, path)) return;
+    if ((!external || settings.hostedCheckout) && await handleFixture(req, res, path, external)) return;
     if (!path.startsWith('/api/')) throw new AppError(404, 'route_missing', 'Страница не найдена.');
     allowOrigin(req, res, external);
     if (req.method === 'OPTIONS' && req.headers.origin &&
@@ -172,6 +173,7 @@ export function makeApplication(settings) {
     if (req.method === 'GET' && path === '/api/session') {
       return json(res, {
         id: actor.id, name: actor.name, mode: settings.mode, model: settings.model.provider,
+        ...(settings.hostedCheckout && { checkout: 'hosted' }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
           id, name: settings.orgs.get(id).name, role: member.role,
           ...(actor.permissions && { permissions: actor.permissions })
@@ -207,6 +209,7 @@ export function makeApplication(settings) {
     if (path === '/api/context') {
       const orders = store.byContext(org.id, chat);
       const selected = input.orderId ? store.scopedOrder(input.orderId, org.id, chat) : (orders.length === 1 ? orders[0] : null);
+      if (settings.recheckInContext && selected) await payments.verify(selected, org, true);
       return json(res, {
         orders: orders.map((order) => {
           const attempt = store.attempt(order.id, order.version);
@@ -237,22 +240,27 @@ export function makeApplication(settings) {
     return json(res, agent.card(order, actor.id));
   }
 
+  async function incoming(req, res, external) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+    try { await handle(req, res, external); }
+    catch (error) {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) { res.end(); return; }
+      if (error instanceof AppError) {
+        if (['rate_limit', 'idempotency_pending'].includes(error.code)) res.setHeader('Retry-After', error.code === 'rate_limit' ? '60' : '2');
+        return respond(res, error.status, { code: error.code, message: error.message });
+      }
+      console.error(JSON.stringify({ event: 'request_error', kind: error.name }));
+      respond(res, 500, { code: 'server_error', message: 'Сервер не завершил операцию. Обновите карточку заказа.' });
+    }
+  }
+
   function listener(external = false) {
     return createServer({ headersTimeout: 8000, requestTimeout: 110_000 }, (req, res) => {
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
-      void handle(req, res, external).catch((error) => {
-        if (res.writableEnded || res.destroyed) return;
-        if (res.headersSent) { res.end(); return; }
-        if (error instanceof AppError) {
-          if (['rate_limit', 'idempotency_pending'].includes(error.code)) res.setHeader('Retry-After', error.code === 'rate_limit' ? '60' : '2');
-          return respond(res, error.status, { code: error.code, message: error.message });
-        }
-        console.error(JSON.stringify({ event: 'request_error', kind: error.name }));
-        respond(res, 500, { code: 'server_error', message: 'Сервер не завершил операцию. Обновите карточку заказа.' });
-      });
+      void incoming(req, res, external);
     });
   }
 
@@ -285,6 +293,7 @@ export function makeApplication(settings) {
 
   return {
     store, payments, agent, fixture,
+    handlePublic: (req, res) => incoming(req, res, true),
     get ingressPort() { return ingress?.address()?.port; },
     async start({ port = settings.port, worker = true } = {}) {
       await listen(server, port);

@@ -47,6 +47,14 @@ npm run demo:api -- --confirm --wait
 3. Соберите расширение `npm run build:extension -- --origin=https://<ваш-домен>`. Загрузите `dist/extension-public`. Укажите точные разрешённые HTTPS-источники и значение `origin` из `config/extension-public-key.json` в `APP_ALLOWED_ORIGINS` через запятую. Этот публичный ключ MV3 фиксирует ID расширения.
 4. Для публичного сервера задайте `MODEL_PROVIDER=ollama` или `openai-compatible`. У текущего временного HTTPS-стенда свой экземпляр с Qwen3:4b и отдельные тестовые ключи. Для локальной WebA-сборки используется авторизация Codex на этом Mac.
 
+### Стенд на Vercel
+
+`api/index.mjs` запускает те же обработчики API с симулятором MCP. Для развёртывания используются Node.js 24 и отдельное приватное Vercel Blob, подключённое к проекту. Функция хранит снимок SQLite с проверкой ETag. Если другое выполнение сохранило изменения раньше, запрос повторяется на новом снимке. Тестовые платежи и журнал фиксируются до отправки ответа.
+
+Задайте `APP_MODE=fixture`, `APP_PUBLIC_ORIGIN`, `APP_ALLOWED_ORIGINS`, `APP_BUSINESSES_FILE=businesses.example.json` и отдельные ключи сотрудников и интеграций из примера конфигурации. Для AI Gateway используйте `MODEL_PROVIDER=openai-compatible`, `MODEL_URL=https://ai-gateway.vercel.sh/v1` и доступную модель, например `MODEL_NAME=openai/gpt-4.1-mini`. Приложение получает OIDC-токен из среды Vercel. [Авторизация Gateway](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [Приватное хранилище](https://vercel.com/docs/vercel-blob/private-storage)
+
+Соберите расширение под адрес Vercel через `npm run build:extension -- --origin=<HTTPS-адрес>`. В настройках можно ввести ключ или выбрать выданный администратором файл доступа с полями `origin` и `key`. Для полного сквозного прогона на стенде выполните `npm run demo:api -- --confirm --settle-hosted-fixture`. Ссылка открывает только один симулированный платёж на том же HTTPS-адресе. Статус сверяется при запросе карточки. [Готовность облачного стенда](https://ukassa-otmetka.vercel.app/healthz) · [OpenAPI](https://ukassa-otmetka.vercel.app/openapi.json)
+
 ## Учебный чат без входа в Telegram
 
 Требуются Node.js 24+ и Chromium. Фиксированный разбор реплик и локальный MCP позволяют проверить сценарий без провайдера модели.

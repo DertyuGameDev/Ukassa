@@ -11,7 +11,7 @@ const staffKey = process.env.BROWSER_STAFF_KEY;
 const record = process.env.RECORD_BROWSER === '1';
 if (publicOrigin) assert(staffKey, 'BROWSER_STAFF_KEY is required for the HTTPS stand.');
 const model = process.env.BROWSER_MODEL || 'fixture';
-const modelLabel = publicOrigin ? 'Модель Ollama' : {
+const modelLabel = publicOrigin ? (process.env.BROWSER_MODEL_LABEL || 'Модель Ollama') : {
   codex: 'Модель Codex', ollama: 'Модель Ollama', fixture: 'Тестовый разбор'
 }[model];
 const env = await launchFixture({ model: publicOrigin ? 'fixture' : model,
@@ -62,7 +62,7 @@ try {
   const checkout = panel.getByRole('link', { name: 'Открыть симулятор' });
   await checkout.waitFor({ timeout: 35_000 });
   const link = await checkout.getAttribute('href');
-  assert.equal(new URL(link).hostname, '127.0.0.1');
+  assert(new URL(link).hostname === '127.0.0.1' || (publicOrigin && new URL(link).origin === publicOrigin));
   assert.match(new URL(link).pathname, /\/demo\/pay\/fixture-kurs\//);
   await hold();
 

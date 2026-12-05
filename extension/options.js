@@ -1,6 +1,7 @@
 const el = (id) => document.getElementById(id);
 const call = (message) => chrome.runtime.sendMessage(message);
-el('server').textContent = 'Локальное приложение · ' + new URL(OT_CONFIG.origin).host;
+el('server').textContent = (OT_CONFIG.remote ? 'HTTPS-стенд · ' : 'Локальное приложение · ') + new URL(OT_CONFIG.origin).host;
+el('access-file-label').hidden = !OT_CONFIG.remote;
 const scope = document.body;
 
 function applyTheme(theme) {
@@ -20,19 +21,39 @@ function showAccount(data) {
   el('org').replaceChildren(...admins.map(({ name, id }) => new Option(name, id)));
 }
 
-el('login').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
-  const key = el('key').value;
-  el('key').value = '';
+async function login(key, control) {
+  control.disabled = true;
   try {
     const result = await call({ kind: 'login', key });
     showAccount(result.data);
     el('key').setAttribute('aria-invalid', String(!result.data));
     el('message').textContent = result.data ? 'Вход выполнен. Вернитесь в чат.' : result.message;
     (result.data ? el('logout') : el('key')).focus();
-  } finally { button.disabled = false; }
+  } finally { control.disabled = false; }
+}
+
+el('login').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const key = el('key').value;
+  el('key').value = '';
+  await login(key, event.submitter);
+});
+
+el('access-file').addEventListener('change', async (event) => {
+  const input = event.currentTarget;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 2048) throw new Error('size');
+    const data = JSON.parse(await file.text());
+    if (data.origin !== OT_CONFIG.origin || typeof data.key !== 'string') throw new Error('scope');
+    input.removeAttribute('aria-invalid');
+    await login(data.key, input);
+  } catch {
+    input.setAttribute('aria-invalid', 'true');
+    el('message').textContent = 'Выберите файл доступа именно для этого HTTPS-стенда.';
+  }
 });
 el('demo-login').addEventListener('click', async () => {
   const result = await call({ kind: 'demoLogin' });

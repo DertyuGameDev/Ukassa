@@ -68,10 +68,14 @@ if (options.includes('--confirm')) {
       checkout: evidenceOnly ? new URL(confirmation.payment.url).origin : confirmation.payment.url
     }) });
 
-  if (options.includes('--settle-fixture')) {
+  const settleLocal = options.includes('--settle-fixture');
+  const settleHosted = options.includes('--settle-hosted-fixture');
+  if (settleLocal || settleHosted) {
     const checkout = new URL(confirmation.payment.url);
     assert.equal(session.mode, 'fixture');
-    assert(checkout.protocol === 'http:' && checkout.hostname === '127.0.0.1' && checkout.pathname.startsWith('/demo/pay/'));
+    assert(checkout.pathname.startsWith('/demo/pay/'));
+    if (settleHosted) assert(session.checkout === 'hosted' && origin.protocol === 'https:' && checkout.origin === origin.origin);
+    else assert(checkout.protocol === 'http:' && checkout.hostname === '127.0.0.1');
     const res = await fetch(checkout, { method: 'POST', body: new URLSearchParams({ result: 'succeeded' }), signal: AbortSignal.timeout(6000) });
     assert(res.ok && (await res.text()).includes('Оплачено на стенде'));
   }
@@ -81,7 +85,7 @@ if (options.includes('--confirm')) {
     if (['succeeded', 'canceled', 'review'].includes(card.status)) break;
     if (options.includes('--wait')) await pause(5000);
   }
-  if (options.includes('--settle-fixture')) assert.equal(card.status, 'succeeded');
+  if (settleLocal || settleHosted) assert.equal(card.status, 'succeeded');
   publish('check', { order: card.number, status: card.status, lastChecked: card.payment?.checked,
     completion: card.payment?.completion, tools: card.journal.map(({ tool, result }) => ({ tool, result })) });
   const usage = await api('usage?org=' + encodeURIComponent(org));

@@ -34,10 +34,10 @@ export class Payments {
     return reserved.order;
   }
 
-  async verify(order, org) {
+  async verify(order, org, automated = false) {
     const current = this.store.attempt(order.id, order.version);
     if (!current) return;
-    await this.verifyAttempt(current, org, false);
+    await this.verifyAttempt(current, org, automated);
   }
 
   async verifyAttempt(current, org, automated) {

@@ -18,6 +18,9 @@
       <input id="key" class="field" type="password" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="hint message" required>
       <p class="muted" id="hint">Ключ выдаёт администратор бизнеса. Вход действует до закрытия браузера.</p>
       <button class="action primary full" type="submit">Войти</button>
+      <label id="access-file-label" hidden>Файл доступа к стенду
+        <input id="access-file" class="field" type="file" accept=".json,application/json" aria-describedby="message">
+      </label>
     </form>
     <button class="action" id="demo-login" type="button" hidden>Войти на стенд</button>
     <div id="account" hidden>

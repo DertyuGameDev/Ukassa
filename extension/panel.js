@@ -276,7 +276,8 @@
     get('insert').disabled = !state.frame?.composer || !offerAllowed() || !!state.busy;
     get('copy').disabled = !offerAllowed() && !!state.card?.payment?.url;
     write('notice', state.message || (simulated
-      ? (OT_CONFIG.remote ? 'Симулятор оплаты открывается на компьютере стенда.'
+      ? (state.session.checkout === 'hosted' ? 'Платёж проходит в симуляторе HTTPS-стенда.'
+        : OT_CONFIG.remote ? 'Симулятор оплаты открывается на компьютере стенда.'
         : OT_CONFIG.telegramDemo ? 'Локальная тестовая оплата. Ссылка работает на этом Mac.' : 'Платёжный симулятор. Ответ отправляет менеджер.')
       : 'Ответ отправляет менеджер.'));
   }

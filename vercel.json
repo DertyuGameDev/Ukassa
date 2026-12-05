@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["fra1"],
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "{config,demo}/**",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/:path*", "destination": "/api/index?__otmetka_path=/:path*" }
+  ]
+}

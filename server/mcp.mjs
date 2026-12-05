@@ -72,7 +72,8 @@ export class McpPayments {
     const url = mode === 'fixture' ? origin + '/fixture/mcp/' + org.storeRef : officialMcp;
     const deadline = AbortSignal.timeout(mcpTimeout);
     const client = new Client({ name: 'otmetka', version: '0.1.0' });
-    const transport = new StreamableHTTPClientTransport(new URL(url), {
+    const embedded = mode === 'fixture' ? await this.settings.embeddedMcp?.(org) : undefined;
+    const transport = embedded?.client || new StreamableHTTPClientTransport(new URL(url), {
       requestInit: { headers: { authorization: 'Bearer ' + org.token } },
       fetch: (input, init = {}) => fetch(input, {
         ...init, redirect: 'error', signal: AbortSignal.any([deadline, ...(init.signal ? [init.signal] : [])])
@@ -116,6 +117,7 @@ export class McpPayments {
         try { await transport.terminateSession(); } catch { /* Connection cleanup. */ }
       }
       try { await client.close(); } catch { /* Connection cleanup. */ }
+      await embedded?.close().catch(() => {});
     }
   }
 
