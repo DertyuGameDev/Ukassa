@@ -25,8 +25,21 @@ function pageAllowed(sender) {
   }
 }
 
-function optionsAllowed(sender) {
-  return sender.url?.split(/[?#]/)[0] === chrome.runtime.getURL('options.html');
+const optionsEmbedKey = (tabId) => 'optionsEmbed:' + tabId;
+
+async function optionsAllowed(message, sender) {
+  if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('options.html')) return false;
+  if (!sender.frameId) return true;
+  if (!Number.isInteger(sender.tab?.id) || typeof message.embedToken !== 'string') return false;
+  await trustedStorage;
+  const key = optionsEmbedKey(sender.tab.id);
+  const grant = (await chrome.storage.session.get(key))[key];
+  if (grant?.token !== message.embedToken) return false;
+  const document = sender.documentId || sender.frameId;
+  if (grant.document !== undefined) return grant.document === document;
+  if (message.kind !== 'theme') return false;
+  await chrome.storage.session.set({ [key]: { ...grant, document } });
+  return true;
 }
 
 async function credentials() {
@@ -220,8 +233,22 @@ async function activePage(sender, href) {
 }
 
 async function handle(message, sender) {
-  if (sender.id !== chrome.runtime.id || (!pageAllowed(sender) && !optionsAllowed(sender))) return { code: 'sender' };
-  const options = optionsAllowed(sender);
+  if (sender.id !== chrome.runtime.id) return { code: 'sender' };
+  const page = pageAllowed(sender);
+  const options = !page && await optionsAllowed(message, sender);
+  if (!page && !options) return { code: 'sender' };
+  if (page && Number.isInteger(sender.tab?.id) && ['authorizeOptionsEmbed', 'revokeOptionsEmbed'].includes(message.kind)) {
+    await trustedStorage;
+    const key = optionsEmbedKey(sender.tab.id);
+    if (message.kind === 'authorizeOptionsEmbed') {
+      const embedToken = crypto.randomUUID();
+      await chrome.storage.session.set({ [key]: { token: embedToken } });
+      return { data: { embedToken } };
+    }
+    const grant = (await chrome.storage.session.get(key))[key];
+    if (grant?.token === message.embedToken) await chrome.storage.session.remove(key);
+    return { data: true };
+  }
   if (message.kind === 'api') {
     if (message.path === '/api/session') return session();
     if (options && !['/api/session', '/api/setup'].includes(message.path) &&
@@ -274,7 +301,7 @@ async function handle(message, sender) {
     return { data: { revoked: !oauthToken || !!revoked.data?.ok || revoked.status === 401 } };
   });
   if (message.kind === 'theme') {
-    if (options) return { data: (await chrome.storage.session.get('panelTheme')).panelTheme };
+    if (options) return { data: (await chrome.storage.session.get('panelTheme')).panelTheme ?? null };
     const incoming = Object.entries(message.theme ?? {}).filter(([key, value]) => themeNames.has(key) &&
       typeof value === 'string' && value.length < 180 && !/[{};]/.test(value));
     await chrome.storage.session.set({ panelTheme: Object.fromEntries(incoming) });
@@ -311,4 +338,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 
 chrome.action.onClicked.addListener((tab) => {
   if (tab.id !== undefined) void chrome.tabs.sendMessage(tab.id, { kind: 'toggle' }).catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void chrome.storage.session.remove(optionsEmbedKey(tabId)).catch(() => {});
 });

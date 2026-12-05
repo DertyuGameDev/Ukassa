@@ -88,11 +88,19 @@ try {
   const originalUrl = await link.getAttribute('href');
   assert.match(originalUrl, /fixture-kurs/);
   const originalOrder = app.store.get('SELECT id, version FROM orders');
-  await ask('Вставить в Telegram').click();
-  await page.waitForFunction(() => document.getElementById('editable-message-text').innerText.includes('Ссылка на оплату'));
-  await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await composer.fill('Набранный вручную черновик');
+  await suggestion.click();
+  await panel.locator('#notice').filter({ hasText: 'В поле уже есть черновик' }).waitFor();
+  assert.equal(await composer.innerText(), 'Набранный вручную черновик');
+  await composer.fill('');
+  await suggestion.click();
+  const sent = page.locator('.Message.own').filter({ hasText: 'Ссылка на оплату' });
+  await sent.waitFor();
+  assert.equal(await sent.count(), 1);
+  assert.equal(await composer.innerText(), '');
+  assert(await suggestion.isDisabled());
   await shot('02-pending-light');
-  step('Подтверждённое создание через MCP и вставка черновика в исходный диалог');
+  step('Подтверждённое создание через MCP и отправка по нажатию на ответ с защитой ручного черновика');
   await hold();
 
   await add('again');

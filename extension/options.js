@@ -1,7 +1,12 @@
 const el = (id) => document.getElementById(id);
-const call = (message) => chrome.runtime.sendMessage(message).catch(() => ({
-  code: 'extension', message: 'Откройте настройки заново.'
-}));
+const embedded = window !== window.top;
+const embedToken = embedded && new URLSearchParams(location.hash.slice(1)).get('telegram');
+const denied = { code: 'extension', message: 'Откройте настройки заново.' };
+const send = (message) => chrome.runtime.sendMessage(embedded ? { ...message, embedToken } : message)
+  .catch(() => denied);
+const initialTheme = !embedded || /^[\da-f-]{36}$/u.test(embedToken || '') ? send({ kind: 'theme' }) : Promise.resolve(denied);
+const authorized = embedded ? initialTheme.then((result) => Object.hasOwn(result ?? {}, 'data')) : Promise.resolve(true);
+const call = async (message) => await authorized ? send(message) : denied;
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
 const demoFileBytes = 128 * 1024;
@@ -22,6 +27,7 @@ el('server').textContent = (OT_CONFIG.remote ? 'HTTPS-стенд · ' : 'Лок�
 el('access-file-label').hidden = !OT_CONFIG.remote;
 const scope = document.body;
 scope.dataset.scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+scope.dataset.embedded = String(embedded);
 
 function applyTheme(theme) {
   if (!theme) return;
@@ -535,7 +541,20 @@ el('upload-facts').addEventListener('submit', (event) => {
   });
 });
 
-void call({ kind: 'theme' }).then(({ data }) => applyTheme(data));
+const tellParent = (kind) => window.parent.postMessage({ kind: 'watson:settings:' + kind }, 'https://web.telegram.org');
+void Promise.all([authorized, initialTheme]).then(([allowed, theme]) => {
+  el('settings-view').hidden = !allowed;
+  el('embed-blocked').hidden = allowed;
+  if (allowed) applyTheme(theme?.data);
+  if (embedded) tellParent(allowed ? 'ready' : 'refused');
+});
+if (embedded) {
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    tellParent('close');
+  });
+}
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.panelTheme) applyTheme(changes.panelTheme.newValue);
 });

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { launchFixture } from './fixture-browser.mjs';
+import { dirname } from 'node:path';
+import { Knowledge } from '../server/knowledge.mjs';
+import { launchFixture, signIn } from './fixture-browser.mjs';
 
 const webA = 'https://web.telegram.org/a/';
 const first = 'Что входит в тариф «Стандарт»?';
@@ -9,7 +12,7 @@ const caption = 'Сколько стоит тариф «Плюс»?';
 
 const preview = await launchFixture({ fixtureExtension: false, inspectPanel: true });
 try {
-  const { page } = preview;
+  const { app, context, page, origin } = preview;
   await page.route(webA, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
     <!doctype html>
     <html lang="ru"><meta charset="utf-8"><title>WebA capture fixture</title>
@@ -84,64 +87,120 @@ try {
   const list = page.locator('.MessageList');
   const composer = page.locator('#editable-message-text');
   await composer.fill('Несохранённый черновик Telegram');
-  const prepareHistory = (loadPrevious) => list.evaluate((element, addPrevious) => {
-    element.onscroll = null;
-    element.style.height = '180px';
-    element.style.overflowAnchor = 'none';
-    const slide = element.querySelector('.Transition_slide-active');
-    const messages = document.createElement('div');
-    messages.className = 'messages-container';
-    const row = (id, own, text) => `<article class="Message${own ? ' own' : ''}" data-message-id="${id}" style="min-height: 48px">
-      <p class="text-content">${text}</p></article>`;
-    messages.innerHTML = '<div class="backwards-trigger"></div>' +
-      Array.from({ length: 8 }, (_, index) => row(20 + index, index % 2, 'Реплика ' + (index + 1))).join('') +
-      '<div class="list-bottom-marker"></div>';
-    messages.querySelector('[data-message-id="26"]').insertAdjacentHTML('beforeend',
-      '<img class="full-media" width="1" height="1" alt="">');
-    slide.replaceChildren(messages);
-    element.scrollTop = element.scrollHeight;
-    if (addPrevious) element.onscroll = () => {
-      if (element.scrollTop <= 1 && !messages.querySelector('[data-message-id="1"]')) {
-        messages.querySelector('.backwards-trigger').insertAdjacentHTML('afterend',
-          row(1, false, 'Старый вопрос') + row(2, true, 'Старый ответ'));
+  const standard = Array.from({ length: 8 }, (_, index) => ({
+    id: 20 + index, role: index % 2 ? 'staff' : 'buyer', text: 'Реплика ' + (index + 1), ...(index === 6 && { media: 'photo' })
+  }));
+  const older = [{ id: 1, role: 'buyer', text: 'Старый вопрос' }, { id: 2, role: 'staff', text: 'Старый ответ' }];
+  const outgoing = { id: 28, role: 'staff', text: 'Сообщение менеджера' };
+  const incoming = { id: 29, role: 'buyer', text: 'Будут ли занятия по воскресеньям?' };
+  const newBuyer = { id: 30, role: 'buyer', text: 'Как проходит консультация?' };
+  const lastBuyer = { id: 31, role: 'buyer', text: 'Можно уточнить время занятия?' };
+  async function setWindow(messages, atEnd) {
+    return list.evaluate((element, { messages, atEnd }) => {
+      element.style.height = '180px';
+      element.style.overflowAnchor = 'none';
+      const container = document.createElement('div');
+      container.className = 'messages-container';
+      container.innerHTML = '<div class="backwards-trigger"></div>';
+      for (const { id, role, text, media } of messages) {
+        const row = document.createElement('article');
+        row.dataset.messageId = id;
+        row.className = 'Message' + (role === 'staff' ? ' own' : '');
+        row.style.minHeight = '48px';
+        const paragraph = document.createElement('p');
+        paragraph.className = 'text-content';
+        paragraph.textContent = text;
+        row.append(paragraph);
+        if (media === 'photo') row.insertAdjacentHTML('beforeend', '<img class="full-media" width="1" height="1" alt="">');
+        container.append(row);
       }
-    };
-    return element.scrollTop;
-  }, loadPrevious);
-
-  await prepareHistory(true);
-  const anchorOffset = () => list.evaluate((element) =>
-    element.querySelector('[data-message-id="27"]').getBoundingClientRect().top - element.getBoundingClientRect().top);
-  const beforeScan = await anchorOffset();
-  const history = await page.evaluate(async () => {
+      if (atEnd) container.insertAdjacentHTML('beforeend', '<div class="list-bottom-marker"></div>');
+      element.querySelector('.Transition_slide-active').replaceChildren(container);
+      element.scrollTop = atEnd ? element.scrollHeight : 30;
+      return element.scrollTop;
+    }, { messages, atEnd });
+  }
+  const initialPosition = await setWindow(standard, true);
+  await list.evaluate((element) => {
+    element.scrollTo = () => { throw new Error('Watson.ai must leave Telegram scroll position alone'); };
+  });
+  const available = await page.evaluate(() => {
     const adapter = globalThis.otmetkaWebA;
     return adapter.collectHistory(adapter.current());
   });
-  assert.equal(history.complete, true);
-  assert.deepEqual(history.messages.map(({ id }) => id), ['1', '2', '20', '21', '22', '23', '24', '25', '26', '27']);
-  assert.deepEqual(history.messages.find(({ id }) => id === '2'), { id: '2', role: 'staff', text: 'Старый ответ' });
-  assert.deepEqual(history.messages.find(({ id }) => id === '26'), { id: '26', role: 'buyer', text: 'Реплика 7', media: 'photo' });
-  assert(Math.abs(await anchorOffset() - beforeScan) < 2, 'History collection restores the original anchor');
+  assert.equal(available.complete, false);
+  assert.equal(available.messages.length, 8);
+  assert.equal(await list.evaluate((element) => element.scrollTop), initialPosition);
+  assert.deepEqual(available.messages.find(({ id }) => id === '26'), { id: '26', role: 'buyer', text: 'Реплика 7', media: 'photo' });
 
-  const start = await prepareHistory(false);
-  await page.evaluate(() => {
-    const adapter = globalThis.otmetkaWebA;
-    globalThis.testHistoryScan = adapter.collectHistory(adapter.current());
+  const requests = [];
+  const pages = [];
+  let provider = 'unavailable';
+  context.on('request', (request) => {
+    if (request.url() !== origin + '/api/v1/conversation') return;
+    const body = request.postDataJSON();
+    if (body?.phase === 'reply') requests.push(body);
   });
-  await page.waitForFunction((initial) => document.querySelector('.MessageList').scrollTop < initial, start);
-  const newTop = await list.evaluate((element) => {
-    location.hash = '#503';
-    element.dataset.listKey = '503_-1_thread';
-    document.querySelector('.ChatInfo .Avatar').dataset.peerId = '503';
-    element.scrollTop = 41;
-    return element.scrollTop;
+  await context.route(origin + '/api/v1/context', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), telegramHistory: true } });
   });
-  const interrupted = await page.evaluate(() => globalThis.testHistoryScan);
-  assert.equal(interrupted.complete, false);
-  assert.equal(await list.evaluate((element) => element.scrollTop), newTop);
+  await context.route(origin + '/api/v1/telegram/history', async (route) => {
+    const { beforeId } = route.request().postDataJSON();
+    pages.push(beforeId ?? null);
+    if (provider === 'unavailable') {
+      await route.fulfill({ status: 503, json: { code: 'telegram_unavailable' } });
+    } else if (provider === 'initial') {
+      await route.fulfill({ json: beforeId ? { messages: older, nextBeforeId: null }
+        : { messages: [...standard, outgoing, incoming, newBuyer], nextBeforeId: 20 } });
+    } else {
+      await route.fulfill({ json: { messages: [newBuyer, lastBuyer], nextBeforeId: 30 } });
+    }
+  });
+  const knowledge = new Knowledge(app.store, { mode: 'fixture', model: { provider: 'fixture' },
+    dataDir: dirname(app.store.get('PRAGMA database_list').file) });
+  const org = { id: 'kurs', storeRef: 'fixture-kurs' };
+  const source = Buffer.from('Учебный центр проводит консультации и занятия по будням и по воскресеньям.');
+  knowledge.register(org, org.storeRef);
+  await knowledge.upload(org, { id: randomUUID(), name: 'Порядок работы.txt', mime: 'text/plain', size: source.length,
+    offset: 0, data: source.toString('base64') });
+  await signIn(preview);
+  const panel = page.getByRole('complementary', { name: 'Watson.ai', exact: true });
+  const status = (text) => panel.locator('#conversation-status').filter({ hasText: text }).waitFor();
+  await status('Доступная часть · 8');
+  assert.equal(await list.evaluate((element) => element.scrollTop), initialPosition);
+  assert.deepEqual(pages, [null]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].complete, false);
+
+  const oldPosition = await setWindow([...older, ...standard.slice(0, 3)], false);
+  await page.waitForTimeout(900);
+  assert.equal(await list.evaluate((element) => element.scrollTop), oldPosition);
+  await setWindow([...standard, outgoing], true);
+  await page.waitForTimeout(950);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(pages, [null]);
+  await setWindow([...standard, outgoing, incoming], true);
+  await status('Прочитано · 12');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].complete, true);
+  assert.equal(requests[1].messages.filter(({ text }) => text === 'Старый вопрос').length, 1);
+  await setWindow([...standard, outgoing, incoming], true);
+  await page.waitForTimeout(950);
+  assert.equal(requests.length, 2);
+
+  provider = 'initial';
+  await setWindow([...standard, outgoing, incoming, newBuyer], true);
+  await status('Прочитано · 13');
+  assert.deepEqual(pages, [null, null, null, 20]);
+  provider = 'incremental';
+  await setWindow([...standard, outgoing, incoming, newBuyer, lastBuyer], true);
+  await status('Прочитано · 14');
+  assert.deepEqual(pages, [null, null, null, 20, null]);
+  assert.equal(requests.length, 4);
   assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
   console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
-    restoredHistoryPosition: true, abortedOnChatChange: true }));
+    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true }));
 } finally {
   await preview.close();
 }

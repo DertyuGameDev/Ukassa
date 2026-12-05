@@ -13,3 +13,43 @@ body.ot-root { margin: 0; min-height: 100vh; background: var(--surface); }
 .knowledge-files .action { width: auto; }
 .knowledge-settings .checkrow { font-weight: 500; }
 .knowledge-settings input[type=file] { min-width: 0; }
+
+body.ot-root[data-embedded="true"] {
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: var(--bg);
+  font-family: ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif;
+}
+.ot-root[data-embedded="true"] .settings-layout {
+  width: auto;
+  margin: 0;
+  padding: 6px clamp(12px, 4vw, 18px) 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ot-root[data-embedded="true"] .settings-layout > .bar {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  padding: 0;
+  border: 0;
+}
+.ot-root[data-embedded="true"] .settings-layout > * + * { margin-top: 10px; }
+.ot-root[data-embedded="true"] :is(h1, h2, h3, .action) { font-weight: 720; }
+.ot-root[data-embedded="true"] .knowledge-settings {
+  padding: 10px;
+  border: 0;
+  border-radius: 12px;
+}
+.ot-root[data-embedded="true"] :is(.field, .action) {
+  max-width: 100%;
+  min-height: 34px;
+  border-radius: 10px;
+}
+@media (pointer: coarse), (max-width: 400px) {
+  .ot-root[data-embedded="true"] :is(.field, .action) { min-height: 44px; }
+}

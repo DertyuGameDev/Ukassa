@@ -11,7 +11,7 @@
   <script src="options.js" defer></script>
 </head>
 <body class="ot-root">
-  <main class="settings-layout">
+  <main class="settings-layout" id="settings-view" hidden>
     <header class="bar"><span class="mark" aria-hidden="true"></span><h1 class="brand">Watson.ai<small>Настройки расширения</small></h1></header>
     <p class="muted" id="server"></p>
     <div id="demo-entry" class="account-actions" hidden>
@@ -77,5 +77,6 @@
     </section>
     <p id="message" role="status" aria-live="polite"></p>
   </main>
+  <p class="settings-layout" id="embed-blocked" role="status" hidden>Откройте настройки Watson.ai из меню Telegram.</p>
 </body>
 </html>

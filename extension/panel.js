@@ -17,10 +17,16 @@
         <span class="mark" aria-hidden="true"></span>
         <div class="brand" id="brand">Watson.ai</div>
         <div class="toolbar">
+          <div class="dock-positions" role="group" aria-label="Расположение панели">
+            <button class="icon dock-side" id="dock-left" type="button" aria-label="Панель слева" aria-pressed="false" title="Панель слева"></button>
+            <button class="icon dock-side" id="dock-right" type="button" aria-label="Панель справа" aria-pressed="true" title="Панель справа"></button>
+          </div>
           <button class="icon settings" id="settings" type="button" aria-label="Настройки" title="Настройки"></button>
           <button class="icon close" id="close" type="button" aria-label="Закрыть панель"></button>
         </div>
       </header>
+      <div id="dock-resize" class="dock-resize" role="separator" aria-label="Ширина панели" aria-controls="panel"
+        aria-orientation="vertical" aria-valuemin="288" aria-valuemax="560" aria-valuenow="336" tabindex="0"></div>
       <div class="context" id="session-context" hidden>
         <div class="business">
           <label for="org" class="sr">Бизнес</label><select class="field" id="org"></select>
@@ -39,18 +45,23 @@
               <h2 id="suggestion-title">Предложенный ответ</h2>
               <span class="tiny" id="conversation-status"></span>
             </div>
-            <blockquote class="suggestion-draft" id="suggestion-draft" tabindex="0" hidden></blockquote>
+            <button type="button" class="suggestion-draft" id="suggestion-draft" aria-describedby="draft-send-hint" hidden></button>
+            <span class="sr" id="draft-send-hint">Отправляет этот ответ в открытый чат Telegram</span>
             <p class="muted" id="suggestion-next" hidden></p>
             <details class="trace" id="outreach-call" hidden>
               <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
             </details>
             <div class="row" id="draft-actions" hidden>
               <button type="button" class="action" id="copy">Копировать</button>
-              <button type="button" class="action" id="insert">Вставить в Telegram</button>
+              <button type="button" class="action" id="insert" title="Вставить ответ в поле ввода для редактирования">Вставить в Telegram</button>
             </div>
           </section>
+          <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title" hidden>
+            <h2 id="factcheck-title">Проверенные источники</h2>
+            <ul id="verified-sources" class="verified-sources"></ul>
+          </section>
           <section class="section" id="deal" aria-labelledby="order-heading" hidden>
-            <div class="row-between"><h2 id="order-heading">Сделка</h2><p id="payment" class="payment-line"></p></div>
+            <div class="row-between"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
             <ul id="facts" class="facts"></ul>
             <p class="settled-total" id="settled-total" hidden></p>
             <div id="conflict" class="conflict" hidden></div>
@@ -74,6 +85,7 @@
     </aside>`;
   shadow.append(css, root);
   document.body.append(host);
+  globalThis.watsonPanelDock?.mount({ host, root });
 
   const get = (id) => shadow.getElementById(id);
   const panel = get('panel');
@@ -98,14 +110,20 @@
   let pausedRead;
   let probe;
   let observed;
+  let observedWindow;
   let syncing = false;
   let selecting = false;
+  let sendingDraft = false;
+  let lastDispatch;
   let lastSync = 0;
   let epochOfSession = 0;
   let announcement = '';
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
   let pendingRead;
-  const arrivals = new MutationObserver(planRead);
+  const arrivals = new MutationObserver(() => {
+    observedWindow = undefined;
+    planRead();
+  });
 
   const rub = (minor) => new Intl.NumberFormat('ru-RU', {
     style: 'currency', currency: 'RUB', maximumFractionDigits: minor % 100 ? 2 : 0
@@ -183,6 +201,24 @@
 
   function draftText() { return state.card?.payment?.url && checkoutAllowed() && state.card.draft || displayedSuggestion()?.draft || ''; }
 
+  function draftKey(text) {
+    return [state.epoch, displayedSuggestion()?.marker, state.card?.payment?.url, text].join('\n');
+  }
+
+  function renderEvidence(result) {
+    const sources = Array.isArray(result?.evidence) ? result.evidence : [];
+    const names = sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
+    visible('factcheck', Boolean(sources.length || names.length));
+    updateChildren('verified-sources', [sources, names], () => [
+      ...sources.map(({ source, quote }) => {
+        const row = textElement('li');
+        row.append(textElement('strong', source), textElement('q', quote));
+        return row;
+      }),
+      ...names.map((source) => textElement('li', source))
+    ]);
+  }
+
   function renderDeal() {
     const card = state.card;
     visible('deal', !!card);
@@ -254,8 +290,11 @@
     write('conversation-status', status);
     visible('suggestion-draft', !!draft);
     write('suggestion-draft', draft);
-    visible('suggestion-next', !draft && !!result?.recommendation);
+    get('suggestion-draft').disabled = sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
+      !!running || lastDispatch === draftKey(draft);
+    visible('suggestion-next', !!result?.recommendation);
     write('suggestion-next', result?.recommendation || '');
+    renderEvidence(result);
     visible('draft-actions', !!draft);
     get('insert').disabled = !frame?.composer || !checkoutAllowed() || !!state.busy;
     visible('outreach-call', !!result?.callOpening);
@@ -285,7 +324,8 @@
     if (observed?.list === frame?.list && observed?.key === frame?.key) return;
     arrivals.disconnect();
     observed = frame;
-    if (frame) arrivals.observe(frame.list, { childList: true, subtree: true });
+    observedWindow = undefined;
+    if (frame) arrivals.observe(frame.list, { childList: true, characterData: true, subtree: true });
   }
 
   function updateFrame() {
@@ -378,6 +418,8 @@
     }
   }
 
+  const histories = new Map();
+
   function newerMarker(candidate, previous) {
     if (!previous) return true;
     if (!candidate || candidate === previous) return false;
@@ -385,7 +427,9 @@
   }
 
   function planRead() {
-    if (pendingRead || running || !state.opened || !eligible(state.knowledge)) return;
+    if (!state.opened || !eligible(state.knowledge)) return;
+    rememberHistory();
+    if (pendingRead || running) return;
     pendingRead = setTimeout(() => {
       pendingRead = undefined;
       void processHistory();
@@ -406,27 +450,80 @@
     return lines;
   }
 
+  function orderedHistory(messages) {
+    const ordered = [...messages.values()];
+    if (ordered.every(({ id }) => /^\d+$/u.test(id))) ordered.sort((first, second) =>
+      BigInt(first.id) < BigInt(second.id) ? -1 : BigInt(first.id) > BigInt(second.id) ? 1 : 0);
+    return ordered;
+  }
+
+  function rememberHistory() {
+    const { frame, org, session, knowledge } = state;
+    if (!frame || !org || !session || !eligible(knowledge) || !isActive()) return null;
+    const window = observedWindow ??= adapter.historySnapshot(frame);
+    if (!window) return null;
+    const key = JSON.stringify([session.id, org, frame.key]);
+    let history = histories.get(key);
+    if (!history) {
+      history = { messages: new Map(), ranges: [], remote: null };
+      histories.set(key, history);
+    }
+    if (history.revision !== knowledge.revision || !history.digests) {
+      Object.assign(history, { revision: knowledge.revision, cursor: null, failed: null, suggestion: null,
+        remoteTried: false, digests: new Map() });
+    }
+    if (history.window === window) return { history, atEnd: window.atEnd };
+    history.window = window;
+    if (window.messages.length) {
+      const range = { ids: new Set(window.messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
+      history.ranges = history.ranges.filter((old) => {
+        if (![...range.ids].some((id) => old.ids.has(id))) return true;
+        for (const id of old.ids) range.ids.add(id);
+        range.start ||= old.start;
+        range.end ||= old.end;
+        return false;
+      });
+      history.ranges.push(range);
+      for (const message of window.messages) history.messages.set(message.id, message);
+      if (window.atEnd) {
+        const latest = window.messages.at(-1)?.id;
+        if (newerMarker(latest, history.latest)) history.latest = latest;
+        const buyer = window.messages.findLast(({ role }) => role === 'buyer')?.id;
+        if (buyer && newerMarker(buyer, history.buyer)) history.buyer = buyer;
+      }
+    }
+    return { history, atEnd: window.atEnd };
+  }
+
   async function conversation(run, messages, complete) {
     const rows = cleanMessages(messages);
     if (!rows.length) return null;
     const base = { org: run.org, chat: run.chat, complete };
     const send = async (phase, messages, summaries) => {
       if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
-      return api('/api/conversation', { ...base, phase, messages, summaries });
+      return api('/api/conversation', { ...base, phase, messages, summaries, ...(phase === 'reply' && { includeEvidence: true }) });
     };
+    const digests = new Map();
+    async function digest(messages, summaries) {
+      const key = JSON.stringify([complete, messages, summaries]);
+      const summary = run.history.digests.get(key) ?? (await send('digest', messages, summaries)).summary;
+      digests.set(key, summary);
+      return summary;
+    }
     const summaries = [];
     const maximumRows = 100;
     const retainedRows = rows.length > maximumRows ? 36 : rows.length;
     const older = rows.slice(0, -retainedRows);
     for (let start = 0; start < older.length; start += maximumRows) {
-      const { summary } = await send('digest', older.slice(start, start + maximumRows), []);
-      summaries.push(summary);
+      summaries.push(await digest(older.slice(start, start + maximumRows), []));
       if (summaries.length === 8 && start + maximumRows < older.length) {
-        const merged = await send('digest', [], summaries);
-        summaries.splice(0, summaries.length, merged.summary);
+        const merged = await digest([], summaries);
+        summaries.splice(0, summaries.length, merged);
       }
     }
-    return send('reply', rows.slice(-retainedRows), summaries);
+    const reply = await send('reply', rows.slice(-retainedRows), summaries);
+    if (run.current()) run.history.digests = digests;
+    return reply;
   }
 
   async function prepareOrder(run, messages) {
@@ -445,37 +542,42 @@
   }
 
   async function telegramHistory(run, peer, progress, signal) {
-    const pages = [];
-    const seen = new Set();
+    const cached = run.history.remote;
+    const messages = new Map();
     let beforeId;
     do {
       signal.throwIfAborted();
       if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
       const page = await api('/api/telegram/history', { org: run.org, chat: run.chat, peer, ...(beforeId && { beforeId }) });
       signal.throwIfAborted();
-      const pageMessages = [];
+      let overlaps = false;
       for (const message of page.messages) {
         const id = String(message.id);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        pageMessages.push({ ...message, id });
+        if (messages.has(id)) continue;
+        if (cached?.messages.has(id)) overlaps = true;
+        messages.set(id, { ...message, id });
       }
-      pages.push(pageMessages);
-      progress({ count: seen.size });
+      if (overlaps && cached.complete) {
+        const combined = new Map([...cached.messages, ...messages]);
+        progress({ count: combined.size });
+        return { messages: combined, complete: true };
+      }
+      progress({ count: messages.size });
       const next = page.nextBeforeId;
       if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) {
-        return { messages: pages.reverse().flat(), complete: false };
+        return { messages, complete: false };
       }
       beforeId = next;
     } while (beforeId);
-    return { messages: pages.reverse().flat(), complete: true };
+    return { messages, complete: true };
   }
 
-  async function collectChatHistory(run, frame, peer, onProgress) {
+  async function collectChatHistory(run, peer, onProgress) {
+    const history = run.history;
+    const newestBeforeRead = history.buyer;
     if (peer) {
       const waiting = new AbortController();
       const signal = AbortSignal.any([run.controller.signal, waiting.signal]);
-      const newestBeforeRead = adapter.historyMarker(frame, { atNewest: true });
       const interruption = new Promise((resolve) => {
         adapter.watchHistoryInterruption(signal, (interrupted) => {
           resolve({ messages: [], complete: false, interrupted, newestBeforeRead });
@@ -483,41 +585,58 @@
         });
       });
       try {
-        return await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
+        const remote = await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
+        if (remote.interrupted) return remote;
+        if (run.current()) {
+          history.remote = remote;
+          history.remoteTried = true;
+        }
+        const messages = orderedHistory(remote.messages);
+        const remoteBuyer = messages.findLast(({ role }) => role === 'buyer')?.id;
+        if (!newestBeforeRead || remote.messages.has(newestBeforeRead) ||
+            (remoteBuyer && newerMarker(remoteBuyer, newestBeforeRead))) return { messages, complete: remote.complete };
       } catch (error) {
         if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
-        onProgress({ count: 0 });
+        history.remoteTried = true;
       } finally {
         waiting.abort();
       }
     }
-    const newestBeforeRead = adapter.historyMarker(frame, { atNewest: true });
-    const history = await adapter.collectHistory(frame, { signal: run.controller.signal, onProgress });
-    return { ...history, newestBeforeRead };
+    const complete = history.ranges.some(({ ids, start, end }) => start && end && ids.has(history.latest));
+    const messages = orderedHistory(history.messages);
+    onProgress({ count: messages.length });
+    return { messages, complete };
   }
 
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
     if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
+    const observed = rememberHistory();
+    if (!observed) return;
+    const { history, atEnd } = observed;
+    const marker = atEnd ? history.buyer : null;
     if (pausedRead) {
-      const newest = adapter.historyMarker(frame, { atNewest: true });
-      if (!newest) return;
+      if (!marker) return;
       if (!pausedRead.marker) {
-        pausedRead.marker = newest;
+        pausedRead.marker = marker;
         return;
       }
-      if (!newerMarker(newest, pausedRead.marker)) return;
+      if (!newerMarker(marker, pausedRead.marker)) return;
       pausedRead = null;
     }
-    const marker = adapter.historyMarker(frame);
     const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
-    const first = !peer && !marker && adapter.isEmptyDirect(frame);
-    if (!marker && !first && !peer) return;
-    const prior = state.suggestion;
-    if (first ? prior?.first : prior && (!marker || !newerMarker(marker, prior.marker))) return;
+    const prior = state.suggestion || history.suggestion;
+    if (!state.suggestion && prior) {
+      state.suggestion = prior;
+      render();
+    }
+    const first = !peer && !history.messages.size && adapter.isEmptyDirect(frame);
+    const initialRemote = peer && !history.remoteTried;
+    if (first ? prior?.first : !initialRemote &&
+        (!marker || !newerMarker(marker, history.cursor) || marker === history.failed)) return;
     const controller = new AbortController();
     const record = { marker, first, phase: 'reading', count: 0 };
-    const run = { org, controller, prior, current: () => running === run && !controller.signal.aborted && isActive() &&
+    const run = { org, controller, prior, history, current: () => running === run && !controller.signal.aborted && isActive() &&
       stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision };
     state.suggestion = record;
     state.message = '';
@@ -533,6 +652,7 @@
         const result = await api('/api/outreach', { org, chat: run.chat });
         if (!run.current() || !adapter.isEmptyDirect(frame)) return;
         Object.assign(record, result, { phase: 'ready' });
+        history.suggestion = record;
       }
       if (first) {
         await proposeOutreach();
@@ -546,34 +666,38 @@
             render();
           }
         };
-        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, frame, peer, onProgress);
+        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, peer, onProgress);
         if (!run.current()) return;
         if (interrupted) {
-          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || adapter.historyMarker(frame, { atNewest: true }) };
+          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || history.buyer };
           return;
         }
         if (!messages.length) {
-          if (peer && adapter.isEmptyDirect(frame)) await proposeOutreach();
-          else if (peer) Object.assign(record, { phase: 'ready', count: 0, complete });
+          if (peer && !prior?.first && adapter.isEmptyDirect(frame)) await proposeOutreach();
           return;
         }
-        const last = messages.at(-1);
-        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: last?.id || marker });
+        const buyer = messages.findLast(({ role }) => role === 'buyer');
+        if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
+        const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
+        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id });
         render();
-        if (attachment && last?.id === mediaId && last.role === 'buyer') {
+        let contextMessages = messages;
+        if (attachment && buyer.id === mediaId) {
           const captured = await attachment;
-          if (!run.current()) return;
+          if (!run.current() || superseded()) return;
           if (captured) {
             const parsed = await api('/api/attachment', { org, chat: run.chat, attachment: captured });
-            last.text = [last.text, parsed.text || parsed.summary].filter(Boolean).join('\n');
+            contextMessages = messages.map((message) => message.id === buyer.id
+              ? { ...message, text: [message.text, parsed.text || parsed.summary].filter(Boolean).join('\n') } : message);
           }
         }
-        if (!run.current()) return;
-        const result = await conversation(run, messages, complete);
-        if (!run.current() || !result) return;
+        if (!run.current() || superseded()) return;
+        const result = await conversation(run, contextMessages, complete);
+        if (!run.current() || superseded() || !result) return;
         Object.assign(record, result, { phase: 'ready' });
+        Object.assign(history, { cursor: buyer.id, failed: null, suggestion: record });
         render();
-        if (result.orderRequested) await prepareOrder(run, messages);
+        if (result.orderRequested) await prepareOrder(run, contextMessages);
         if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
           state.message = adapter.insert(frame, draftText()) || 'Ответ готов в поле ввода.';
         }
@@ -585,7 +709,11 @@
           state.knowledge = null;
           lastSync = 0;
         } else {
-          if (record.phase !== 'ready') record.phase = 'failed';
+          if (record.phase !== 'ready') {
+            if (record.marker) history.failed = record.marker;
+            else if (peer) history.remoteTried = true;
+            record.phase = 'failed';
+          }
           state.error = error.message;
         }
       }
@@ -715,7 +843,9 @@
     }
   }
 
-  for (const id of ['settings', 'knowledge-action']) get(id).addEventListener('click', () => void rpc({ kind: 'openOptions' }));
+  for (const id of ['settings', 'knowledge-action']) get(id).addEventListener('click', (event) => {
+    if (!globalThis.watsonTelegramSettings?.open(event.currentTarget)) void rpc({ kind: 'openOptions' });
+  });
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
   panel.addEventListener('keydown', (event) => {
@@ -745,6 +875,26 @@
   get('accept').addEventListener('change', (event) => { state.accepted = event.target.checked; render(); });
   get('confirm').addEventListener('click', () => void payment('confirm'));
   get('check').addEventListener('click', () => void payment('check'));
+  get('suggestion-draft').addEventListener('click', async (event) => {
+    if (!event.isTrusted || sendingDraft || running || state.busy || !checkoutAllowed()) return;
+    const { epoch, frame } = state;
+    const draft = draftText();
+    const key = draftKey(draft);
+    if (!draft || !frame?.composer || !eligible(state.knowledge) || lastDispatch === key) return;
+    const current = () => state.opened && stillHere(epoch, frame) && eligible(state.knowledge) && key === draftKey(draftText());
+    sendingDraft = true;
+    render();
+    try {
+      if (!(await rpc({ kind: 'active', href: location.href }))?.data || !current()) return;
+      const notice = await adapter.send(frame, draft, current);
+      if (!current()) return;
+      if (!notice) lastDispatch = key;
+      state.message = notice || 'Ответ передан в Telegram.';
+    } finally {
+      sendingDraft = false;
+      render();
+    }
+  });
   get('copy').addEventListener('click', async () => {
     const draft = draftText();
     if (!draft || !eligible(state.knowledge)) return;
@@ -752,8 +902,8 @@
       await navigator.clipboard.writeText(draft);
       state.message = 'Ответ скопирован.';
     } catch {
-      get('suggestion-draft').focus();
-      state.message = 'Выделите ответ для копирования.';
+      get('insert').focus();
+      state.message = 'Вставьте ответ в поле Telegram для копирования.';
     }
     render();
   });

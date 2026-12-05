@@ -12,10 +12,6 @@
   const mediaSelector = '.media-inner :is(img, video, canvas), :is(img, video, canvas):is(.full-media, .sticker-media), :is(.sticker-media, .animated-sticker, .round-video) :is(img, video, canvas)';
   const mediaMarker = '.media-inner, .sticker-media, .animated-sticker, .round-video, .File, .Document, .Audio, .Voice, .unsupported-plate';
   const historyIds = messageSelector + ', .ActionMessage[data-message-id]';
-  const historyScanMs = 20_000;
-  const historyIdleMs = 2_200;
-  const restoreScanMs = 8_000;
-  const scans = new WeakSet();
   const emptyLabel = /^(?:no messages(?: (?:here|in this chat))?(?: yet)?|(?:в этом чате |здесь )?(?:сообщений (?:пока |ещ[её] )?нет|(?:пока |ещ[её] )?нет сообщений))[\s.!…]*$/iu;
   let previousRoute;
   let previousList;
@@ -206,16 +202,14 @@
     return undefined;
   }
 
-  function storeHistory(rows, messages, readNodes) {
+  function storeHistory(rows, messages) {
     for (const element of rows) {
       if (element.matches('.ActionMessage')) continue;
       const id = element.dataset.messageId;
-      if (readNodes.get(element) === id && messages.get(id)?.text) continue;
       const role = isOutgoing(element) ? 'staff' : 'buyer';
       const text = textOf(element, undefined, Infinity);
       const media = historyMedia(element);
       if (text || media) messages.set(id, { id, role, text, ...(media && { media }) });
-      readNodes.set(element, id);
       for (const item of element.querySelectorAll('.album-item [id^="album-media-message"]')) {
         const albumId = /^album-media-message-?(\d+)$/u.exec(item.id)?.[1];
         const kind = historyMedia(item);
@@ -226,42 +220,6 @@
     }
   }
 
-  function historyWait(signal, time = 80) {
-    if (signal?.aborted) return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', done);
-        resolve();
-      };
-      const timer = setTimeout(done, time);
-      signal?.addEventListener('abort', done, { once: true });
-    });
-  }
-
-  function scrollHistory(list, direction) {
-    const top = list.scrollTop;
-    const range = Math.max(0, list.scrollHeight - list.clientHeight);
-    const step = Math.max(1, Math.floor(list.clientHeight * 0.8));
-    const next = Math.min(range, Math.max(0, top + direction * step));
-    if (Math.abs(top - next) < 1) return false;
-    list.scrollTo({ top: next, behavior: 'instant' });
-    return true;
-  }
-
-  function historyPosition(list, rows) {
-    const bounds = list.getBoundingClientRect();
-    const top = list.scrollTop;
-    const first = rows.find((element) => {
-      const message = element.getBoundingClientRect();
-      return message.bottom > bounds.top && message.top < bounds.bottom;
-    });
-    return {
-      top, bottomGap: Math.max(0, list.scrollHeight - list.clientHeight - top),
-      id: first?.dataset.messageId, offset: first ? first.getBoundingClientRect().top - bounds.top : 0
-    };
-  }
-
   function historyEnd(context, rows, direction) {
     const content = listContent(context.list);
     if (!rows.length && isEmptyDirect(context)) return true;
@@ -270,35 +228,6 @@
     const thread = context.key.split(':').at(-1);
     return rows.some((element) => element.dataset.messageId === '1' || element.dataset.messageId === thread) ||
       staticDemo;
-  }
-
-  async function restoreHistoryPosition(context, position, canRestore, signal) {
-    const { list } = context;
-    const deadline = performance.now() + restoreScanMs;
-    let lastMove = performance.now();
-    while (canRestore() && performance.now() < deadline) {
-      const rows = historyRows(context);
-      const anchor = rows.find((element) => element.dataset.messageId === position.id);
-      if (anchor) {
-        const offset = anchor.getBoundingClientRect().top - list.getBoundingClientRect().top;
-        if (Math.abs(offset - position.offset) < 2) return;
-        const top = Math.min(Math.max(0, list.scrollHeight - list.clientHeight),
-          Math.max(0, list.scrollTop + offset - position.offset));
-        if (Math.abs(top - list.scrollTop) < 1) return;
-        list.scrollTo({ top, behavior: 'instant' });
-      } else if (!position.id || (position.bottomGap < 3 && historyEnd(context, rows, 1))) {
-        list.scrollTo({ top: position.id ? list.scrollHeight - list.clientHeight - position.bottomGap : position.top, behavior: 'instant' });
-        return;
-      } else {
-        const firstId = rows[0]?.dataset.messageId;
-        const direction = /^\d+$/u.test(position.id) && /^\d+$/u.test(firstId || '') &&
-          BigInt(position.id) < BigInt(firstId) ? -1 : 1;
-        if (scrollHistory(list, direction)) lastMove = performance.now();
-        if (performance.now() - lastMove >= historyIdleMs) break;
-      }
-      await historyWait(signal);
-    }
-    if (canRestore()) list.scrollTo({ top: position.top, behavior: 'instant' });
   }
 
   function historyForeground() {
@@ -317,74 +246,20 @@
     document.addEventListener('visibilitychange', stop, events);
   }
 
-  async function collectHistory(context, { signal, onProgress } = {}) {
-    if (!activeContext(context) || context.list.matches(nonReadable) || signal?.aborted ||
-        !historyForeground() || scans.has(context.list)) {
-      return { messages: [], complete: false };
-    }
-    const { list } = context;
-    const controller = new AbortController();
-    const scanSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  function historySnapshot(context) {
+    if (!activeContext(context) || context.list.matches(nonReadable) || !historyForeground()) return null;
     const messages = new Map();
-    const readNodes = new WeakMap();
-    const initialRows = historyRows(context);
-    const position = historyPosition(list, initialRows);
-    const sameList = () => activeContext(context) && current()?.list === list;
-    const canRestore = () => !controller.signal.aborted && historyForeground() && sameList() && !list.matches(nonReadable);
-    const canScan = () => !scanSignal.aborted && canRestore();
-    let interrupted;
-    watchHistoryInterruption(controller.signal, (reason) => {
-      interrupted = reason;
-      controller.abort();
-    });
-    scans.add(list);
-    const deadline = performance.now() + historyScanMs;
-    let reported = -1;
-    let moved = false;
-    function ingest(rows) {
-      storeHistory(rows, messages, readNodes);
-      if (reported === messages.size) return;
-      reported = messages.size;
-      try { onProgress?.({ count: reported }); } catch { /* Keep the scroll transaction intact. */ }
-    }
-    async function scan(direction) {
-      let lastChange = performance.now();
-      let previousSize = messages.size;
-      let windowIds = '';
-      while (canScan() && performance.now() < deadline) {
-        const rows = historyRows(context);
-        ingest(rows);
-        if (historyEnd(context, rows, direction)) return true;
-        const stamp = [rows[0]?.dataset.messageId, rows.at(-1)?.dataset.messageId, rows.length].join(':');
-        const wentFurther = scrollHistory(list, direction);
-        if (wentFurther || stamp !== windowIds || previousSize !== messages.size) lastChange = performance.now();
-        moved ||= wentFurther;
-        if (performance.now() - lastChange >= historyIdleMs) return false;
-        windowIds = stamp;
-        previousSize = messages.size;
-        await historyWait(scanSignal);
-      }
-      return false;
-    }
-    let complete = false;
-    try {
-      ingest(initialRows);
-      const newest = await scan(1);
-      const oldest = await scan(-1);
-      complete = newest && oldest && canScan();
-    } finally {
-      try {
-        if (moved && canRestore()) await restoreHistoryPosition(context, position, canRestore, controller.signal);
-      } finally {
-        controller.abort();
-        scans.delete(list);
-      }
-    }
-    const ordered = [...messages.values()];
-    if (ordered.every(({ id }) => /^\d+$/u.test(id))) ordered.sort((first, second) =>
-      BigInt(first.id) < BigInt(second.id) ? -1 : BigInt(first.id) > BigInt(second.id) ? 1 : 0);
-    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && historyForeground() && sameList(),
-      ...(interrupted && { interrupted }) };
+    const rows = historyRows(context);
+    storeHistory(rows, messages);
+    return { messages: [...messages.values()], atStart: historyEnd(context, rows, -1), atEnd: historyEnd(context, rows, 1) };
+  }
+
+  async function collectHistory(context, { signal, onProgress } = {}) {
+    const snapshot = !signal?.aborted && historySnapshot(context);
+    if (!snapshot) return { messages: [], complete: false };
+    const { messages, atStart, atEnd } = snapshot;
+    onProgress?.({ count: messages.length });
+    return { messages, complete: atStart && atEnd };
   }
 
   function hasChatHistory(context) {
@@ -455,19 +330,60 @@
     return text ? captured(elements, { element, text }, context.list, true, false) : null;
   }
 
-  function insert(context, text) {
+  function activeComposer(context) {
     const chat = current();
-    if (!chat || chat.key !== context.key || chat.list !== context.list || !chat.composer ||
-        document.visibilityState !== 'visible' || !document.hasFocus()) return 'Сверьте открытый диалог или скопируйте черновик.';
-    if (chat.composer.textContent.trim() || chat.composer.querySelector('img, video, audio, canvas, svg, [data-document-id]')) {
+    return chat?.key === context.key && chat.list === context.list && chat.composer === context.composer &&
+      document.visibilityState === 'visible' && document.hasFocus() ? chat.composer : null;
+  }
+
+  const richDraft = 'img, video, audio, canvas, svg, [data-document-id]';
+
+  function insert(context, text) {
+    const composer = activeComposer(context);
+    if (!composer) return 'Сверьте открытый диалог или скопируйте черновик.';
+    if (composer.textContent.trim() || composer.querySelector(richDraft)) {
       return 'В поле уже есть черновик. Скопируйте ответ для ручной вставки.';
     }
-    chat.composer.focus({ preventScroll: true });
-    if (routeKey() !== chat.key || !chat.composer.isConnected) return 'Диалог изменился. Откройте нужную переписку.';
+    composer.focus({ preventScroll: true });
+    if (routeKey() !== context.key || !composer.isConnected) return 'Диалог изменился. Откройте нужную переписку.';
     if (!document.execCommand('insertText', false, text)) {
       return 'Редактор не принял черновик. Используйте кнопку «Копировать».';
     }
     return '';
+  }
+
+  async function send(context, text, isCurrent) {
+    const composer = activeComposer(context);
+    const wrapper = composer?.closest(fixture ? 'form#composer' : '.Composer');
+    if (!wrapper || !isCurrent()) return 'Откройте диалог для отправки ответа.';
+    const selector = fixture ? 'button.send[type="submit"]' : 'button.main-button';
+    const candidate = () => {
+      const buttons = [...wrapper.querySelectorAll(selector)].filter(visible);
+      return buttons.length === 1 ? buttons[0] : null;
+    };
+    const usable = (button) => button && !button.matches(':disabled, [aria-disabled="true"], .editing, .edit, .schedule, .forward, .recording, .has-paid-stars, .paid, .not-ready, .sendOneTime');
+    const currentText = () => composer.innerText.replace(/\u00a0/g, ' ').trim();
+    const expected = text.replace(/\u00a0/g, ' ').trim();
+    if (!usable(candidate()) || wrapper.matches('.with-embedded, .is-ai-rewriting')) return 'Завершите действие в редакторе Telegram.';
+    if (composer.querySelector(richDraft) || (currentText() && currentText() !== expected)) {
+      return 'В поле уже есть черновик. Сохраните его или отправьте вручную.';
+    }
+    if (!currentText()) {
+      const error = insert(context, text);
+      if (error) return error;
+    }
+    for (let attempt = 0; attempt < 16; attempt++) {
+      if (!isCurrent() || activeComposer(context) !== composer || currentText() !== expected || composer.querySelector(richDraft)) {
+        return 'Диалог или черновик изменился. Проверьте поле ввода.';
+      }
+      const button = candidate();
+      if (usable(button) && (fixture || button.matches('.send')) && !wrapper.matches('.with-embedded, .is-ai-rewriting')) {
+        button.click();
+        return '';
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return 'Ответ в поле ввода. Нажмите «Отправить» в Telegram.';
   }
 
   const colorNames = {
@@ -499,6 +415,6 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, collectHistory, watchHistoryInterruption, historyMarker, hasChatHistory, isEmptyDirect,
-    preview, attachment, latestIncoming, insert, theme, chatHash };
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, collectHistory, historySnapshot, watchHistoryInterruption, historyMarker, hasChatHistory, isEmptyDirect,
+    preview, attachment, latestIncoming, insert, send, theme, chatHash };
 })();
