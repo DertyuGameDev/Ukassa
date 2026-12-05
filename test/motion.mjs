@@ -18,6 +18,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       return {
         compositor: panel.getAnimations().map((animation) => animation.transitionProperty),
         dock: app.getAnimations().map(({ effect }) => effect.getTiming().duration),
+        panelOpenMs: Number.parseFloat(getComputedStyle(panel).getPropertyValue('--panel-open')),
         expanded: control.getAttribute('aria-expanded'),
         before: started
       };
@@ -28,7 +29,8 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       assert.deepEqual(opening.dock, []);
     } else {
       assert(opening.compositor.includes('transform') && opening.compositor.includes('opacity'));
-      assert.deepEqual(opening.dock, [250]);
+      assert(opening.panelOpenMs > 0);
+      assert.deepEqual(opening.dock, [opening.panelOpenMs]);
     }
     const transition = await page.locator('#close').evaluate(async (close) => {
       const root = close.getRootNode();

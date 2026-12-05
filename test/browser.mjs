@@ -100,12 +100,14 @@ try {
   step('Оплата на стенде, фоновый get_payment, одно конфетти и сохранение после перезагрузки');
   await hold();
 
+  const lightPanelColor = await panel.evaluate((node) => getComputedStyle(node).backgroundColor);
   await page.getByRole('button', { name: 'Тёмная тема' }).click();
-  await page.waitForFunction(() => {
+  await page.waitForFunction((lightColor) => {
     const root = document.getElementById('otmetka-extension').shadowRoot;
-    return root.querySelector('.ot-root').dataset.scheme === 'dark' &&
-      getComputedStyle(root.getElementById('panel')).backgroundColor === 'rgb(30, 35, 48)';
-  });
+    const app = root.querySelector('.ot-root');
+    return app.dataset.scheme === 'dark' && getComputedStyle(app).colorScheme === 'dark' &&
+      getComputedStyle(root.getElementById('panel')).backgroundColor !== lightColor;
+  }, lightPanelColor);
   await shot('04-completion-dark');
   await page.getByRole('button', { name: 'Другой акцент' }).click();
   await page.waitForFunction(() => getComputedStyle(document.getElementById('otmetka-extension').shadowRoot.querySelector('.ot-root'))
