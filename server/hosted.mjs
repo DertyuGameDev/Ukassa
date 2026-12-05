@@ -13,11 +13,8 @@ const stateless = new Set(['/openapi.json', '/api/session', '/api/v1/session']);
 function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
   const route = url.searchParams.get('__otmetka_path');
-  if (route && url.pathname === '/api/index') {
-    url.searchParams.delete('__otmetka_path');
-    return route + url.search;
-  }
-  return request.url;
+  url.searchParams.delete('__otmetka_path');
+  return (route && url.pathname === '/api/index' ? route : url.pathname) + url.search;
 }
 
 async function requestBody(request) {
