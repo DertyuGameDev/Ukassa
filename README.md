@@ -18,7 +18,7 @@
 
 Для ручной установки выполните `npm ci`, `npm run build:extension -- --telegram-demo` и `bash tools/restart-dev.sh`. В `chrome://extensions` включите режим разработчика, нажмите «Загрузить распакованное расширение» и выберите `dist/extension-telegram`. Откройте [Telegram WebA](https://web.telegram.org/a/). Тестовый доступ в этой сборке подставляется автоматически. Работа с тестовой репликой обходится без отправки сообщения в Telegram.
 
-Панель использует системную типографику macOS, компактные группы и цвета активной темы WebA. Раскрытие панели занимает 250 мс, закрытие — 185 мс. При системном уменьшении движения панель открывается сразу, итог сделки остаётся виден в тексте. На узком экране панель размещается поверх чата. [Референс движения в исходниках Telegram](https://github.com/TelegramOrg/Telegram-macos-Swift/blob/579cebbf0c01fd41b712eff3647fa7f69db9665d/Telegram-Mac/GalleryPageController.swift) · [Рекомендации macOS](https://developer.apple.com/design/human-interface-guidelines/motion)
+Панель использует системную типографику macOS, компактные группы и цвета активной темы WebA. Раскрытие панели занимает 275 мс, закрытие — 195 мс. При системном уменьшении движения панель открывается сразу, итог сделки остаётся виден в тексте. На узком экране панель размещается поверх чата. [Референс движения в исходниках Telegram](https://github.com/TelegramOrg/Telegram-macos-Swift/blob/579cebbf0c01fd41b712eff3647fa7f69db9665d/Telegram-Mac/GalleryPageController.swift) · [Рекомендации macOS](https://developer.apple.com/design/human-interface-guidelines/motion)
 
 ## Публичный API
 

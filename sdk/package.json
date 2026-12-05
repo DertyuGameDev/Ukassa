@@ -1,7 +1,7 @@
 {
   "name": "@otmetka/client",
   "version": "0.1.0",
-  "description": "Node.js и TypeScript SDK для API интегратора платежей «Отметка»",
+  "description": "Node.js и TypeScript SDK для API интегратора платежей Watson.ai",
   "type": "module",
   "types": "./index.d.ts",
   "exports": {

@@ -49,6 +49,7 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
         <tr><td><code>POST /api/v1/analyze</code></td><td>Намерение, факты каталога, предложение и черновик ответа.</td></tr>
         <tr><td><code>POST /api/v1/confirm</code></td><td>Подтвердить версию заказа или вернуть уже созданный платёж.</td></tr>
         <tr><td><code>POST /api/v1/check</code></td><td>Проверить статус связанного платежа через MCP.</td></tr>
+        <tr><td><code>GET /api/v1/orders/{orderId}</code></td><td>Прочитать сохранённую карточку заказа по <code>org</code> и <code>chat</code>. Для обновления статуса платежа вызовите <code>check</code>.</td></tr>
         <tr><td><code>GET /api/v1/usage?org=kurs</code></td><td>Количество обработок и их расчётная стоимость за месяц МСК.</td></tr>
       </tbody></table></div>
     </section>
