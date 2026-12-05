@@ -314,7 +314,8 @@ function generalTopics(text) {
 }
 
 const weekend = /(?:выходн\p{L}*|(?:суббот|воскресен)\p{L}*)/iu;
-const weekendOfferQuestion = new RegExp(String.raw`(?<!\p{L})есть\s+(?:ли\s+)?что-(?:нибудь|то)\s+(?:на|по)\s+${weekend.source}`, 'iu');
+const weekendPhrase = new RegExp(String.raw`(?<!\p{L})(?:на|по|в)\s+${weekend.source}`, 'iu');
+const openScheduleQuestion = /^(?:(?:а|и)\s+)?(?:есть\s+(?:ли\s+)?что-(?:нибудь|то)|что(?:-нибудь|-то)?\s+есть)$/iu;
 const weekendDays = [/суббот/iu, /воскресен/iu];
 const studyGroup = /^(?:учебная\s+)?группа\s+[^.!?]{1,60}?\s+(?:начина\p{L}*|старту\p{L}*|занима\p{L}*|учится|собира\p{L}*)/iu;
 const startSchedule = /\b\d{1,2}:\d{2}\b/u;
@@ -325,7 +326,8 @@ const scheduleRestriction = /(?:выходн\p{L}*|(?:суббот|воскре�
 
 function weekendFacts(dialogue, candidates) {
   const { buyer } = dialogue;
-  const asksAboutSchedule = /групп|занят|урок|курс|расписани/iu.test(buyer) || weekendOfferQuestion.test(buyer);
+  const asksAboutSchedule = /групп|занят|урок|курс|расписани/iu.test(buyer) || buyer.split(/[.!?;\n]+/u).some((clause) =>
+    weekendPhrase.test(clause) && openScheduleQuestion.test(clause.replace(weekendPhrase, ' ').replace(/[,\s]+/gu, ' ').trim()));
   if (!weekend.test(buyer) || !asksAboutSchedule) return;
   if (liveAvailability.test(buyer) || scheduleRestriction.test(buyer)) return [];
   const { target, namedProduct } = stageContext.get(dialogue) || scopeOf(buyer, []);

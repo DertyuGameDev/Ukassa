@@ -206,6 +206,8 @@ test('school inquiries stay grounded when the hosted Codex bridge rejects the re
     const weekendQuestion = 'Сын в пятом классе, с дробями тяжело. По будням после школы никак. Есть что-нибудь на выходных?';
     const afterGreeting = await reply(weekendQuestion, model, [greeting]);
     assert.equal(afterGreeting.draft, weekend.draft);
+    const reordered = await reply('Сын в пятом классе, с дробями тяжело. А по выходным что есть?', { provider: 'fixture' }, [greeting]);
+    assert.deepEqual(reordered.evidence, afterGreeting.evidence);
     const followup = await reply('Когда старт, кто ведёт и сколько занятий? Сколько стоит весь курс?', { provider: 'fixture' },
       [greeting, { role: 'buyer', text: weekendQuestion }, { role: 'staff', text: afterGreeting.draft }]);
     assert.match(followup.draft, /16 января 2027.*Марина Громова.*12 занятий.*9\s?600 ₽/u);
