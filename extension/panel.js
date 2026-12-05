@@ -14,22 +14,21 @@
   root.innerHTML = `
     <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Watson.ai<span id="launcher-contact" class="launcher-contact" aria-hidden="true" hidden>Первый контакт</span></button>
     <aside class="panel" id="panel" aria-labelledby="brand" hidden inert>
-      <header class="bar glass-chrome">
+      <header class="bar">
         <span class="mark" aria-hidden="true"></span>
-        <div class="brand" id="brand">Watson.ai<small class="sr" id="provider" aria-hidden="true">Сделки</small></div>
+        <div class="brand" id="brand">Watson.ai</div>
         <div class="toolbar">
           <button class="icon settings" id="settings" type="button" aria-label="Настройки" title="Настройки"></button>
           <button class="icon close" id="close" type="button" aria-label="Закрыть панель"></button>
         </div>
       </header>
-      <div class="context">
+      <div class="context" id="session-context" hidden>
         <div class="business">
           <label for="org" class="sr">Бизнес</label><select class="field" id="org"><option value="">Вход сотрудника</option></select>
         </div>
         <span class="mode-badge" id="mode">Тест</span>
-        <span class="sr" id="chat">Откройте переписку</span>
       </div>
-      <div class="panel-tabs glass-chrome" id="panel-tabs" role="tablist" aria-label="Разделы Watson.ai" data-tab="order">
+      <div class="panel-tabs" id="panel-tabs" role="tablist" aria-label="Разделы Watson.ai" data-tab="order" hidden>
         <button id="tab-order" type="button" role="tab" aria-selected="true" aria-controls="view-order">Заказ</button>
         <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="view-history" tabindex="-1">История</button>
         <button id="tab-draft" type="button" role="tab" aria-selected="false" aria-controls="view-draft" tabindex="-1">Черновик</button>
@@ -37,9 +36,14 @@
       <div class="scroll">
         <p class="error" id="error" role="alert" hidden></p>
         <div class="tab-view" id="view-order" role="tabpanel" aria-labelledby="tab-order" tabindex="0">
+          <section class="section message-preview" id="message-preview" aria-labelledby="source-heading">
+            <h2 id="source-heading">Сообщение</h2>
+            <p class="muted" id="capture-hint">Откройте диалог в Telegram.</p>
+            <blockquote class="input-fragment" id="capture" hidden></blockquote>
+          </section>
           <div id="knowledge-gate" class="knowledge-gate" hidden>
-            <strong id="knowledge-gate-title"></strong>
-            <p id="knowledge-gate-hint"></p>
+            <div class="knowledge-gate-copy"><strong id="knowledge-gate-title"></strong><p id="knowledge-gate-hint"></p></div>
+            <button type="button" class="action primary" id="knowledge-action" hidden>Войти</button>
           </div>
           <section class="section contact-proposal" id="outreach" aria-labelledby="outreach-heading" hidden>
             <h2 id="outreach-heading">Первое сообщение</h2>
@@ -50,11 +54,6 @@
               <summary>Начало звонка</summary>
               <p class="draft" id="call-opening"></p>
             </details>
-          </section>
-          <section class="section message-preview" id="message-preview" aria-labelledby="source-heading">
-            <h2 id="source-heading">Сообщение</h2>
-            <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
-            <blockquote class="input-fragment" id="capture" hidden></blockquote>
           </section>
           <section class="section" id="deal" aria-labelledby="order-heading" hidden>
             <div class="row-between order-head"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
@@ -76,11 +75,9 @@
             <section class="section" id="source-section" aria-label="Разбор сообщения">
               <div class="row source-actions">
                 <button type="button" class="primary action" id="analyze">Разобрать сообщение</button>
+                <button type="button" class="action attach" id="read-media" aria-label="Вложение из чата" hidden>Из чата</button>
                 <button type="button" class="action attach" id="pick-file" hidden>Файл</button>
                 <input id="chat-file" type="file" hidden>
-              </div>
-              <div class="row assistant-actions" id="assistant-actions" hidden>
-                <button type="button" class="quiet" id="read-media">Вложение из чата</button>
               </div>
               <details class="trace"><summary>Контекст</summary>
                 <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
@@ -147,7 +144,7 @@
         </div>
       </div>
       <div class="notice" id="notice" hidden></div>
-      <footer class="confirmation glass-chrome" id="confirmation" hidden>
+      <footer class="confirmation" id="confirmation" hidden>
         <strong id="total" class="amount"></strong>
         <button type="button" class="primary action" id="confirm" hidden>Подтвердить</button>
       </footer>
@@ -160,7 +157,6 @@
   const panel = get('panel');
   const tabs = get('panel-tabs');
   const tabNames = ['order', 'history', 'draft'];
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, orders: [], selection: '',
     card: null, analysis: null, assistant: null, knowledge: null, outreach: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
@@ -172,7 +168,6 @@
     status: 'Я уже оплатила. Деньги дошли?',
     conflict: 'Берём «Стандарт» на двоих. Вы обещали 1 800 ₽ за место. Пришлите ссылку.'
   };
-  const providers = { codex: 'Модель Codex', ollama: 'Модель Ollama', 'openai-compatible': 'Подключённая модель', fixture: 'Тестовый разбор' };
   const problems = {
     mcp_auth: 'Сверьте токен тестового магазина.', mcp_timeout: 'Ответ MCP задержался.',
     tool_schema: 'Схема инструмента изменилась.', payment_mismatch: 'Данные платежа расходятся с заказом.',
@@ -192,8 +187,10 @@
   let latestIncomingId;
   let automaticFrame;
   let closedProbe;
+  let previewFrame;
   const dismissedOutreachChats = new Set();
   const incomingObserver = new MutationObserver(() => {
+    schedulePreview();
     refreshOutreachDisplay();
     void processIncoming();
   });
@@ -455,33 +452,61 @@
         event.operationId?.slice(0, 8), event.reason].filter(Boolean).join(' · '))));
   }
 
+  function renderPreview() {
+    const frame = state.opened && state.frame;
+    const selected = frame && adapter.selection(frame);
+    const preview = frame && adapter.preview?.(frame, selected);
+    const assistant = !!state.session?.assistant;
+    const blocked = !state.org || !frame || !!state.busy || (state.session?.mode === 'live' && !state.knowledge?.ready);
+    const media = frame && assistant && adapter.attachment(frame, selected);
+    const source = state.captured || preview?.text || '';
+    const hint = !frame ? (adapter.routeKey() ? 'Открываем переписку…' : 'Откройте диалог в Telegram.')
+      : preview?.kind === 'media' ? (media ? 'В чате видно вложение. Его можно открыть кнопкой «Из чата».' : 'В чате видно вложение.')
+        : preview?.kind === 'outgoing' ? 'Выделите фразу в своём сообщении.'
+          : preview?.kind === 'empty' ? 'Здесь ещё нет сообщений.'
+            : 'На экране нет читаемого текста. Прокрутите чат или выделите фразу.';
+    write('source-heading', selected?.text && !state.captured ? 'Выделенный текст' : 'Сообщение');
+    write('capture', source);
+    write('capture-hint', hint);
+    visible('capture', !!source);
+    visible('capture-hint', !source);
+    visible('read-media', !!media);
+    get('analyze').disabled = blocked || !preview?.text;
+    get('read-media').disabled = blocked || !media;
+    get('analyze').title = preview?.text ? '' : hint;
+  }
+
+  function schedulePreview() {
+    if (!state.opened || previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = undefined;
+      if (state.opened) renderPreview();
+    });
+  }
+
   function render() {
+    const signedIn = !!state.session;
     const demoProfile = state.session?.profile?.provider === 'demo';
     replaceOptions(get('org'), state.session?.organizations.map(({ id, name, shopId }) =>
       [id, shopId && !demoProfile ? name + ' · Shop ID ' + shopId : name]) || [['', 'Вход через настройки']], state.org);
     if (!state.session?.organizations.length) get('org').value = '';
     get('org').disabled = selectingOrg || !state.session?.organizations.length;
+    visible('session-context', signedIn);
+    visible('panel-tabs', signedIn);
+    visible('order-tools', signedIn && !!state.frame);
     const simulated = state.session?.mode === 'fixture';
     write('mode', demoProfile ? 'Демо' : simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
-    write('provider', providers[state.session?.model] || 'Сделки');
-    write('capture-hint', examplesAllowed()
-      ? 'Выделите фразу в чате или выберите тестовый пример.'
-      : 'Выделите фразу или разберите последнее видимое сообщение клиента.');
     visible('examples', examplesAllowed());
     get('example').options[0].textContent = state.session?.testExample ? 'Тестовое пробное занятие' : 'Заказ на двоих';
     get('sample-analyze').disabled = !state.org || !state.frame || !!state.busy;
     write('sample-analyze', state.busy === 'analyze' ? 'Разбираем пример…' : 'Разобрать пример');
     write('open-payment', simulated && (OT_CONFIG.telegramDemo || OT_CONFIG.remote) ? 'Открыть симулятор' : 'Открыть оплату');
-    write('chat', state.frame?.title || 'Откройте переписку');
     const orderOptions = [['', 'Автовыбор'], ...state.orders.map((order) => [
       order.id, order.number + ' · ' + order.title + (labels[order.status] ? ' · ' + labels[order.status] : '')
     ]), ['new', 'Новый заказ']];
     replaceOptions(get('order'), orderOptions, state.selection);
     get('order').disabled = !state.frame || !state.org;
-    const source = state.captured;
-    write('capture', source);
-    visible('capture', !!source);
-    visible('capture-hint', !source);
+    renderPreview();
     const error = state.error || readyError;
     write('error', error);
     visible('error', !!error);
@@ -493,23 +518,23 @@
     updateChildren('quote-facts', quoted, () => factRows(quoted));
     const needsKnowledge = state.session?.mode === 'live' && !state.knowledge?.ready;
     const emptyDemo = demoProfile && state.knowledge && !state.knowledge.registered && !state.card;
-    visible('knowledge-gate', !!state.frame && (!state.session || needsKnowledge || emptyDemo));
-    write('knowledge-gate-title', !state.session ? 'Войдите в Watson.ai' : 'База магазина');
-    write('knowledge-gate-hint', !state.session ? 'В настройках можно войти в демо или подключить магазин.'
-      : emptyDemo ? 'Демо-база пуста. Добавьте тестовый файл в настройках.'
-        : state.knowledge ? 'Добавьте или включите источники компании в настройках.' : 'Проверяем базу выбранного магазина…');
+    const emptyBase = !!(state.frame && (needsKnowledge || emptyDemo));
+    visible('knowledge-gate', !signedIn || emptyBase);
+    visible('knowledge-action', !signedIn || !!state.knowledge && emptyBase);
+    write('knowledge-action', signedIn ? 'Настроить' : 'Войти');
+    write('knowledge-gate-title', !signedIn ? 'Подключите магазин' : state.knowledge ? 'База пока пуста' : 'База магазина');
+    write('knowledge-gate-hint', !signedIn ? 'Войдите, чтобы разбирать сообщения и собирать заказы.'
+      : state.knowledge ? 'Добавьте источник компании.' : 'Проверяем подключение…');
     const sourceNames = state.knowledge?.sourceNames || [];
     visible('knowledge-sources', !!sourceNames.length);
     updateChildren('source-names', sourceNames, () => sourceNames.map((name) => htmlText('li', name)));
-    get('analyze').disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
     get('sample-analyze').disabled ||= needsKnowledge;
     write('analyze', state.busy === 'auto' ? 'Готовим ответ…'
       : state.busy === 'analyze' ? 'Разбираем сообщение…' : 'Разобрать сообщение');
     const assistant = !!state.session?.assistant;
     visible('pick-file', assistant);
-    visible('assistant-actions', assistant);
     visible('history-actions', assistant);
-    for (const id of ['pick-file', 'read-history', 'read-media', 'analyze-attachment']) {
+    for (const id of ['pick-file', 'read-history', 'analyze-attachment']) {
       get(id).disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
     }
     write('pick-file', state.busy === 'attachment' ? 'Читаем…' : 'Файл');
@@ -645,7 +670,7 @@
       if (state.session) clear({ keepFrame: true });
       state.session = null;
       state.org = '';
-      readyError = error.message;
+      readyError = error.code === 'access_key' ? '' : error.message;
     }
     render();
     void sync(true);
@@ -736,7 +761,9 @@
     state.palette = key;
     root.dataset.scheme = theme.scheme;
     root.removeAttribute('style');
-    for (const [name, value] of Object.entries(theme)) if (name !== 'scheme') root.style.setProperty('--' + name, value);
+    for (const name of ['accent', 'ink', 'shade', 'press']) {
+      if (theme[name]) root.style.setProperty('--' + name, theme[name]);
+    }
     const computed = getComputedStyle(root);
     const ink = luminance(computed.getPropertyValue('--ink'));
     const accent = luminance(computed.getPropertyValue('--accent'));
@@ -747,16 +774,6 @@
     void rpc({ kind: 'theme', theme });
   }
 
-  function dock(open, animated = false) {
-    const style = getComputedStyle(panel);
-    const reserved = open ? panel.offsetWidth + Math.round(parseFloat(style.right) * 2) : 0;
-    const timing = animated && !reducedMotion.matches ? {
-      duration: parseFloat(style.getPropertyValue(open ? '--panel-open' : '--panel-close')),
-      easing: style.getPropertyValue('--arrival').trim()
-    } : undefined;
-    adapter.dock(open, reserved, timing);
-  }
-
   function toggle(open, { focus = true, refresh = true } = {}) {
     autoOpen = false;
     if (open === state.opened) return;
@@ -765,11 +782,11 @@
     get('open').setAttribute('aria-expanded', String(open));
     panel.hidden = !open;
     panel.inert = !open;
-    dock(open, true);
     if (open) {
       if (state.outreach?.status !== 'ready') state.outreach = null;
       watchIncoming(updateFrame());
       if (focus) get('close').focus({ preventScroll: true });
+      renderPreview();
       if (refresh) void refreshSession();
       else {
         render();
@@ -787,7 +804,9 @@
     updateLauncher();
   }
 
-  get('settings').addEventListener('click', () => void rpc({ kind: 'openOptions' }));
+  for (const id of ['settings', 'knowledge-action']) {
+    get(id).addEventListener('click', () => void rpc({ kind: 'openOptions' }));
+  }
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
   tabs.addEventListener('click', (event) => {
@@ -874,7 +893,7 @@
     });
   }
   function watchIncoming(frame) {
-    if (automaticFrame?.list === frame?.list) return;
+    if (automaticFrame?.list === frame?.list && automaticFrame?.key === frame?.key) return;
     incomingObserver.disconnect();
     automaticFrame = frame;
     latestIncomingId = frame ? adapter.latestIncoming(frame)?.targetId : undefined;
@@ -898,8 +917,11 @@
     event.target.value = '';
     if (file) void readAttachment(() => globalThis.watsonAttachments.prepare(file));
   });
+  get('read-media').addEventListener('pointerdown', () => { queuedSelection = adapter.selection(updateFrame()); });
   get('read-media').addEventListener('click', () => {
-    const media = adapter.attachment(updateFrame());
+    const frame = updateFrame();
+    const media = adapter.attachment(frame, queuedSelection || adapter.selection(frame));
+    queuedSelection = null;
     if (media) void readAttachment(() => globalThis.watsonAttachments.fromChat(media));
     else {
       state.message = 'Выберите файл или прокрутите до вложения.';
@@ -910,9 +932,19 @@
   function readAttachment(prepare) {
     return grant('attachment', async ({ org, chat, frame, epoch }) => {
       const attachment = await Promise.resolve().then(prepare).catch(() => null);
-      if (!attachment || !stillHere(epoch, frame)) return;
+      if (!stillHere(epoch, frame)) return;
+      if (!attachment) {
+        state.message = 'Дождитесь загрузки вложения или выберите файл.';
+        announce(state.message);
+        return;
+      }
       const result = await api('/api/attachment', { org, chat, attachment });
-      if (!stillHere(epoch, frame) || !(result.text || result.summary)) return;
+      if (!stillHere(epoch, frame)) return;
+      if (!result.text && !result.summary) {
+        state.message = 'Содержимое вложения пока не распознано.';
+        announce(state.message);
+        return;
+      }
       state.assistant = { kind: 'attachment', ...result };
       get('attachment-text').value = result.text;
       announce('Вложение разобрано');
@@ -1005,7 +1037,8 @@
   for (const node of [document.documentElement, document.body]) {
     themeObserver.observe(node, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
   }
-  window.addEventListener('resize', () => dock(state.opened));
+  document.addEventListener('selectionchange', schedulePreview);
+  document.addEventListener('scroll', schedulePreview, { capture: true, passive: true });
   window.addEventListener('focus', () => { if (state.opened && !state.busy) void refreshSession(); });
   window.addEventListener('hashchange', () => {
     if (state.opened) {
@@ -1013,7 +1046,6 @@
       void sync(true);
     } else updateLauncher();
   });
-  window.addEventListener('pagehide', () => adapter.dock(false, 0));
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     syncTheme();

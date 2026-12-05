@@ -115,7 +115,7 @@ try {
   step('Тёмная тема и смена пользовательского акцента применяются без перезагрузки');
 
   await page.getByRole('button', { name: /Алексей Иванов/u }).click();
-  await panel.getByText('Алексей Иванов', { exact: true }).waitFor();
+  await panel.locator('#capture').filter({ hasText: /Вы обещали 1\s?800 ₽ за место/u }).waitFor();
   await panel.getByRole('heading', { name: 'Черновик ответа' }).waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#editable-message-text').innerText(), '');
   await ask('Разобрать сообщение').click();
@@ -129,7 +129,7 @@ try {
   await hold();
 
   await page.getByRole('button', { name: /Ольга Волкова/u }).click();
-  await panel.getByText('Ольга Волкова', { exact: true }).waitFor();
+  await panel.locator('#capture').filter({ hasText: 'Берём «Стандарт» на двоих, пришлите ссылку.' }).waitFor();
   await panel.getByLabel('Бизнес', { exact: true }).selectOption('ateliye');
   await add('quote');
   await page.locator('.Message[data-message-id="2"] .text-content').evaluate((element) => {
