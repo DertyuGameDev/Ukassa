@@ -26,6 +26,7 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
+  '/api/outreach': z.strictObject(context),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
@@ -77,6 +78,8 @@ export function openApiDocument(origin) {
       }
     };
   }
+  const outreach = post('/api/outreach', 'Outreach', 'Черновики первого сообщения и звонка по базе магазина');
+  outreach.post.responses[409] = success(reference('Error'), 'В базе нет читаемых источников или база обновилась');
   return {
     openapi: '3.1.1',
     info: { title: 'Watson.ai API', version: '1.0.0', description: 'Интеграция тестовых платежей. chat — hex SHA-256 от строки «канал:внешний идентификатор разговора» в UTF-8. Один контекст изолирован в рамках организации.' },
@@ -104,6 +107,7 @@ export function openApiDocument(origin) {
       '/api/v1/analyze': post('/api/analyze', 'Analysis', 'Разбор фразы и предложение к подтверждению', true),
       '/api/v1/attachment': post('/api/attachment', 'Attachment', 'Текст и содержание файла'),
       '/api/v1/recommendations': post('/api/recommendations', 'Recommendation', 'Следующий шаг на основе истории текущего диалога'),
+      '/api/v1/outreach': outreach,
       '/api/v1/knowledge': post('/api/knowledge', 'Knowledge', 'Состояние и файлы базы магазина'),
       '/api/v1/knowledge/register': post('/api/knowledge/register', 'Knowledge', 'Регистрация базы по проверенному Shop ID'),
       '/api/v1/knowledge/file': post('/api/knowledge/file', 'Upload', 'Загрузка части файла базы'),
@@ -144,9 +148,12 @@ export function openApiDocument(origin) {
         OAuthClaim: object({ status: choices('pending', 'ready', 'declined', 'unavailable') }, { token: string, org: string }),
         Attachment: object({ text: string, summary: string }),
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
-        KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) }),
+        Outreach: object({ draft: string, callOpening: string, sources: { ...array(string), minItems: 1, maxItems: 3 } }),
+        KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) },
+          { revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
         Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string),
-          guide: string, files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) }, { shopId: string }),
+          guide: string, files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) },
+          { shopId: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
         KnowledgeSource: object({ id, name:string, enabled:bool, deleted:bool, activeId:nullable(id), versions:array(reference('KnowledgeVersion')) }),
         KnowledgeVersion: object({ id, name:string, size:integer, received:integer, indexed:integer, updated:epoch }),
         FileChunk: object({ id, name:string, mime:string, size:integer, offset:integer, data:string, received:integer, complete:bool }),

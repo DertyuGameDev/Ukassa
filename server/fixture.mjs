@@ -43,7 +43,7 @@ export class Fixture {
     const actions = row.status === 'pending' ? '<form method="post"><button name="result" value="succeeded">Оплатить на стенде</button>' +
       '<button class="secondary" name="result" value="canceled">Отменить тестовый платёж</button></form>' : '';
     return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>Тестовая оплата · Отметка</title><link rel="stylesheet" href="/demo/demo.css">' +
+      '<title>Тестовая оплата · Watson.ai</title><link rel="stylesheet" href="/demo/demo.css">' +
       '<body class="checkout"><main><p class="eyebrow">Симулятор MCP</p><h1>' + amount +
       '</h1><p role="status">' + status + '</p><p class="muted">Действие меняет статус в симуляторе.</p>' + actions +
       '<small>Платёж ' + row.id + '</small></main></body></html>';

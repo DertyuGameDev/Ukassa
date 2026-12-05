@@ -10,7 +10,7 @@ import { readCatalog } from './catalog.mjs';
 import { root, digest, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
-import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
+import { assistantTask, attachmentBodyLimit, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -171,7 +171,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     authorizeBridge(req, settings.modelBridgeHash);
     limit('codex-model-bridge', 25);
     const data = await readBody(req, 'json', attachmentBodyLimit);
-    requireInput(data && ['extract', 'attachment', 'history', 'knowledge'].includes(data.task));
+    requireInput(data && ['extract', 'attachment', 'history', 'knowledge', 'outreach'].includes(data.task));
     const model = { ...settings.model, provider: 'codex', codexUrl: undefined, timeout: 47_000 };
     const result = await (data.task === 'extract' ? codexExtract(model, data.input) : assistantTask(model, data.task, data.input));
     return json(res, result);
@@ -304,7 +304,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     if (req.method === 'POST' && path === '/api/oauth/logout') return json(res, oauth.logout(bearerToken(req)));
     const actor = authenticated(req, settings, oauth);
-    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations'].includes(path);
+    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach'].includes(path);
     const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
       throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
@@ -348,6 +348,15 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     requireInput(decoded.success);
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (path === '/api/outreach') {
+      limit('outreach:' + actor.id, 12);
+      const { revision } = knowledge.status(org);
+      const draft = await outreachDraft(settings.model, org.name, knowledge.sources(org));
+      if (knowledge.status(org).revision !== revision) {
+        throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
+      }
+      return json(res, draft);
+    }
     if (path === '/api/knowledge' || path.startsWith('/api/knowledge/')) {
       if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки базы доступны администратору магазина.');
       if (path === '/api/knowledge') return json(res, knowledge.details(org));

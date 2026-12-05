@@ -15,7 +15,7 @@ const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/ses
   '/api/attachment', '/api/v1/attachment', '/api/oauth/config', '/api/v1/oauth/config',
   yooKassaCallbackPath, '/auth/yookassa/complete']);
 const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
-  '/api/knowledge/download', '/api/v1/knowledge/download']);
+  '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach']);
 
 export function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');

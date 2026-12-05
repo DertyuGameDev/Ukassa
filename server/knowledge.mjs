@@ -3,6 +3,7 @@ import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
+import { digest } from './config.mjs';
 import { AppError } from './errors.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
@@ -88,15 +89,14 @@ export class Knowledge {
 
   status(org) {
     const shop = this.current(org);
-    const sourceNames = shop
-      ? this.store.all('SELECT f.name ' + usableSources, org.storeRef).map(({ name }) => name)
-      : [];
+    const active = shop ? this.store.all('SELECT f.name, f.id, f.updated ' + usableSources, org.storeRef) : [];
     return {
-      ready: this.settings.mode === 'fixture' || sourceNames.length > 0,
+      ready: this.settings.mode === 'fixture' || active.length > 0,
       registered: !!shop,
       autoDraft: !!shop?.auto_draft,
       autoPay: !!shop?.auto_pay,
-      sourceNames
+      sourceNames: active.map(({ name }) => name),
+      ...(shop && { revision: digest(JSON.stringify(active.map(({ id, updated }) => [id, updated]))) })
     };
   }
 
@@ -327,6 +327,7 @@ export class Knowledge {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
+      .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
         const lower = (name + ' ' + excerpt).toLowerCase();
         return { name, excerpt, rank: words.reduce((score, word) => score + Number(lower.includes(word)), 0) };
