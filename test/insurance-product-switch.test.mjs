@@ -17,7 +17,7 @@ const table = [
   'travel,Страхование поездки,Экстренная помощь в России,Плановая помощь,Что произошло?',
   'sport,Страхование для спорта,Травма на любительской тренировке,Профессиональные соревнования,Когда произошла травма?',
   'device,Страхование гаджета,Разбитый экран после падения телефона,"Кража и косметические царапины",Что именно повреждено?',
-  'home,Страхование квартиры,Пожар и залив квартиры,Износ,Что было повреждено?'
+  'home,Страхование квартиры,Пожар и залив квартиры,Постепенные протечки и износ,Что было повреждено?'
 ].join('\n');
 const dump = `CREATE TABLE rates (name TEXT, premium_kopecks INTEGER, currency TEXT, term_days INTEGER, limit_kopecks INTEGER);
 INSERT INTO rates VALUES ('Страхование поездки',99000,'RUB',7,10000000),
@@ -95,9 +95,19 @@ test('a late insurance topic change keeps each requested risk and converts only 
     const asteroid = await reply([...home, staff(homeReply.draft), buyer('Покрывает ли страховка квартиры падение метеорита?')], [summary]);
     assert.deepEqual(asteroid.checks, [{ label: 'Покрытие', status: 'missing' }]);
     assert.match(asteroid.draft, /пока не могу подтвердить покрытие/iu);
+    assert.doesNotMatch(asteroid.draft, /не предусмотрен/iu);
     assert.deepEqual(asteroid.evidence, []);
+    const wear = await reply([...home, staff(homeReply.draft), buyer('Покрывает ли страховка квартиры износ?')], [summary]);
+    assert.deepEqual(wear.checks, [{ label: 'Исключение', status: 'confirmed', source: coverage, quote: 'Постепенные протечки и износ' }]);
+    assert.match(wear.draft, /этот случай не предусмотрен/iu);
     const fire = await reply([...home, staff(homeReply.draft), buyer('Покрывает ли страховка квартиры пожар?')], [summary]);
     assert.deepEqual(fire.evidence, homeReply.evidence);
+    const example = await reply([...home, staff('Постепенные протечки и износ не покрываются. Какие риски вас беспокоят?'), buyer('хз')], [summary]);
+    assert.match(example.draft, /например.*залив/iu);
+    assert.doesNotMatch(example.draft, /\?|поездк/iu);
+    assert.deepEqual(example.checks.map(({ status, quote }) => [status, quote]), [
+      ['confirmed', 'Пожар и залив квартиры'], ['confirmed', 'Постепенные протечки и износ']
+    ]);
     const unsure = await reply([...home, staff(homeReply.draft), buyer('Хз')], [summary]);
     assert.equal(unsure.draft, '');
     assert.deepEqual(unsure.checks, []);

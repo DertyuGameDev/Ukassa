@@ -128,6 +128,7 @@ const tasks = {
     output: citedConversation,
     defaultVoice: [
       'Черновик — обычная реплика менеджера в Telegram. Начни с сути и ответь простыми глаголами. В текущем диалоге достаточно одного–трёх коротких предложений без приветствия, заголовков, служебных формулировок и повторов уже известных условий. Сохрани обращение на «вы», если чат сам не задаёт другой тон. Не добавляй шутки, смайлики или эмоции для живости.',
+      'Сложное условие объясни на коротком бытовом примере. Когда смысл зависит от различия двух случаев, покажи покрываемый случай и исключение, если оба подтверждены. При coverageExample=true опиши, что могло произойти, одним условным предложением «Если …», с действием вместо названия категории. Затем объясни отличие подтверждённого исключения. Опирайся на факты в источниках и закончи без встречного вопроса.',
       'Перед отправкой мысленно вычеркни слова, которые звучат как справка или инструкция сотруднику. Например, «Группа начинает занятия 16 января» можно написать «Стартуем 16 января».'
     ].join('\n'),
     instructions: [
@@ -137,7 +138,7 @@ const tasks = {
       'activeInsuranceTopic задаёт тему последнего запроса. При смене темы отвечай по текущему полису. Цитата прежнего ответа в сообщении клиента сама по себе не запрашивает повторного разбора старого полиса.',
       'contextMarkdown — краткий обзор активных источников. Учитывай его для понимания темы. Условия и цены из таблиц передаются как подтверждённые выдержки. При противоречии укажи менеджеру, что нужно проверить.',
       'Если передан refundCalculation, сумма рассчитана по правилам в evidence и данным клиента. Назови её как расчёт по его данным, а не как подтверждённую выплату. Перенеси все его подтверждающие цитаты в evidence. Другие денежные суммы не вычисляй.',
-      'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если данных мало, прямо скажи клиенту, какие условия пока не можешь подтвердить, и назови пробел менеджеру. Отрицай покрытие только при явном исключении в источнике. При неполной истории не додумывай договорённости.',
+      'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если данных мало, прямо скажи клиенту, какие условия пока не можешь подтвердить, и назови пробел менеджеру. Можно написать «По доступным условиям пока не могу подтвердить, покрывается ли этот случай». Формулировку «Этот случай не предусмотрен» используй только для явного исключения именно этого случая. При неполной истории не додумывай договорённости.',
       'В evidence перечисли использованные пары sourceIndex и quote дословно из facts или sourceFacts, включая цитаты для имён, времени, цены и правил. Поле text описывает смысл цитаты, его можно естественно пересказать. Заголовки документов, таблицы, служебные поля, цитаты покупателя и технический JSON в черновик не попадают.',
       'Сохрани имена, даты, цены и все важные ограничения. В callOpening дай короткое начало звонка или оставь поле пустым, если звонок не нужен.',
       'Уважай возражения и решение клиента. При явном отказе или просьбе прекратить контакт оставь draft пустым.',
@@ -305,7 +306,7 @@ function fromBuyer({ stage, buyer, paymentFollowup }) {
   return stage === 'hot' && (paymentFollowup || requestedOrder.test(buyer) || asksToPay.test(buyer)) && !declinedOrder.test(buyer);
 }
 
-function salesStatements(facts, fields) {
+function salesStatements(facts, fields, coverageExample) {
   const answers = [];
   const seen = new Set();
   const variants = facts.filter(({ field, product }) => field === 'options' && product);
@@ -316,6 +317,11 @@ function salesStatements(facts, fields) {
     seen.add(key);
     if (field === 'options' && product) {
       if (fact === variants[0]) answers.push('Можно выбрать ' + listedConditions.format(variants.map((item) => '«' + item.product + '»')) + '.');
+    } else if (fact.excluded && !fact.risk) {
+      answers.push('К сожалению, этот случай не предусмотрен. ' + sentence(statement || text));
+    } else if (coverageExample && field === 'coverage') {
+      const example = kind === 'coverage' && value ? 'в покрытии есть ' + value.charAt(0).toLocaleLowerCase('ru') + value.slice(1) : statement || text;
+      answers.push(sentence('Например, ' + example));
     } else if (field === 'product' && product && (kind === 'product' || kind === 'description' || kind === 'coverage')) {
       const insurance = fields.some(({ label }) => label === 'Что за страховка');
       const title = 'Это ' + (insurance ? 'полис ' : '') + '«' + product + '».';
@@ -335,7 +341,7 @@ function salesStatements(facts, fields) {
 }
 
 function preparedConversationReply(data, conversation = prepareConversation(data)) {
-  const { stage, buyer, fields, facts } = conversation;
+  const { stage, buyer, fields, facts, coverageExample } = conversation;
   const { writingStyle: profile } = data;
   const { summary } = fixtureDigest(data);
   const base = { summary: summary.slice(-350), draft: '', callOpening: '', orderRequested: false, evidence: [] };
@@ -353,8 +359,8 @@ function preparedConversationReply(data, conversation = prepareConversation(data
       evidence: fact ? [{ sourceIndex: fact.sourceIndex, quote: fact.quote }] : [] };
   }
   const orderRequested = fromBuyer(conversation);
-  const missing = fields.filter(({ id, risk }) => !facts.some((fact) => fact.field === id && fact.risk === risk));
-  const reply = salesStatements(facts, fields);
+  const missing = fields.filter(({ id, risk, optional }) => !optional && !facts.some((fact) => fact.field === id && fact.risk === risk));
+  const reply = salesStatements(facts, fields, coverageExample);
   if (orderRequested && !reply.length && !missing.length) reply.push('Хорошо, подготовлю ссылку.');
   let recommendation;
   if (missing.length) {
@@ -431,15 +437,15 @@ export function conversationChecks(sources, input, verifiedEvidence = []) {
     if (facts.length) return facts.map((fact) => confirmed('Ответ по базе', fact));
     return asksQuestion.test(buyer) && !fromBuyer(dialogue) ? [{ label: 'Ответ на вопрос', status: 'missing' }] : [];
   }
-  return fields.flatMap(({ id, label, risk }) => {
+  return fields.flatMap(({ id, label, risk, optional }) => {
     if (id === 'term' && /возврат|верн[её]тся|верну[тли]/iu.test(buyer)) {
       const refundTerm = verifiedEvidence.find(({ quote }) => courseRefundTerm.test(quote));
       if (refundTerm) return [{ label, status: 'confirmed', ...refundTerm }];
     }
     const matches = facts.filter((fact) => fact.field === id && fact.risk === risk);
-    if (!matches.length) return [{ label, status: 'missing' }];
+    if (!matches.length) return optional ? [] : [{ label, status: 'missing' }];
     return matches.map((fact) => {
-      if (risk && fact.kind === 'exclusions') return confirmed('Исключение · ' + risk, fact);
+      if (fact.excluded) return confirmed(risk ? 'Исключение · ' + risk : 'Исключение', fact);
       return confirmed(id === 'options' && fact.product ? fact.product : label, fact);
     });
   });
@@ -543,7 +549,8 @@ export async function assistantTask(settings, name, input) {
       if (data.type === 'document' && !text) return skipped;
       const payload = conversationReply ? { business: data.business, messages: data.messages, summaries: data.summaries,
         complete: data.complete, stage: dialogue.stage, fields: dialogue.fields, facts: dialogue.facts,
-        selectedProduct: dialogue.selection?.text, activeInsuranceTopic: insuranceTopicNames[dialogue.topic], contextMarkdown: data.contextMarkdown,
+        selectedProduct: dialogue.selection?.text, activeInsuranceTopic: insuranceTopicNames[dialogue.topic],
+        coverageExample: dialogue.coverageExample, contextMarkdown: data.contextMarkdown,
         ...(modelContext && { sourceFacts }), ...(refundCalculation && { refundCalculation }) }
         : name === 'attachment' ? { text: text || '', frames: data.images?.length || 0 } : data;
       const instructions = [task.instructions, salesTasks.has(name) && marketingSales,
@@ -591,12 +598,14 @@ export async function assistantTask(settings, name, input) {
     const names = /(?<!\p{L})\p{Lu}\p{Ll}{2,}\s+\p{Lu}\p{Ll}{2,}(?!\p{L})/gu;
     const rawSource = /(?:```|(?:^|\n)\s*\|\s*|"(?:реплика|ответ|вопрос)"\s*:|^\s*[a-z][\w-]*,[^,]+,[^,]+,)/iu;
     const factualClaim = /(?:стоит(?:\s|$)|действует\s+(?:до|\d)|покрывает\s|включает\s|гарантируем\s|\d+\s*(?:₽|руб))/iu;
-    const denial = /(?<!\p{L})не\s+(?:покрыва\p{L}+|возмеща\p{L}+|предусмотрен\p{L}*|является страховым случаем)(?!\p{L})/iu;
+    const denial = /(?<!\p{L})не\s+(?:покрыва\p{L}+|возмеща\p{L}+|предусмотрен\p{L}*|входит в покрытие|является страховым случаем)(?!\p{L})/iu;
     const citedExclusion = dialogue.all.some(({ kind, sourceIndex, quote }) =>
       (kind === 'exclusions' || denial.test(quote)) && supported.some((item) => item.sourceIndex === sourceIndex && item.quote === quote));
+    const missingCoverage = dialogue.fields.some(({ id, risk }) => id === 'coverage' &&
+      !dialogue.facts.some((fact) => fact.field === id && fact.risk === risk));
     const unsafe = [draft, callOpening].some((text) => contact.test(text) || pressure.test(text) || rawSource.test(text) ||
       numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !supported.length) ||
-      (denial.test(text) && !citedExclusion) || mentionsUnsupportedInsuranceTopic(text, dialogue.topic, citedText) ||
+      (denial.test(text) && (!citedExclusion || missingCoverage)) || mentionsUnsupportedInsuranceTopic(text, dialogue.topic, citedText) ||
       (text.match(names) || []).some((name) => !citedText.includes(name.toLowerCase())));
     const needsEvidence = dialogue.facts.length || (modelContext && dialogue.stage === 'warm' && asksQuestion.test(dialogue.buyer));
     const incompleteRefund = refundCalculation && (!verifiedRefund || !numberedValues(draft).includes(String(refundCalculation.refundRubles)));

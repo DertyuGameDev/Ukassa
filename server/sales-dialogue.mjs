@@ -14,6 +14,7 @@ const repeatedLink = /^\s*(?:(?:а|и)\s+)?(?:скиньте|пришлите|о
 const priorPaymentLink = /ссылк\p{L}*\s+(?:на|для)\s+оплат\p{L}*|оплат(?:ите|ить)\s+по\s+ссылке|https:\/\/(?:yookassa\.ru|yoomoney\.ru)\/checkout\b/iu;
 const emptyReply = /^(?:\[(?:Фото|Видео|Видеосообщение|Стикер|Голосовое сообщение|Аудио|Файл|Вложение)\]|(?:ок(?:ей)?|okay|ok|понятно|ясно|спасибо)[\s\p{P}\p{S}\p{M}\u200d]*)$/iu;
 const uncertainReply = /^(?:хз|не знаю|не уверен[а]?)[\s\p{P}\p{S}]*$/iu;
+const riskQuestion = /(?:какие|какой)\s+(?:именно\s+)?риски?\s+вас\s+(?:интересу\p{L}*|беспоко\p{L}*)/iu;
 const reportedAnswer = /^(?:(?:я\s+(?:услышал[аи]?|увидел[аи]?|читал[аи]?|понял[аи]?)|вы\s+(?:сказали|написали|ответили))\s*,?\s+что\s+[^.!?\n]*[.!]\s*)+/iu;
 export const asksToPay = /(?<![\p{L}\p{N}])давай(?:те)?\s+оплат(?:у|им|ить)(?![\p{L}\p{N}])/iu;
 
@@ -301,7 +302,7 @@ function requestedFields(buyer, scope, priorStaff) {
     if (match) found.push({ id, label: id === 'product' && scope.category === 'insurance' ? 'Что за страховка' : label,
       index: match.index });
   }
-  if (!found.length && scope.category === 'insurance' && /(?:какие|какой)\s+(?:именно\s+)?риски?\s+вас\s+интересу\p{L}*/iu.test(priorStaff) &&
+  if (!found.length && scope.category === 'insurance' && riskQuestion.test(priorStaff) &&
       /^\s*(?:а\s+)?какие\s+(?:у вас\s+)?есть[\s?.!…]*$/iu.test(buyer)) return [{ id: 'coverage', label: questions.coverage.label }];
   if (!found.length && (scope.target.size || scope.category) && /^(?:(?:а|и|ну)\s+)?сколько[\s?.!…]*$/iu.test(buyer)) {
     found.push({ id: 'price', label: questions.price.label, index: 0 });
@@ -325,20 +326,27 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   const request = buyer.replace(reportedAnswer, '').trim() || buyer;
   const priorStaff = priorMessages.findLast(({ role }) => role === 'staff')?.text ||
     summaries.findLast((summary) => /менеджер|сотрудник/iu.test(summary)) || '';
+  const scope = scopeOf(request, earlier, { messages: priorMessages, summaries });
+  const uncertain = uncertainReply.test(request);
+  const explainCoverage = uncertain && scope.category === 'insurance' && Boolean(scope.topic || scope.target.size) &&
+    priorMessages.findLast(substantive)?.role === 'staff' && riskQuestion.test(priorStaff);
   const paymentFollowup = repeatedLink.test(buyer) && priorPaymentLink.test(priorStaff);
   const refusedOffer = bareNo.test(buyer) && (offer.test(priorStaff) || bookingOffer.test(priorStaff));
   let stage;
   if (buyer && (stopContact.test(buyer) || decline.test(buyer) || refusedOffer)) stage = 'closed';
-  else if (last?.role === 'staff' || uncertainReply.test(request) || (!buyer && (summaries.length || messages.length))) stage = 'waiting';
+  else if (last?.role === 'staff' || (uncertain && !explainCoverage) || (!buyer && (summaries.length || messages.length))) stage = 'waiting';
   else if (!buyer || startCommand.test(buyer) || (coldOffer.test(buyer) && coldIntent.test(buyer))) stage = 'cold';
   else if (paymentFollowup || buyer.split(/[.!?;\n]+/u).some((part) =>
     (order.test(part) || asksToPay.test(part)) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
   else stage = 'warm';
-  const scope = scopeOf(request, earlier, { messages: priorMessages, summaries });
   scope.previousBuyer = priorMessages.findLast((message) => message.role === 'buyer' && substantive(message))?.text || '';
-  const fields = ['warm', 'hot'].includes(stage) ? requestedFields(request, scope, priorStaff) : [];
+  const coverageExample = stage === 'warm' && explainCoverage;
+  const fields = coverageExample ? [
+    { id: 'coverage', label: questions.coverage.label },
+    { id: 'exclusions', label: questions.exclusions.label, optional: true }
+  ] : ['warm', 'hot'].includes(stage) ? requestedFields(request, scope, priorStaff) : [];
   if (fields.some(({ id }) => id === 'options') && !insuranceTopic(request)) scope.topic = '';
-  const result = { stage, buyer, fields, paymentFollowup };
+  const result = { stage, buyer, fields, paymentFollowup, ...(coverageExample && { coverageExample }) };
   stageContext.set(result, scope);
   return result;
 }
@@ -464,7 +472,8 @@ function ranked(dialogue, id, candidates, risk) {
     if (typeof quote !== 'string' || typeof text !== 'string') continue;
     if (id === 'product' && !(['description', 'product'].includes(candidate.kind) || supportsField('coverage', text) || purpose.test(text))) continue;
     if (id === 'audience' && candidate.kind !== 'audience' && !audienceFact.test(text)) continue;
-    const excluded = id === 'coverage' && !!risk && (candidate.kind === 'exclusions' || (!candidate.kind && directExclusion.test(text)));
+    const excluded = id === 'coverage' && required.size > 0 &&
+      (candidate.kind === 'exclusions' || (!candidate.kind && directExclusion.test(text)));
     if (!descriptive && !excluded && !supportsField(id, text)) continue;
     const quoteProducts = candidate.product ? terms(candidate.product) : products(quote);
     const ownTerms = terms(quote);
@@ -475,7 +484,10 @@ function ranked(dialogue, id, candidates, risk) {
       if (quoteProducts.size ? !common(focus, quoteProducts) : !common(focus, joinedTerms)) continue;
     }
     if (risk && !supportsRisk(candidate, required, excluded)) continue;
-    if (!risk && id === 'coverage' && required.size && !common(required, ownTerms)) continue;
+    if (!risk && id === 'coverage' && required.size) {
+      const overlap = common(required, ownTerms);
+      if (!overlap || (excluded && overlap < required.size)) continue;
+    }
     const named = quoteProducts.size ? quoteProducts : products(text);
     const candidateTopic = named.size ? named : terms((context || '').replace(/\.\w{2,5}$/u, ''));
     const candidateCategory = categoryOfFact(candidate);
@@ -487,12 +499,14 @@ function ranked(dialogue, id, candidates, risk) {
       (id === 'product' && candidate.kind !== 'product' ? 16 : 0);
     valid.push({ candidate, score, candidateTopic, categoryMatch, excluded });
   }
-  if (risk && valid.some(({ excluded }) => excluded) && valid.some(({ excluded }) => !excluded)) return [];
+  const hasInclusion = id === 'coverage' && valid.some(({ excluded }) => !excluded);
+  if (risk && hasInclusion && valid.some(({ excluded }) => excluded)) return [];
   if (!target.size && (!focus.size || descriptive) && valid.length > 1) {
     const productsSeen = new Set(valid.map(({ candidateTopic }) => [...candidateTopic].sort().join(' ')).filter(Boolean));
     if (productsSeen.size > 1) return [];
   }
-  return valid.filter(({ categoryMatch }) => topic || target.size || focus.size || categoryMatch).sort((a, b) => b.score - a.score);
+  return valid.filter(({ categoryMatch, excluded }) => (!hasInclusion || !excluded) &&
+    (topic || target.size || focus.size || categoryMatch)).sort((a, b) => b.score - a.score);
 }
 
 function optionFacts(dialogue, candidates) {
@@ -679,6 +693,6 @@ export function selectSalesFacts(dialogue, candidates) {
     if (products?.size > 1) return [];
     if (id === 'term' && access) return access.map((fact) => ({ ...fact, field: id }));
     const [match] = ranked(dialogue, id, candidates, risk);
-    return match ? [{ ...match.candidate, field: id, ...(risk && { risk }) }] : [];
+    return match ? [{ ...match.candidate, field: id, ...(risk && { risk }), ...(match.excluded && { excluded: true }) }] : [];
   });
 }
