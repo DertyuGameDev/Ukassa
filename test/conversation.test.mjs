@@ -32,7 +32,7 @@ test('fast answers and first messages bypass the configured model relay', async 
       phase: 'reply', messages: [
         { role: 'buyer', text: 'Хочу вводное занятие по акварели.' },
         { role: 'staff', text: 'Вводное занятие по керамике тоже доступно.' },
-        { role: 'buyer', text: 'Сколько оно длится?' }
+        { role: 'buyer', text: 'Подскажите, сколько по времени?' }
       ],
       summaries: [], complete: true, includeEvidence: true
     };

@@ -120,10 +120,18 @@ try {
         container.append(row);
       }
       if (atEnd) container.insertAdjacentHTML('beforeend', '<div class="list-bottom-marker"></div>');
+      window.watsonArrival = performance.now();
       element.querySelector('.Transition_slide-active').replaceChildren(container);
       element.scrollTop = atEnd ? element.scrollHeight : 30;
       return element.scrollTop;
     }, { messages, atEnd });
+  }
+  async function timedStatus(label) {
+    const result = await page.waitForFunction((expected) => {
+      const state = document.getElementById('otmetka-extension').shadowRoot.getElementById('conversation-status');
+      if (state.textContent === expected) return { ms: Math.round(performance.now() - window.watsonArrival) };
+    }, label);
+    return (await result.jsonValue()).ms;
   }
   const initialPosition = await setWindow(standard, true);
   await list.evaluate((element) => {
@@ -267,11 +275,9 @@ try {
   provider = 'unavailable';
   await setWindow([...history, pending], true);
   await observed(firstReply.promise, 'conversation');
-  const started = performance.now();
   await setWindow([...history, pending, latest], true);
-  await status('Доступная часть · 100');
-  const fastReplyMs = Math.round(performance.now() - started);
-  assert(fastReplyMs < 3000, 'A newer reply must not wait for an earlier request');
+  const fastReplyMs = await timedStatus('Доступная часть · 100');
+  assert(fastReplyMs < 3000, 'A newer reply must not wait for an earlier request: ' + fastReplyMs + ' ms');
   const latestInput = requests.find((request) => latestText(request) === newestBuyer.text);
   assert.equal(latestInput.messages.length, 100);
   assert.equal(latestInput.messages[0].text, older[0].text);
@@ -282,11 +288,9 @@ try {
   await page.waitForTimeout(200);
   assert.doesNotMatch(await panel.locator('#suggestion-draft').textContent(), /Просроченная ссылка/u);
 
-  const deadlineStarted = performance.now();
   await setWindow([...history, pending, latest, overdue], true);
-  await status('Сверка недоступна');
-  const deadlineMs = Math.round(performance.now() - deadlineStarted);
-  assert(deadlineMs < 3000, 'A timed-out request must finish the visible wait within three seconds');
+  const deadlineMs = await timedStatus('Сверка недоступна');
+  assert(deadlineMs < 3000, 'A timed-out request must finish the visible wait within three seconds: ' + deadlineMs + ' ms');
   assert.equal(await panel.locator('#suggestion-draft').isVisible(), false);
   releaseTimeoutReply.resolve();
 
