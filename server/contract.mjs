@@ -203,7 +203,7 @@ export function openApiDocument(origin) {
         KnowledgeContext: object({ markdown: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           sourceCount: integer, truncated: bool }),
         KnowledgeSource: object({ id, name:string, enabled:bool, deleted:bool, activeId:nullable(id), versions:array(reference('KnowledgeVersion')) }),
-        KnowledgeVersion: object({ id, name:string, size:integer, received:integer, indexed:integer, updated:epoch }),
+        KnowledgeVersion: object({ id, name:string, size:integer, received:integer, indexed:integer, updated:epoch }, { truncated: integer }),
         FileChunk: object({ id, name:string, mime:string, size:integer, offset:integer, data:string, received:integer, complete:bool }),
         Upload: object({ received: integer, complete: bool }),
         Indexed: object({ indexed: bool }),

@@ -10,9 +10,9 @@ const call = async (message) => await authorized ? send(message) : denied;
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
 const demoFileBytes = 8_000_000;
-const formats = 'Перетащите сюда TXT, Markdown, PDF, таблицы, офисные документы или ZIP до 8 МБ.';
-const uploadHint = formats + ' До 48 МБ на файл.';
-const demoUploadHint = formats + ' До 8 МБ на файл и 24 МБ на демо-базу вместе со старыми версиями.';
+const formats = 'Выберите или перетащите файлы. Подойдут таблицы, презентации, PDF и изображения.';
+const uploadHint = formats + ' До 48 МБ на файл и до 8 МБ на ZIP.';
+const demoUploadHint = formats + ' До 8 МБ на файл и всего 24 МБ на демо-базу.';
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 const sourcePlural = new Intl.PluralRules('ru');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -349,7 +349,7 @@ function versionLabel(version, isActive) {
   const parts = [version.name];
   if (isActive) parts.push('активная версия');
   if (version.received < version.size) parts.push('загрузка не завершена');
-  else parts.push(version.indexed ? 'текст извлечён' : 'текст не извлечён');
+  else parts.push(version.indexed ? (version.truncated ? 'извлечена часть текста' : 'текст извлечён') : 'текст не извлечён');
   if (Number.isFinite(+stamp)) parts.push(dateFormat.format(stamp));
   return parts.join(' · ');
 }
@@ -366,7 +366,8 @@ function sourceRow(source, selection) {
   const activeVersion = source.versions.find(({ id }) => id === source.activeId);
   status.className = 'source-status';
   status.dataset.ready = String(!source.deleted && source.enabled && !!activeVersion?.indexed);
-  status.textContent = source.deleted ? 'В корзине' : !source.enabled ? 'Отключён' : activeVersion?.indexed ? 'В контексте'
+  status.textContent = source.deleted ? 'В корзине' : !source.enabled ? 'Отключён' : activeVersion?.indexed
+    ? (activeVersion.truncated ? 'В контексте · часть' : 'В контексте')
     : activeVersion?.received === activeVersion?.size && !!activeVersion ? 'Без текста' : 'Не загружен';
   const actions = document.createElement('div');
   actions.className = 'source-actions';
@@ -386,9 +387,11 @@ function sourceRow(source, selection) {
   const extract = sourceButton('Извлечь текст', () => void runKnowledge('Извлекаем текст…', async (org) => {
     const version = selectedVersion();
     const result = await knowledge('/index', { id: version.id }, org);
-    if (!result.indexed && (version.size > 30_000_000 ||
-        !await indexVisualFile(new File([await loadVersionBlob(version, org)], version.name), version.id, org))) {
-      throw new Error('В файле не удалось извлечь текст. Файл сохранён.');
+    if (!result.indexed) {
+      const visual = version.size <= 30_000_000 && await loadVersionBlob(version, org, { visualOnly: true });
+      if (!visual || !await indexVisualFile(new File([visual], version.name, { type: visual.type }), version.id, org)) {
+        throw new Error('В файле не удалось извлечь текст. Файл сохранён.');
+      }
     }
     return knowledge('', {}, org);
   }, { focusSource: source.id }));
@@ -770,8 +773,9 @@ async function runKnowledge(message, run, { focusSource, completeMessage, upload
   }
 }
 
-async function loadVersionBlob(version, org) {
+async function loadVersionBlob(version, org, { visualOnly = false } = {}) {
   const chunks = [];
+  let mime;
   for (let offset = 0; offset < version.size;) {
     const part = await knowledge('/download', { id: version.id, offset }, org);
     const chunk = Uint8Array.from(atob(part.data), (byte) => byte.charCodeAt(0));
@@ -780,10 +784,14 @@ async function loadVersionBlob(version, org) {
         part.complete !== (part.received === version.size)) {
       throw new Error('Сервер вернул неполную версию файла.');
     }
+    if (!offset) {
+      mime = part.mime || 'application/octet-stream';
+      if (visualOnly && !await globalThis.watsonAttachments?.visualKind(new File([chunk], version.name, { type: mime }))) return null;
+    }
     chunks.push(chunk);
     offset = part.received;
   }
-  return new Blob(chunks, { type: 'application/octet-stream' });
+  return new Blob(chunks, { type: visualOnly ? mime : 'application/octet-stream' });
 }
 
 async function downloadVersion(version, org) {

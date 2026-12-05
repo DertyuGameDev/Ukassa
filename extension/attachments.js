@@ -126,6 +126,14 @@
       tag(4, 8) === 'ftyp' && /^(?:avif|avis|heic|heix|mif1)$/u.test(tag(8, 12));
   }
 
+  async function visualKind(file, suffix = file.name?.split('.').at(-1)?.toLowerCase()) {
+    if (suffix === 'tgs') return 'sticker';
+    if (file.type.startsWith('video/') || videoTypes.has(suffix)) return 'video';
+    if (file.size <= 30_000_000 && file.type !== 'image/svg+xml' && !['svg', 'svgz'].includes(suffix) &&
+        (file.type.startsWith('image/') || imageTypes.has(suffix) || await imageSignature(file))) return 'image';
+    return '';
+  }
+
   async function prepare(file, { visualOnly = false } = {}) {
     const suffix = file.name?.split('.').at(-1)?.toLowerCase();
     if (!visualOnly && (textTypes.has(suffix) || file.type.startsWith('text/'))) {
@@ -133,13 +141,13 @@
       return text && !text.includes('\0') ? { type: 'text', text } : null;
     }
     if (!visualOnly && documents.has(suffix) && file.size <= 900_000) return { type: 'document', format: suffix, data: await base64(file) };
-    if (suffix === 'tgs') {
+    const visual = await visualKind(file, suffix);
+    if (visual === 'sticker') {
       const images = await stickerFrames(file);
       return images.length ? { type: 'visual', images } : null;
     }
-    if (file.type.startsWith('video/') || videoTypes.has(suffix)) return { type: 'visual', images: await videoFrames(file) };
-    if (file.size <= 30_000_000 && file.type !== 'image/svg+xml' && !['svg', 'svgz'].includes(suffix) &&
-        (file.type.startsWith('image/') || imageTypes.has(suffix) || await imageSignature(file))) {
+    if (visual === 'video') return { type: 'visual', images: await videoFrames(file) };
+    if (visual === 'image') {
       const bitmap = await createImageBitmap(file);
       try { return { type: 'visual', images: [await jpeg(bitmap, bitmap.width, bitmap.height)] }; }
       finally { bitmap.close(); }
@@ -158,5 +166,5 @@
     }
     return null;
   }
-  globalThis.watsonAttachments = { prepare, fromChat };
+  globalThis.watsonAttachments = { prepare, fromChat, visualKind };
 })();

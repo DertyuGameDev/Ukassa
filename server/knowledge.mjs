@@ -269,7 +269,7 @@ export class Knowledge {
     const files = [];
     if (current) {
       const rows = this.store.all(`SELECT s.id AS sourceId, s.enabled, s.deleted, s.active_id AS activeId,
-        f.id, f.name, f.mime, f.size, f.received, length(f.excerpt) > 0 AS indexed, f.updated
+        f.id, f.name, f.mime, f.size, f.received, length(f.excerpt) > 0 AS indexed, f.truncated, f.updated
         FROM knowledge_sources s JOIN knowledge_versions v ON v.shop_ref = s.shop_ref AND v.source_id = s.id
         JOIN knowledge_files f ON f.shop_ref = v.shop_ref AND f.id = v.id
         WHERE s.shop_ref = ? ORDER BY v.rowid DESC`, org.storeRef);

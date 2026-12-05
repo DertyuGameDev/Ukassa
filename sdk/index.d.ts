@@ -131,6 +131,7 @@ export interface KnowledgeVersion {
   size: number;
   received: number;
   indexed: 0 | 1;
+  truncated?: 0 | 1;
   updated: number;
 }
 
