@@ -1,6 +1,6 @@
 # Синхронизация команды Watson.ai
 
-Обновлено 5 декабря 2026 года после повторной проверки стенда Vercel. Общая ветка — `main` в приватном репозитории `DertyuGameDev/Ukassa`.
+Обновлено 5 декабря 2026 года после повторной проверки стенда Vercel. Общая ветка — `main` в репозитории `DertyuGameDev/Ukassa`.
 
 [Обсуждение текущих задач в GitHub](https://github.com/DertyuGameDev/Ukassa/issues/1)
 
