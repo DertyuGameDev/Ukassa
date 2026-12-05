@@ -17,7 +17,7 @@ import { relayChallenge, relayIdentityPath, relayProof } from './relay-location.
 import { suggestAddOn } from './sales-addons.mjs';
 import { generateWritingStyle, Knowledge, KB_REQUEST_BYTES, KB_STYLE_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
-import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
+import { closeTelegramHistory, hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
 import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH,
   STATE_DEMO_REQUEST_BYTES, STATE_DEMO_PATH } from './state-relay.mjs';
 
@@ -445,7 +445,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { phase, messages, summaries, complete } = input;
       const isDigest = phase === 'digest';
       const fast = input.latency === 'fast';
-      limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
+      const requestKind = fast && !isDigest ? 'quick-reply' : phase;
+      limit('conversation:' + requestKind + ':' + actor.id, isDigest ? 24 : 12);
       const knowledgeStatus = knowledge.status(org);
       const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
       const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
@@ -671,6 +672,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       clearInterval(timer);
       await polling?.catch(() => {});
       await Promise.all([close(server), ...(ingress ? [close(ingress)] : [])]);
+      await closeTelegramHistory(settings.telegramHistory);
       store.db.close();
     }
   };

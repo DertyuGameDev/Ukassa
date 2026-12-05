@@ -6,7 +6,9 @@ import { AppError } from './errors.mjs';
 
 const pageSize = 200;
 const toolTimeout = 12_000;
+const idleTimeout = 6_000;
 const responseBytes = 3_900_000;
+const sessions = new WeakMap();
 const messageId = z.number().int().positive();
 const media = z.enum(['photo', 'voice', 'audio', 'video', 'video_note', 'sticker', 'document', 'other']);
 const peerId = z.string().regex(/^-?[1-9]\d{0,15}$/).refine((value) => Number.isSafeInteger(Number(value)));
@@ -60,31 +62,73 @@ function decodeToolResult(result) {
   return JSON.parse(content[0].text);
 }
 
-async function localHistory(config, { peer, beforeId }) {
+function forgetSession(config, session) {
+  clearTimeout(session.idle);
+  if (sessions.get(config) === session) sessions.delete(config);
+}
+
+function closeSession(config, session) {
+  forgetSession(config, session);
+  session.closing ??= session.client.close().catch(() => {});
+  return session.closing;
+}
+
+export async function closeTelegramHistory(config) {
+  const local = config?.local;
+  const session = local && sessions.get(local);
+  if (session) await closeSession(local, session);
+}
+
+function openSession(config, signal) {
   const client = new Client({ name: 'watson-telegram-history', version: '1.0.0' });
   const transport = new StdioClientTransport({
     command: config.command, cwd: config.directory, stderr: 'ignore',
     env: { BRATAN_TOKEN: config.token, BRATAN_DAEMON_URL: config.daemonUrl }
   });
+  const session = { client, active: 0, connected: false };
+  sessions.set(config, session);
+  client.onclose = () => forgetSession(config, session);
+  session.ready = client.connect(transport, { signal, timeout: toolTimeout }).then(() => {
+    session.connected = true;
+  }).catch((error) => {
+    void closeSession(config, session);
+    throw error;
+  });
+  return session;
+}
+
+function releaseSession(config, session) {
+  session.active--;
+  if (session.active !== 0 || sessions.get(config) !== session) return;
+  session.idle = setTimeout(() => { void closeSession(config, session); }, idleTimeout).unref();
+}
+
+async function localHistory(config, { peer, beforeId }) {
   const signal = AbortSignal.timeout(toolTimeout);
-  try {
-    await client.connect(transport, { signal, timeout: toolTimeout });
-    const result = await client.callTool({ name: 'get_chat_history', arguments: {
-      chat: peer, limit: pageSize, ...(beforeId !== undefined && { before_id: beforeId })
-    } }, undefined, { signal, timeout: toolTimeout });
-    const decoded = bratanHistory.safeParse(decodeToolResult(result));
-    if (!decoded.success || String(decoded.data.chat_id) !== peer || decoded.data.count !== decoded.data.messages.length ||
-        decoded.data.messages.some(({ chat_id }) => String(chat_id) !== peer)) throw unavailable();
-    const messages = decoded.data.messages.sort((a, b) => a.id - b.id).map(({ id, out, text, media }) => ({
-      id, role: out ? 'staff' : 'buyer', text, ...(media && { media })
-    }));
-    return checkedPage({ messages, nextBeforeId: messages.length === pageSize ? messages[0].id : null }, beforeId);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    throw unavailable();
-  } finally {
-    await client.close().catch(() => {});
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const session = sessions.get(config) ?? openSession(config, signal);
+    clearTimeout(session.idle);
+    session.active++;
+    try {
+      await session.ready;
+      const result = await session.client.callTool({ name: 'get_chat_history', arguments: {
+        chat: peer, limit: pageSize, ...(beforeId !== undefined && { before_id: beforeId })
+      } }, undefined, { signal, timeout: toolTimeout });
+      const decoded = bratanHistory.safeParse(decodeToolResult(result));
+      if (!decoded.success || String(decoded.data.chat_id) !== peer || decoded.data.count !== decoded.data.messages.length ||
+          decoded.data.messages.some(({ chat_id }) => String(chat_id) !== peer)) throw unavailable();
+      const messages = decoded.data.messages.sort((a, b) => a.id - b.id).map(({ id, out, text, media }) => ({
+        id, role: out ? 'staff' : 'buyer', text, ...(media && { media })
+      }));
+      return checkedPage({ messages, nextBeforeId: messages.length === pageSize ? messages[0].id : null }, beforeId);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (!session.connected || session.closing || sessions.get(config) === session || signal.aborted) throw unavailable();
+    } finally {
+      releaseSession(config, session);
+    }
   }
+  throw unavailable();
 }
 
 async function remoteHistory(config, input) {

@@ -57,6 +57,13 @@ test('published extension requests keep working with local rules beside the new 
     assert.deepEqual((await firstContact.json()).evidence, [{ source: name, quote }]);
     assert.equal(relayCalls, 0);
 
+    let quickStatus;
+    for (let attempt = 0; attempt < 13 && quickStatus !== 429; attempt++) {
+      const quick = await request('conversation', legacy);
+      quickStatus = quick.status;
+      await quick.body?.cancel();
+    }
+    assert.equal(quickStatus, 429);
     assert.equal((await request('conversation', input)).status, 200);
     assert.equal((await request('outreach', outreach)).status, 200);
     assert.equal(relayCalls, 2);
