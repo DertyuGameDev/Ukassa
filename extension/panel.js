@@ -108,8 +108,13 @@
   };
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
   const dismissed = new Set();
+  const replyBudget = 2850;
+  const requestRows = 100;
+  const historyPages = 3;
+  const historyCacheSize = 600;
   let running;
-  let pausedRead;
+  let preloading;
+  let readingMedia;
   let probe;
   let observed;
   let observedWindow;
@@ -199,12 +204,16 @@
   function draftText() {
     const suggestion = state.suggestion;
     if (suggestion?.phase !== 'ready') return '';
-    if (suggestion.orderRequested && state.card?.payment?.url && checkoutAllowed()) return state.card.draft;
+    const history = state.frame && histories.get(JSON.stringify([state.session?.id, state.org, state.frame.key]));
+    if (newerMarker(history?.buyer, suggestion.marker)) return '';
+    const { card } = state;
+    if (suggestion.orderId === card?.id && suggestion.orderVersion === card?.version &&
+        card?.payment?.url && checkoutAllowed()) return card.draft;
     return suggestion.draft || '';
   }
 
   function draftKey(text) {
-    return [state.epoch, state.suggestion?.marker, state.card?.payment?.url, text].join('\n');
+    return [state.epoch, state.suggestion?.marker, text].join('\n');
   }
 
   function questionPreview(text) {
@@ -305,10 +314,10 @@
     write('suggestion-title', summary?.first ? 'Первое сообщение' : 'Предложенный ответ');
     visible('suggestion-title', !!draft);
     let status = 'Ждём сообщения';
-    if (summary?.phase === 'reading') status = summary.count ? `Читаем историю · ${numberOfMessages.format(summary.count)}` : 'Читаем историю…';
     if (summary?.phase === 'model') status = summary.first ? 'Готовим первое сообщение…' : 'Сверяем с базой…';
     if (summary?.phase === 'ready') status = summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
     if (summary?.phase === 'failed') status = 'Сверка недоступна';
+    if (readingMedia && readingMedia.record === summary && !draft) status = 'Читаем вложение…';
     write('conversation-status', status);
     visible('suggestion-draft', !!draft);
     write('suggestion-draft', draft);
@@ -337,7 +346,9 @@
   function clear(keepFrame = false) {
     running?.controller.abort();
     running = null;
-    pausedRead = null;
+    cancelBackground();
+    clearTimeout(pendingRead);
+    pendingRead = undefined;
     state.epoch++;
     Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, telegramHistory: false,
       selection: '', error: '', busy: '', message: '' });
@@ -426,7 +437,7 @@
       if (!eligible(response.knowledge) || (state.knowledge && response.knowledge?.revision !== state.knowledge.revision)) {
         running?.controller.abort();
         running = null;
-        pausedRead = null;
+        cancelBackground();
         state.suggestion = null;
       }
       state.orders = response.orders;
@@ -446,33 +457,24 @@
   const histories = new Map();
 
   function newerMarker(candidate, previous) {
-    if (!previous) return true;
     if (!candidate || candidate === previous) return false;
+    if (!previous) return true;
     return !(/^\d+$/.test(previous) && /^\d+$/.test(candidate)) || BigInt(candidate) > BigInt(previous);
   }
 
   function planRead() {
     if (!state.opened || !eligible(state.knowledge)) return;
-    rememberHistory();
+    const observed = rememberHistory();
+    if (!observed) return;
+    if (running && !running.current()) running.controller.abort();
+    if (readingMedia && !readingMedia.current()) readingMedia.controller.abort();
+    if (preloading && !preloading.current()) preloading.controller.abort();
+    if (state.suggestion?.phase === 'ready' && newerMarker(observed.history.buyer, state.suggestion.marker)) render();
     if (pendingRead || running) return;
     pendingRead = setTimeout(() => {
       pendingRead = undefined;
       void processHistory();
-    }, 170);
-  }
-
-  function cleanMessages(messages) {
-    const lines = [];
-    for (const { role, text, media } of messages) {
-      const content = text || (media && '[' + (mediaLabels[media] || 'Вложение') + ']');
-      if (!content) continue;
-      const characters = [...content.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, ' ')];
-      for (let offset = 0; offset < characters.length; offset += 400) {
-        const line = characters.slice(offset, offset + 400).join('').trim();
-        if (line) lines.push({ role, text: line });
-      }
-    }
-    return lines;
+    }, 60);
   }
 
   function orderedHistory(messages) {
@@ -493,10 +495,11 @@
       history = { messages: new Map(), ranges: [], remote: null };
       histories.set(key, history);
     }
-    if (history.revision !== knowledge.revision || !history.digests) {
+    if (history.revision !== knowledge.revision || !Object.hasOwn(history, 'revision')) {
       Object.assign(history, { revision: knowledge.revision, cursor: null, failed: null, suggestion: null,
-        remoteTried: false, digests: new Map() });
+        observedAt: performance.now() });
     }
+    if (history.epoch !== state.epoch) Object.assign(history, { epoch: state.epoch, observedAt: performance.now() });
     if (history.window === window) return { history, atEnd: window.atEnd };
     history.window = window;
     if (window.messages.length) {
@@ -514,46 +517,150 @@
         const latest = window.messages.at(-1)?.id;
         if (newerMarker(latest, history.latest)) history.latest = latest;
         const buyer = window.messages.findLast(({ role }) => role === 'buyer')?.id;
-        if (buyer && newerMarker(buyer, history.buyer)) history.buyer = buyer;
+        if (newerMarker(buyer, history.buyer)) Object.assign(history, { buyer, observedAt: performance.now() });
       }
     }
     return { history, atEnd: window.atEnd };
   }
 
-  async function conversation(run, messages, complete) {
-    const rows = cleanMessages(messages);
-    if (!rows.length) return null;
-    const base = { org: run.org, chat: run.chat, complete };
-    const send = async (phase, messages, summaries) => {
-      if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
-      return api('/api/conversation', { ...base, phase, messages, summaries, ...(phase === 'reply' && { includeEvidence: true }) });
-    };
-    const digests = new Map();
-    async function digest(messages, summaries) {
-      const key = JSON.stringify([complete, messages, summaries]);
-      const summary = run.history.digests.get(key) ?? (await send('digest', messages, summaries)).summary;
-      digests.set(key, summary);
-      return summary;
+  function until(signal, work) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return work();
+      }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+
+  function availableHistory(history) {
+    const tail = history.ranges.findLast(({ end, ids }) => end && ids.has(history.latest));
+    const remote = history.remote;
+    const connected = remote && tail && [...tail.ids].some((id) => remote.messages.has(id));
+    const cache = connected ? new Map([...remote.messages, ...history.messages]) : history.messages;
+    const messages = orderedHistory(cache).filter(({ id }) => !/^\d+$/u.test(id) || !/^\d+$/u.test(history.latest) ||
+      BigInt(id) <= BigInt(history.latest));
+    return { messages, complete: !!(tail?.start || (connected && remote.complete)) };
+  }
+
+  function fastRows(rows) {
+    if (rows.length <= requestRows) return rows;
+    const early = rows.slice(0, 10);
+    const recent = rows.slice(-72);
+    const middle = rows.slice(early.length, -recent.length);
+    const buyers = middle.filter(({ role, text }) => role === 'buyer' && text);
+    const named = buyers.filter(({ text }) => /«[^»]+»|"[^"]+"/u.test(text));
+    const keep = new Set(named.slice(-9));
+    for (let index = buyers.length - 1; index >= 0 && keep.size < 18; index--) keep.add(buyers[index]);
+    for (let index = middle.length - 1; index >= 0 && keep.size < 18; index--) keep.add(middle[index]);
+    return [...early, ...middle.filter((message) => keep.has(message)), ...recent];
+  }
+
+  function conversationInput(messages, complete) {
+    const selected = fastRows(messages);
+    let shortened = selected.length !== messages.length;
+    const rows = [];
+    for (const { role, text, media } of selected) {
+      const content = (text || (media ? '[' + (mediaLabels[media] || 'Вложение') + ']' : ''))
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, ' ').trim();
+      if (!content) continue;
+      const characters = [...content];
+      shortened ||= characters.length > 400;
+      rows.push({ role, text: characters.length <= 400 ? content
+        : characters.slice(0, 160).join('') + ' … ' + characters.slice(-237).join('') });
     }
-    const summaries = [];
-    const maximumRows = 100;
-    const retainedRows = rows.length > maximumRows ? 36 : rows.length;
-    const older = rows.slice(0, -retainedRows);
-    for (let start = 0; start < older.length; start += maximumRows) {
-      summaries.push(await digest(older.slice(start, start + maximumRows), []));
-      if (summaries.length === 8 && start + maximumRows < older.length) {
-        const merged = await digest([], summaries);
-        summaries.splice(0, summaries.length, merged);
+    return { messages: rows, complete: complete && !shortened };
+  }
+
+  function conversation(run, input) {
+    return api('/api/conversation', { org: run.org, chat: run.chat, phase: 'reply', latency: 'fast',
+      summaries: [], includeEvidence: true, ...input });
+  }
+
+  function currentContext(epoch, frame, knowledge) {
+    return isActive() && stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision;
+  }
+
+  function cancelBackground() {
+    preloading?.controller.abort();
+    readingMedia?.controller.abort();
+    preloading = null;
+    readingMedia = null;
+  }
+
+  async function preloadHistory(frame, history) {
+    const { epoch, org, knowledge } = state;
+    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
+    const marker = history.buyer ?? history.latest;
+    if (!peer || preloading || (history.preloadMarker === marker &&
+        (history.remote?.complete || history.remote?.capped || performance.now() < (history.preloadAfter || 0)))) return;
+    const controller = new AbortController();
+    const current = () => !controller.signal.aborted && state.telegramHistory && (history.buyer ?? history.latest) === marker &&
+      currentContext(epoch, frame, knowledge);
+    const run = { controller, current };
+    preloading = run;
+    history.preloadMarker = marker;
+    history.preloadAfter = performance.now() + 15_000;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
+    adapter.watchHistoryInterruption(signal, () => controller.abort());
+    frame.list.addEventListener('scroll', () => controller.abort(), { passive: true, signal });
+    try {
+      const chat = await until(signal, () => history.chat ??= adapter.chatHash(frame.key));
+      const cached = history.remote;
+      let messages = new Map();
+      let beforeId;
+      let complete = false;
+      let joined = false;
+      for (let index = 0; index < historyPages && current(); index++) {
+        const page = await until(signal, () => api('/api/telegram/history', { org, chat, peer, ...(beforeId && { beforeId }) }));
+        if (!current()) return;
+        let next = page.nextBeforeId;
+        if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) return;
+        let overlaps = false;
+        for (const message of page.messages) {
+          const id = String(message.id);
+          overlaps ||= cached?.messages.has(id);
+          messages.set(id, { ...message, id });
+        }
+        if (next === null) {
+          complete = true;
+          break;
+        }
+        if (overlaps && (cached.complete || cached.capped)) {
+          messages = new Map([...cached.messages, ...messages]);
+          beforeId = cached.beforeId;
+          complete = cached.complete;
+          break;
+        }
+        if (overlaps && !joined) {
+          joined = true;
+          messages = new Map([...cached.messages, ...messages]);
+          if (cached.beforeId && cached.beforeId < next) next = cached.beforeId;
+        }
+        beforeId = next;
       }
+      if (!current()) return;
+      const ordered = orderedHistory(messages);
+      if (ordered.length > historyCacheSize) {
+        const retained = ordered.slice(-historyCacheSize);
+        beforeId = Number(retained[0].id);
+        messages = new Map(retained.map((message) => [message.id, message]));
+        complete = false;
+      }
+      history.remote = { messages, beforeId, complete, capped: !complete && messages.size >= historyCacheSize };
+    } catch {
+      // The visible dialogue remains readable when the optional history service is unavailable.
+    } finally {
+      controller.abort();
+      if (preloading === run) preloading = null;
     }
-    const reply = await send('reply', rows.slice(-retainedRows), summaries);
-    if (run.current()) run.history.digests = digests;
-    return reply;
   }
 
   async function prepareOrder(run, messages) {
     const target = messages.findLast(({ role, text }) => role === 'buyer' && text);
-    if (!target || !run.current()) return;
+    if (target?.id !== run.record.marker || !run.current() || state.busy) return;
     const included = messages.slice(Math.max(0, messages.indexOf(target) - 3), messages.indexOf(target) + 1)
       .filter(({ text }) => !!text).map(({ id, text }) => ({ id, text: text.slice(0, 800) }));
     const result = await api('/api/analyze', { org: run.org, chat: run.chat, messages: included, targetId: target.id,
@@ -563,173 +670,105 @@
     if (!state.orders.some(({ id }) => id === card.id)) state.orders.push({ id: card.id, number: card.number,
       title: card.snapshot.items.map(({ name }) => name).join(', '), status: card.status });
     state.selection = card.id;
+    Object.assign(run.record, { orderId: card.id, orderVersion: card.version });
     showCard(card);
   }
 
-  async function telegramHistory(run, peer, progress, signal) {
-    const cached = run.history.remote;
-    const messages = new Map();
-    let beforeId;
-    do {
-      signal.throwIfAborted();
-      if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
-      const page = await api('/api/telegram/history', { org: run.org, chat: run.chat, peer, ...(beforeId && { beforeId }) });
-      signal.throwIfAborted();
-      let overlaps = false;
-      for (const message of page.messages) {
-        const id = String(message.id);
-        if (messages.has(id)) continue;
-        if (cached?.messages.has(id)) overlaps = true;
-        messages.set(id, { ...message, id });
-      }
-      if (overlaps && cached.complete) {
-        const combined = new Map([...cached.messages, ...messages]);
-        progress({ count: combined.size });
-        return { messages: combined, complete: true };
-      }
-      progress({ count: messages.size });
-      const next = page.nextBeforeId;
-      if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) {
-        return { messages, complete: false };
-      }
-      beforeId = next;
-    } while (beforeId);
-    return { messages, complete: true };
+  function insertAutomatic(run) {
+    const draft = draftText();
+    if (run.current() && state.knowledge.autoDraft && checkoutAllowed() && draft && lastDispatch !== draftKey(draft)) {
+      state.message = adapter.insert(run.frame, draft) || 'Ответ готов в поле ввода.';
+    }
   }
 
-  async function collectChatHistory(run, peer, onProgress) {
-    const history = run.history;
-    const newestBeforeRead = history.buyer;
-    if (peer) {
-      const waiting = new AbortController();
-      const signal = AbortSignal.any([run.controller.signal, waiting.signal]);
-      const interruption = new Promise((resolve) => {
-        adapter.watchHistoryInterruption(signal, (interrupted) => {
-          resolve({ messages: [], complete: false, interrupted, newestBeforeRead });
-          waiting.abort();
-        });
-      });
-      try {
-        const remote = await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
-        if (remote.interrupted) return remote;
-        if (run.current()) {
-          history.remote = remote;
-          history.remoteTried = true;
-        }
-        const messages = orderedHistory(remote.messages);
-        const remoteBuyer = messages.findLast(({ role }) => role === 'buyer')?.id;
-        if (!newestBeforeRead || remote.messages.has(newestBeforeRead) ||
-            (remoteBuyer && newerMarker(remoteBuyer, newestBeforeRead))) return { messages, complete: remote.complete };
-      } catch (error) {
-        if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
-        history.remoteTried = true;
-      } finally {
-        waiting.abort();
+  async function completeOrder(run, messages) {
+    try {
+      await prepareOrder(run, messages);
+      insertAutomatic(run);
+    } catch (error) {
+      if (run.current()) state.error = error.message;
+    } finally {
+      if (run.current()) render();
+    }
+  }
+
+  async function enrichMedia(run, messages, buyer, complete) {
+    if (!run.current() || buyer.text || !buyer.media || !state.session.assistant) return;
+    const element = adapter.attachment(run.frame);
+    if (!element || element.closest('[data-message-id]')?.dataset.messageId !== buyer.id) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    const current = () => !signal.aborted && run.current() && lastDispatch !== draftKey(draftText());
+    const waiting = { controller, current, record: run.record };
+    readingMedia?.controller.abort();
+    readingMedia = waiting;
+    render();
+    try {
+      const attachment = await until(signal, () => globalThis.watsonAttachments.fromChat(element));
+      if (!current() || !attachment) return;
+      const parsed = await until(signal, () => api('/api/attachment', { org: run.org, chat: run.chat, attachment }));
+      const text = parsed.text || parsed.summary;
+      if (!current() || !text) return;
+      const enriched = messages.map((message) => message.id === buyer.id ? { ...message, text } : message);
+      const result = await until(signal, () => conversation(run, conversationInput(enriched, complete)));
+      if (!current()) return;
+      Object.assign(run.record, result, { orderRequested: false });
+      insertAutomatic(run);
+    } catch {
+      // The first reply already used the visible message and its attachment type.
+    } finally {
+      controller.abort();
+      if (readingMedia === waiting) {
+        readingMedia = null;
+        if (run.current()) render();
       }
     }
-    const complete = history.ranges.some(({ ids, start, end }) => start && end && ids.has(history.latest));
-    const messages = orderedHistory(history.messages);
-    onProgress({ count: messages.length });
-    return { messages, complete };
   }
 
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
-    if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
+    if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || running || !isActive()) return;
     const observed = rememberHistory();
-    if (!observed) return;
-    const { history, atEnd } = observed;
-    const marker = atEnd ? history.buyer : null;
-    if (pausedRead) {
-      if (!marker) return;
-      if (!pausedRead.marker) {
-        pausedRead.marker = marker;
-        return;
-      }
-      if (!newerMarker(marker, pausedRead.marker)) return;
-      pausedRead = null;
-    }
-    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
+    if (!observed?.atEnd) return;
+    const { history } = observed;
+    const marker = history.buyer;
     const prior = state.suggestion || history.suggestion;
     if (!state.suggestion && prior) {
       state.suggestion = prior;
       render();
     }
-    const first = !peer && !history.messages.size && adapter.isEmptyDirect(frame);
-    const initialRemote = peer && !history.remoteTried;
-    if (first ? prior?.first : !initialRemote &&
-        (!marker || !newerMarker(marker, history.cursor) || marker === history.failed)) return;
+    const first = !history.messages.size && adapter.isEmptyDirect(frame);
+    if (first ? prior?.first : !newerMarker(marker, history.cursor) || marker === history.failed) {
+      void preloadHistory(frame, history);
+      return;
+    }
+    const { messages, complete } = availableHistory(history);
+    const buyer = history.messages.get(marker);
+    const input = conversationInput(messages, complete);
+    if (!first && !input.messages.length) return;
+    const record = { marker, first, phase: 'model', count: input.messages.length,
+      complete: input.complete, question: questionPreview(buyer?.text) };
     const controller = new AbortController();
-    const record = { marker, first, phase: 'reading', count: 0, question: questionPreview(history.messages.get(marker)?.text) };
-    const run = { org, controller, history, current: () => running === run && !controller.signal.aborted && isActive() &&
-      stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision };
+    const run = { org, frame, record, controller, current: () => !controller.signal.aborted &&
+      state.suggestion === record && history.buyer === marker && currentContext(epoch, frame, knowledge) };
     state.suggestion = record;
     state.message = '';
+    state.error = '';
     running = run;
     render();
     try {
-      if (!(await rpc({ kind: 'active', href: location.href }))?.data || !run.current()) return;
-      run.chat = await adapter.chatHash(frame.key);
+      const remaining = Math.ceil(first ? replyBudget : history.observedAt + replyBudget - performance.now());
+      if (remaining <= 0) throw new DOMException('Срок сверки истёк.', 'TimeoutError');
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(remaining)]);
+      run.chat = await until(signal, () => history.chat ??= adapter.chatHash(frame.key));
       if (!run.current()) return;
-      async function proposeOutreach() {
-        Object.assign(record, { phase: 'model', first: true });
-        render();
-        const result = await api('/api/outreach', { org, chat: run.chat, includeEvidence: true });
-        if (!run.current() || !adapter.isEmptyDirect(frame)) return;
-        Object.assign(record, result, { phase: 'ready' });
-        history.suggestion = record;
-      }
-      if (first) {
-        await proposeOutreach();
-      } else {
-        const latestMedia = state.session.assistant && adapter.attachment(frame);
-        const mediaId = latestMedia && latestMedia.closest('[data-message-id]')?.dataset.messageId;
-        const attachment = mediaId === marker ? globalThis.watsonAttachments.fromChat(latestMedia).catch(() => null) : null;
-        const onProgress = ({ count }) => {
-          if (run.current() && count !== record.count) {
-            record.count = count;
-            render();
-          }
-        };
-        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, peer, onProgress);
-        if (!run.current()) return;
-        if (interrupted) {
-          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || history.buyer };
-          return;
-        }
-        if (!messages.length) {
-          if (peer && !prior?.first && adapter.isEmptyDirect(frame)) await proposeOutreach();
-          return;
-        }
-        const buyer = messages.findLast(({ role }) => role === 'buyer');
-        if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
-        const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
-        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id,
-          question: questionPreview(buyer.text) });
-        render();
-        let contextMessages = messages;
-        if (attachment && buyer.id === mediaId) {
-          const captured = await attachment;
-          if (!run.current() || superseded()) return;
-          if (captured) {
-            const parsed = await api('/api/attachment', { org, chat: run.chat, attachment: captured }).catch(() => null);
-            if (parsed?.text || parsed?.summary) {
-              contextMessages = messages.map((message) => message.id === buyer.id
-                ? { ...message, text: [message.text, parsed.text || parsed.summary].filter(Boolean).join('\n') } : message);
-            }
-          }
-        }
-        if (!run.current() || superseded()) return;
-        const result = await conversation(run, contextMessages, complete);
-        if (!run.current() || superseded() || !result) return;
-        Object.assign(record, result, { phase: 'ready' });
-        Object.assign(history, { cursor: buyer.id, failed: null, suggestion: record });
-        render();
-        if (result.orderRequested) await prepareOrder(run, contextMessages);
-        if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
-          state.message = adapter.insert(frame, draftText()) || 'Ответ готов в поле ввода.';
-        }
-      }
+      const result = await until(signal, () => first
+        ? api('/api/outreach', { org, chat: run.chat, includeEvidence: true, latency: 'fast' })
+        : conversation(run, input));
+      signal.throwIfAborted();
+      if (!run.current() || (first && !adapter.isEmptyDirect(frame))) return;
+      Object.assign(record, result, { phase: 'ready' });
+      Object.assign(history, { cursor: marker, failed: null, suggestion: record });
       announce(record.draft ? 'Ответ готов' : 'Сверка завершена');
     } catch (error) {
       if (run.current() && error.name !== 'AbortError') {
@@ -737,22 +776,29 @@
           state.knowledge = null;
           lastSync = 0;
         } else {
-          if (record.phase !== 'ready') {
-            if (record.marker) history.failed = record.marker;
-            else if (peer) history.remoteTried = true;
-            record.phase = 'failed';
-          }
-          state.error = error.message;
+          history.failed = marker;
+          record.phase = 'failed';
+          state.error = error.name === 'TimeoutError' || error.code === 'reply_timeout'
+            ? 'Сверка не завершилась вовремя.' : error.message;
         }
       }
     } finally {
       if (running === run) {
         running = null;
-        if (state.suggestion === record && ['reading', 'model'].includes(record.phase)) state.suggestion = prior || null;
+        if (state.suggestion === record && record.phase === 'model') state.suggestion = prior || null;
         render();
-        if (record.marker && newerMarker(history.buyer, record.marker)) planRead();
       }
     }
+    if (record.phase === 'ready' && run.current()) {
+      if (record.orderRequested) void completeOrder(run, messages);
+      else if (buyer?.media && !buyer.text) void enrichMedia(run, messages, buyer, complete);
+      else {
+        insertAutomatic(run);
+        render();
+      }
+    }
+    if (run.current()) void preloadHistory(frame, history);
+    else if (history.buyer !== marker) planRead();
   }
 
   async function probeChat() {
@@ -799,7 +845,6 @@
     panel.hidden = !open;
     panel.inert = !open;
     if (open) {
-      pausedRead = null;
       updateFrame();
       render();
       if (focus) get('close').focus({ preventScroll: true });
@@ -809,6 +854,9 @@
       const key = adapter.routeKey();
       if (key) dismissed.add(key);
       running?.controller.abort();
+      cancelBackground();
+      clearTimeout(pendingRead);
+      pendingRead = undefined;
       watch(null);
       get('open').focus({ preventScroll: true });
     }
@@ -961,7 +1009,10 @@
     if (state.opened) { updateFrame(); void sync(true); }
     else void probeChat();
   });
-  window.addEventListener('pagehide', () => running?.controller.abort());
+  window.addEventListener('pagehide', () => {
+    running?.controller.abort();
+    cancelBackground();
+  });
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     safeTheme();

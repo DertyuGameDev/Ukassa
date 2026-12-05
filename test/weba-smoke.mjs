@@ -95,6 +95,10 @@ try {
   const incoming = { id: 29, role: 'buyer', text: 'Будут ли занятия по воскресеньям?' };
   const newBuyer = { id: 30, role: 'buyer', text: 'Как проходит консультация?' };
   const lastBuyer = { id: 31, role: 'buyer', text: 'Можно уточнить время занятия?' };
+  const slowBuyer = { id: 32, role: 'buyer', text: 'Отложенный запрос покупателя' };
+  const newestBuyer = { id: 33, role: 'buyer', text: 'Подскажите, проходят ли занятия по будням?' };
+  const timeoutBuyer = { id: 34, role: 'buyer', text: 'Запрос с задержкой' };
+  const mediaBuyer = { id: 35, role: 'buyer', text: '', media: 'photo' };
   async function setWindow(messages, atEnd) {
     return list.evaluate((element, { messages, atEnd }) => {
       element.style.height = '180px';
@@ -111,7 +115,8 @@ try {
         paragraph.className = 'text-content';
         paragraph.textContent = text;
         row.append(paragraph);
-        if (media === 'photo') row.insertAdjacentHTML('beforeend', '<img class="full-media" width="1" height="1" alt="">');
+        if (media === 'photo') row.insertAdjacentHTML('beforeend', '<img class="full-media" width="1" height="1" alt="" ' +
+          'src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPZ0AAAAASUVORK5CYII=">');
         container.append(row);
       }
       if (atEnd) container.insertAdjacentHTML('beforeend', '<div class="list-bottom-marker"></div>');
@@ -135,11 +140,46 @@ try {
 
   const requests = [];
   const pages = [];
-  let provider = 'unavailable';
+  const orders = [];
+  const firstPreload = Promise.withResolvers();
+  const releasePreload = Promise.withResolvers();
+  const firstReply = Promise.withResolvers();
+  const releaseStaleReply = Promise.withResolvers();
+  const releaseTimeoutReply = Promise.withResolvers();
+  const attachmentStarted = Promise.withResolvers();
+  const releaseAttachment = Promise.withResolvers();
+  async function observed(promise, route) {
+    let timer;
+    try {
+      await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Expected request to ' + route)), 7500);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  const latestText = (body) => body.messages.findLast(({ role }) => role === 'buyer')?.text;
+  let provider = 'blocked';
   context.on('request', (request) => {
-    if (request.url() !== origin + '/api/v1/conversation') return;
-    const body = request.postDataJSON();
-    if (body?.phase === 'reply') requests.push(body);
+    if (request.url() === origin + '/api/v1/conversation') requests.push(request.postDataJSON());
+    if (request.url() === origin + '/api/v1/analyze') orders.push(request.postDataJSON());
+  });
+  await context.route(origin + '/api/v1/conversation', async (route) => {
+    const text = latestText(route.request().postDataJSON());
+    if (text === slowBuyer.text || text === timeoutBuyer.text) {
+      if (text === slowBuyer.text) firstReply.resolve();
+      await (text === slowBuyer.text ? releaseStaleReply.promise : releaseTimeoutReply.promise);
+      await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Просроченная ссылка', orderRequested: true } }).catch(() => {});
+      return;
+    }
+    if (text === 'Подпись, прочитанная из изображения') {
+      await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Ответ после чтения изображения', orderRequested: true } });
+      return;
+    }
+    await route.continue();
+  });
+  await context.route(origin + '/api/v1/attachment', async (route) => {
+    attachmentStarted.resolve();
+    await releaseAttachment.promise;
+    await route.fulfill({ json: { text: 'Подпись, прочитанная из изображения', summary: '' } });
   });
   await context.route(origin + '/api/v1/context', async (route) => {
     const response = await route.fetch();
@@ -148,10 +188,14 @@ try {
   await context.route(origin + '/api/v1/telegram/history', async (route) => {
     const { beforeId } = route.request().postDataJSON();
     pages.push(beforeId ?? null);
-    if (provider === 'unavailable') {
+    if (provider === 'blocked') {
+      firstPreload.resolve();
+      await releasePreload.promise;
+      await route.fulfill({ json: { messages: standard, nextBeforeId: 20 } }).catch(() => {});
+    } else if (provider === 'unavailable') {
       await route.fulfill({ status: 503, json: { code: 'telegram_unavailable' } });
     } else if (provider === 'initial') {
-      await route.fulfill({ json: beforeId ? { messages: older, nextBeforeId: null }
+      await route.fulfill({ json: beforeId ? { messages: [...older, { id: 3, role: 'staff', text: 'Ранний факт Bratan' }], nextBeforeId: null }
         : { messages: [...standard, outgoing, incoming, newBuyer], nextBeforeId: 20 } });
     } else {
       await route.fulfill({ json: { messages: [newBuyer, lastBuyer], nextBeforeId: 30 } });
@@ -168,12 +212,16 @@ try {
   const panel = page.getByRole('complementary', { name: 'Watson.ai', exact: true });
   const status = (text) => panel.locator('#conversation-status').filter({ hasText: text }).waitFor();
   await status('Доступная часть · 8');
+  await observed(firstPreload.promise, 'telegram/history');
   assert.equal(await list.evaluate((element) => element.scrollTop), initialPosition);
   assert.deepEqual(pages, [null]);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].complete, false);
+  assert.equal(requests[0].latency, 'fast');
 
   const oldPosition = await setWindow([...older, ...standard.slice(0, 3)], false);
+  provider = 'unavailable';
+  releasePreload.resolve();
   await page.waitForTimeout(900);
   assert.equal(await list.evaluate((element) => element.scrollTop), oldPosition);
   await setWindow([...standard, outgoing], true);
@@ -190,17 +238,69 @@ try {
   assert.equal(requests.length, 2);
 
   provider = 'initial';
+  const backfillPage = context.waitForEvent('requestfinished', { predicate: (request) =>
+    request.url() === origin + '/api/v1/telegram/history' && request.postDataJSON().beforeId === 20 });
   await setWindow([...standard, outgoing, incoming, newBuyer], true);
   await status('Прочитано · 13');
+  await backfillPage;
   assert.deepEqual(pages, [null, null, null, 20]);
   provider = 'incremental';
-  await setWindow([...standard, outgoing, incoming, newBuyer, lastBuyer], true);
-  await status('Прочитано · 14');
+  const recent = [...standard, outgoing, incoming, newBuyer, lastBuyer];
+  const incrementalPage = context.waitForEvent('requestfinished', { predicate: (request) =>
+    request.url() === origin + '/api/v1/telegram/history' });
+  await setWindow(recent, true);
+  await status('Прочитано · 15');
+  await incrementalPage;
   assert.deepEqual(pages, [null, null, null, 20, null]);
   assert.equal(requests.length, 4);
+  assert.equal(requests[3].messages.filter(({ text }) => text === 'Ранний факт Bratan').length, 1);
+
+  const choice = 'Выбираю «Стандарт» для ребёнка.';
+  const anchors = Array.from({ length: 110 }, (_, index) => index === 45
+    ? { id: index + 4, role: 'buyer', text: choice }
+    : { id: index + 4, role: 'staff', text: 'Контекст ' + index });
+  const history = [older[0], ...anchors, ...recent.map((row) => ({ ...row, id: row.id + 120 }))];
+  const pending = { ...slowBuyer, id: slowBuyer.id + 120 };
+  const latest = { ...newestBuyer, id: newestBuyer.id + 120 };
+  const overdue = { ...timeoutBuyer, id: timeoutBuyer.id + 120 };
+  const photo = { ...mediaBuyer, id: mediaBuyer.id + 120 };
+  provider = 'unavailable';
+  await setWindow([...history, pending], true);
+  await observed(firstReply.promise, 'conversation');
+  const started = performance.now();
+  await setWindow([...history, pending, latest], true);
+  await status('Доступная часть · 100');
+  const fastReplyMs = Math.round(performance.now() - started);
+  assert(fastReplyMs < 3000, 'A newer reply must not wait for an earlier request');
+  const latestInput = requests.find((request) => latestText(request) === newestBuyer.text);
+  assert.equal(latestInput.messages.length, 100);
+  assert.equal(latestInput.messages[0].text, older[0].text);
+  assert.equal(latestInput.messages.at(-1).text, newestBuyer.text);
+  assert(latestInput.messages.some(({ text }) => text === choice));
+  assert.equal(latestInput.complete, false);
+  releaseStaleReply.resolve();
+  await page.waitForTimeout(200);
+  assert.doesNotMatch(await panel.locator('#suggestion-draft').textContent(), /Просроченная ссылка/u);
+
+  const deadlineStarted = performance.now();
+  await setWindow([...history, pending, latest, overdue], true);
+  await status('Сверка недоступна');
+  const deadlineMs = Math.round(performance.now() - deadlineStarted);
+  assert(deadlineMs < 3000, 'A timed-out request must finish the visible wait within three seconds');
+  assert.equal(await panel.locator('#suggestion-draft').isVisible(), false);
+  releaseTimeoutReply.resolve();
+
+  await setWindow([...history, pending, latest, overdue, photo], true);
+  await observed(attachmentStarted.promise, 'attachment');
+  assert.equal(requests.filter((request) => latestText(request) === '[Фото]').length, 1);
+  releaseAttachment.resolve();
+  await panel.getByRole('button', { name: /Ответ после чтения изображения/u }).waitFor();
+  assert(requests.every(({ latency, phase, summaries }) => latency === 'fast' && phase === 'reply' && !summaries.length));
+  assert.deepEqual(orders, []);
   assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
   console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
-    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true }));
+    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true,
+    fastReplyMs, deadlineMs, staleReplyIgnored: true, mediaRefinement: true }));
 } finally {
   await preview.close();
 }

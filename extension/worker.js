@@ -61,6 +61,9 @@ async function api(path, body, suppliedKey) {
   if (!apiRoutes.has(path)) return { code: 'route', message: 'Операция недоступна.' };
   const key = suppliedKey || (await credentials()).key;
   if (!key) return { code: 'access_key', message: 'Войдите через настройки расширения.' };
+  const fastDraft = body?.latency === 'fast' && (path === '/api/conversation' || path === '/api/outreach');
+  const normalTimeout = chatModels.has(path) || ['/api/knowledge/guide', '/api/knowledge/index',
+    '/api/knowledge/file'].includes(path) ? 100_000 : 35_000;
   try {
     const get = path === '/api/session';
     const replayable = path === '/api/analyze' || path === '/api/confirm';
@@ -70,13 +73,15 @@ async function api(path, body, suppliedKey) {
       cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { authorization: 'Bearer ' + key, ...(!get && { 'content-type': 'application/json' }),
         ...(replayable && { 'Idempotency-Key': autoKey || crypto.randomUUID() }) },
-      signal: AbortSignal.timeout(chatModels.has(path) || ['/api/knowledge/guide', '/api/knowledge/index',
-        '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
+      signal: AbortSignal.timeout(fastDraft ? 2700 : normalTimeout),
       ...(!get && { body: JSON.stringify(body) })
     });
     const data = await response.json();
     return response.ok ? { data } : { code: data.code || 'error', message: data.message || 'Операция не завершилась.' };
-  } catch { return offline(); }
+  } catch (error) {
+    if (fastDraft && error.name === 'TimeoutError') return { code: 'reply_timeout', message: 'Стенд не успел вернуть черновик.' };
+    return offline();
+  }
 }
 
 async function sessionChanged() {
