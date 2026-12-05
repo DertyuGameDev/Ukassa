@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { assistantTask, extractDocumentText } from './assistant.mjs';
+import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { AppError } from './errors.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
@@ -18,6 +18,7 @@ export const knowledgeRoutes = {
     offset: z.number().int().min(0).max(KB_MAX_FILE),
     data: z.string().max(Math.ceil(KB_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }),
   '/api/knowledge/settings': z.strictObject({ org, autoDraft: z.boolean(), autoPay: z.boolean() }),
+  '/api/knowledge/index': z.strictObject({ org, id:z.uuid(), attachment:attachmentInput }),
   '/api/knowledge/guide': z.strictObject({ org })
 };
 
@@ -138,5 +139,16 @@ export class Knowledge {
     const { guide } = await assistantTask(this.settings.model, 'knowledge', sources);
     this.store.run('UPDATE knowledge_shops SET guide = ? WHERE shop_ref = ? AND org = ?', guide, org.storeRef, org.id);
     return this.details(org);
+  }
+
+  async index(org, { id, attachment }) {
+    this.requireShop(org);
+    const file = this.store.get('SELECT received,size FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
+    if (!file || file.received !== file.size) throw new AppError(404, 'file_missing', 'Сначала загрузите файл в эту базу.');
+    const parsed = await assistantTask(this.settings.model, 'attachment', attachment);
+    const excerpt = parsed.text || parsed.summary;
+    if (excerpt) this.store.run('UPDATE knowledge_files SET excerpt = ?, updated = ? WHERE shop_ref = ? AND id = ?',
+      excerpt, Date.now(), org.storeRef, id);
+    return { indexed: !!excerpt };
   }
 }

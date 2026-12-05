@@ -695,9 +695,13 @@
   window.addEventListener('hashchange', () => { if (state.opened) { updateFrame(); void sync(true); } });
   window.addEventListener('pagehide', () => adapter.dock(false, 0));
   setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
     syncTheme();
     if (autoOpen && adapter.current()) toggle(true, false);
-    if (state.opened) void sync();
+    if (state.opened) {
+      void processIncoming();
+      void sync();
+    }
   }, 750);
   render();
 })();

@@ -261,7 +261,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
-    const bodyLimit = path === '/api/attachment' ? attachmentBodyLimit
+    const bodyLimit = ['/api/attachment', '/api/knowledge/index'].includes(path) ? attachmentBodyLimit
       : path === '/api/recommendations' ? historyBodyLimit : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
@@ -275,6 +275,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
         return json(res, await knowledge.upload(org, input));
       }
       if (path === '/api/knowledge/settings') return json(res, knowledge.update(org, input));
+      if (path === '/api/knowledge/index') {
+        limit('knowledge-index:' + actor.id, 12);
+        return json(res, await knowledge.index(org, input));
+      }
       if (path === '/api/knowledge/guide') {
         limit('knowledge-guide:' + actor.id, 4);
         return json(res, await knowledge.compile(org));

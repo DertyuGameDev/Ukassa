@@ -3,7 +3,7 @@ importScripts('runtime-config.js');
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
   '/api/attachment', '/api/recommendations', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
-  '/api/knowledge/settings', '/api/knowledge/guide']);
+  '/api/knowledge/settings', '/api/knowledge/index', '/api/knowledge/guide']);
 const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link',
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
 let celebrationQueue = Promise.resolve();
@@ -38,7 +38,8 @@ async function api(path, body, suppliedKey) {
       cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { authorization: 'Bearer ' + key, ...(!get && { 'content-type': 'application/json' }),
         ...(replayable && { 'Idempotency-Key': autoKey || crypto.randomUUID() }) },
-      signal: AbortSignal.timeout(['/api/analyze', '/api/attachment', '/api/recommendations', '/api/knowledge/guide', '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
+      signal: AbortSignal.timeout(['/api/analyze', '/api/attachment', '/api/recommendations', '/api/knowledge/guide',
+        '/api/knowledge/index', '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
       ...(!get && { body: JSON.stringify(body) })
     });
     const data = await response.json();

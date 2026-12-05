@@ -70,7 +70,7 @@ export function createHostedHandler(settings, state) {
       const header = request.headers.authorization || '';
       const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
       const authorized = tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
-      const bodyLimit = authorized && path.endsWith('/attachment') ? attachmentBodyLimit
+      const bodyLimit = authorized && (path.endsWith('/attachment') || path.endsWith('/knowledge/index')) ? attachmentBodyLimit
         : authorized && path.endsWith('/recommendations') ? historyBodyLimit
         : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES : undefined;
       const raw = await requestBody(request, bodyLimit);

@@ -6,6 +6,7 @@ let includeKnowledge = false;
 el('server').textContent = (OT_CONFIG.remote ? 'HTTPS-стенд · ' : 'Локальное приложение · ') + new URL(OT_CONFIG.origin).host;
 el('access-file-label').hidden = !OT_CONFIG.remote;
 const scope = document.body;
+scope.dataset.scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 
 function applyTheme(theme) {
   if (!theme) return;
@@ -195,6 +196,11 @@ el('upload-facts').addEventListener('submit', (event) => {
         });
         if (saved.received <= offset) throw new Error('Сервер не подтвердил часть файла.');
         offset = saved.received;
+      }
+      if (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name)) {
+        el('knowledge-status').textContent = 'Распознаём ' + file.name + '…';
+        const attachment = await globalThis.watsonAttachments.prepare(file).catch(() => null);
+        if (attachment) await knowledge('/index', { id:meta.id, attachment }, org).catch(() => {});
       }
     }
     el('facts-files').value = '';

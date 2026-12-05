@@ -76,6 +76,47 @@
     }
   }
 
+  async function stickerFrames(file) {
+    if (file.size > 200_000) return [];
+    const unpacked = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    const parts = [];
+    let length = 0;
+    try {
+      for (;;) {
+        const { value, done } = await unpacked.read();
+        if (done) break;
+        length += value.length;
+        if (length > 750_000) return [];
+        parts.push(value);
+      }
+    } finally { await unpacked.cancel().catch(() => {}); }
+    const data = JSON.parse(await new Blob(parts).text());
+    if (![data.w, data.h].every((n) => Number.isInteger(n) && n >= 1 && n <= 1024) ||
+        !Array.isArray(data.layers) || (data.assets ?? []).some((asset) => asset.p || asset.u) || data.fonts?.list?.some((font) => font.fPath)) {
+      return [];
+    }
+    const { default: lottie } = await import(chrome.runtime.getURL('sticker-renderer.js'));
+    const canvas = document.createElement('canvas');
+    canvas.width = data.w;
+    canvas.height = data.h;
+    const animation = lottie.loadAnimation({ animationData:data, renderer:'canvas', autoplay:false, loop:false,
+      rendererSettings:{ context:canvas.getContext('2d'), clearCanvas:true } });
+    try {
+      if (!animation.isLoaded) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Cannot render sticker')), 3500);
+          animation.addEventListener('DOMLoaded', () => { clearTimeout(timer); resolve(); });
+        });
+      }
+      const images = [];
+      for (const fraction of [.15, .55, .85]) {
+        animation.goToAndStop(Math.max(0, Math.round((animation.totalFrames - 1) * fraction)), true);
+        images.push(await jpeg(canvas, canvas.width, canvas.height));
+      }
+      return images;
+    } finally { animation.destroy(); }
+  }
+
   async function prepare(file) {
     const suffix = file.name?.split('.').at(-1)?.toLowerCase();
     if (textTypes.has(suffix) || file.type.startsWith('text/')) {
@@ -83,6 +124,10 @@
       return text && !text.includes('\0') ? { type: 'text', text } : null;
     }
     if (documents.has(suffix) && file.size <= 900_000) return { type: 'document', format: suffix, data: await base64(file) };
+    if (suffix === 'tgs') {
+      const images = await stickerFrames(file);
+      return images.length ? { type: 'visual', images } : null;
+    }
     if (file.type.startsWith('video/') || videoTypes.has(suffix)) return { type: 'visual', images: await videoFrames(file) };
     if (file.size <= 30_000_000 && file.type !== 'image/svg+xml' && (file.type.startsWith('image/') || imageTypes.has(suffix))) {
       const bitmap = await createImageBitmap(file);
