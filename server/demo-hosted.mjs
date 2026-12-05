@@ -90,7 +90,7 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
   }
 
   return async (request, response) => {
-    const path = requestedUrl(request).split('?')[0];
+    const path = requestedUrl(request).split('?')[0].replace(/^\/api\/v1\//, '/api/');
     const entryMethod = entryMethods.get(path);
     const checkout = enabled && checkoutPath.exec(path);
     const source = enabled && path === checkoutCss && request.method === 'GET' && URL.parse(request.headers.referer || '');
