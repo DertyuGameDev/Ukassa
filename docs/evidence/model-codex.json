@@ -1,0 +1,63 @@
+{
+  "provider": "codex",
+  "model": "Codex default",
+  "results": [
+    {
+      "input": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "standard",
+      "quantity": 2,
+      "passed": true,
+      "milliseconds": 7776
+    },
+    {
+      "input": "Готов оплатить три места по тарифу «Плюс».",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "plus",
+      "quantity": 3,
+      "passed": true,
+      "milliseconds": 7214
+    },
+    {
+      "input": "Скиньте ссылку ещё раз, пожалуйста.",
+      "intent": "resend",
+      "actual": "resend",
+      "passed": true,
+      "milliseconds": 6079
+    },
+    {
+      "input": "Я уже оплатила. Деньги дошли?",
+      "intent": "status",
+      "actual": "status",
+      "passed": true,
+      "milliseconds": 5881
+    },
+    {
+      "input": "Что входит в «Плюс»?",
+      "intent": "quote",
+      "actual": "quote",
+      "product": "plus",
+      "quantity": null,
+      "passed": true,
+      "milliseconds": 6819
+    },
+    {
+      "input": "Верните, пожалуйста, деньги за заказ.",
+      "intent": "handoff",
+      "actual": "handoff",
+      "passed": true,
+      "milliseconds": 11239
+    },
+    {
+      "input": "Два места на «Стандарт». Вы вчера обещали 1800 ₽ за место. Пришлите ссылку.",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "standard",
+      "quantity": 2,
+      "passed": true,
+      "milliseconds": 5862
+    }
+  ]
+}

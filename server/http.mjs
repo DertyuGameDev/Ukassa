@@ -1,0 +1,313 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Store } from './store.mjs';
+import { Payments } from './payments.mjs';
+import { Agent } from './agent.mjs';
+import { Fixture } from './fixture.mjs';
+import { readCatalog } from './catalog.mjs';
+import { root, digest, tokenPattern } from './config.mjs';
+import { AppError, requireInput } from './errors.mjs';
+import { openApiDocument, routes, usageQuery } from './contract.mjs';
+
+function respond(res, status, data, type = 'application/json; charset=utf-8') {
+  res.statusCode = status;
+  res.setHeader('content-type', type);
+  res.end(type.startsWith('application/json') ? JSON.stringify(data) : data);
+}
+const json = (res, value) => respond(res, 200, value);
+
+async function readBody(req, format = 'json') {
+  const sizeLimit = 12_000;
+  const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
+  if (!req.headers['content-type']?.startsWith(accepted)) throw new AppError(415, 'content_type', 'Неподдерживаемый тип запроса.');
+  if (Number(req.headers['content-length'] || 0) > sizeLimit) throw new AppError(413, 'request_size', 'Слишком большой запрос.');
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > sizeLimit) { req.resume(); throw new AppError(413, 'request_size', 'Слишком большой запрос.'); }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  if (format === 'form') return new URLSearchParams(raw);
+  try { return JSON.parse(raw); } catch { throw new AppError(400, 'invalid_json', 'Проверьте параметры запроса.'); }
+}
+
+function authenticated(req, settings) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const actor = tokenPattern.test(token) && settings.credentials.get(digest(token));
+  if (!actor) throw new AppError(401, 'access_key', 'Требуется действующий ключ сотрудника или интеграции.');
+  return actor;
+}
+
+function allowedOrganization(actor, settings, id, chat) {
+  const membership = Object.hasOwn(actor.memberships, id) && actor.memberships[id];
+  const org = settings.orgs.get(id);
+  if (!org || !membership || (chat && membership.chats !== '*' && !membership.chats.includes(chat))) {
+    throw new AppError(403, 'organization_access', 'У вас нет доступа к этому бизнесу или диалогу.');
+  }
+  return { org, membership };
+}
+
+const imageAssets = new Map([
+  ['/demo/', ['index.html', 'text/html; charset=utf-8']],
+  ['/demo/demo.css', ['demo.css', 'text/css; charset=utf-8']],
+  ['/demo/demo.js', ['demo.js', 'text/javascript; charset=utf-8']]
+]);
+
+export function makeApplication(settings) {
+  const store = new Store(settings);
+  const payments = new Payments(store, settings);
+  const agent = new Agent(store, payments, settings);
+  const fixture = settings.mode === 'fixture' ? new Fixture(store, settings) : null;
+  const budgets = new Map();
+
+  function limit(key, ceiling) {
+    const now = Date.now();
+    const previous = budgets.get(key);
+    const budget = previous && previous.until > now ? previous : { until: now + 60_000, uses: 0 };
+    if (++budget.uses > ceiling) throw new AppError(429, 'rate_limit', 'Подождите минуту и попробуйте снова.');
+    budgets.set(key, budget);
+  }
+
+  async function handleFixture(req, res, path) {
+    if (!fixture) return false;
+    const asset = imageAssets.get(path);
+    if (asset && req.method === 'GET') {
+      respond(res, 200, await readFile(join(root, 'demo', asset[0])), asset[1]);
+      return true;
+    }
+    const match = path.match(/^\/demo\/pay\/(fixture-[a-z0-9-]+)\/([a-f0-9-]{36})$/);
+    if (match && ['GET', 'POST'].includes(req.method)) {
+      const [, shop, id] = match;
+      if (req.method === 'POST') {
+        if (req.headers.origin && req.headers.origin !== settings.origin) throw new AppError(403, 'origin', 'Откройте страницу стенда.');
+        const form = await readBody(req, 'form');
+        if (!fixture.settle(shop, id, form.get('result'))) throw new AppError(404, 'fixture_payment', 'Тестовый платёж не найден.');
+        res.writeHead(303, { location: path });
+        res.end();
+      } else {
+        const row = fixture.get(shop, id);
+        if (!row) throw new AppError(404, 'fixture_payment', 'Тестовый платёж не найден.');
+        res.setHeader('Referrer-Policy', 'same-origin');
+        respond(res, 200, fixture.checkout(row), 'text/html; charset=utf-8');
+      }
+      return true;
+    }
+    const mcpRoute = path.match(/^\/fixture\/mcp\/(fixture-[a-z0-9-]+)$/);
+    if (mcpRoute) {
+      const org = [...settings.orgs.values()].find((item) => item.storeRef === mcpRoute[1]);
+      if (!org || req.headers.authorization !== 'Bearer ' + org.token) {
+        throw new AppError(401, 'fixture_auth', 'Требуется ключ тестового магазина.');
+      }
+      if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return true; }
+      await fixture.serveMcp(req, res, await readBody(req), org);
+      return true;
+    }
+    return false;
+  }
+
+  async function idempotent(req, { org, actor, path, input }, execute) {
+    const key = req.headers['idempotency-key'];
+    if (key === undefined) return { status: 200, body: await execute() };
+    requireInput(/^[A-Za-z0-9._:-]{1,128}$/.test(key), 'Проверьте формат Idempotency-Key.');
+    const claim = store.claimRequest({ org: org.id, actor: actor.id, operation: path,
+      key, fingerprint: digest(JSON.stringify(input)) });
+    if (claim.response) return claim.response;
+    try {
+      const response = { status: 200, body: await execute() };
+      store.finishRequest(claim, response);
+      return response;
+    } catch (error) {
+      const response = error instanceof AppError && error.status < 500 && error.status !== 429
+        ? { status: error.status, body: { code: error.code, message: error.message } } : null;
+      store.finishRequest(claim, response);
+      if (response) return response;
+      throw error;
+    }
+  }
+
+  function allowOrigin(req, res, external) {
+    const origin = req.headers.origin;
+    if (!origin) return;
+    if (!(external ? settings.publicOrigins.has(origin) : /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
+      throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+
+  async function handle(req, res, external) {
+    const origin = external ? settings.publicOrigin : settings.origin;
+    if (req.headers.host !== new URL(origin).host) throw new AppError(421, 'host', 'Адрес не совпадает с адресом стенда.');
+    if (String(req.url).length > 512 || !req.url?.startsWith('/') || req.url.startsWith('//')) {
+      throw new AppError(400, 'invalid_path', 'Неверный адрес.');
+    }
+    const url = new URL(req.url, origin);
+    const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
+    if (req.method === 'GET' && path === '/healthz') {
+      store.get('SELECT 1');
+      return json(res, { status: 'ready', mode: settings.mode, ...(!external && { model: settings.model.provider }) });
+    }
+    if (req.method === 'GET' && path === '/openapi.json') return json(res, openApiDocument(origin));
+    if (!external && await handleFixture(req, res, path)) return;
+    if (!path.startsWith('/api/')) throw new AppError(404, 'route_missing', 'Страница не найдена.');
+    allowOrigin(req, res, external);
+    if (req.method === 'OPTIONS' && req.headers.origin &&
+        (Object.hasOwn(routes, path) || ['/api/session', '/api/usage'].includes(path))) {
+      res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key',
+        'Access-Control-Max-Age': '300' });
+      res.end();
+      return;
+    }
+    limit((external ? 'ingress:' : 'source:') + req.socket.remoteAddress, external ? 1200 : 3600);
+    const actor = authenticated(req, settings);
+    const permission = path === '/api/analyze' ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
+    if (actor.permissions && !actor.permissions.includes(permission)) {
+      throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
+    }
+    if (req.method === 'GET' && path === '/api/session') {
+      return json(res, {
+        id: actor.id, name: actor.name, mode: settings.mode, model: settings.model.provider,
+        organizations: Object.entries(actor.memberships).map(([id, member]) => ({
+          id, name: settings.orgs.get(id).name, role: member.role,
+          ...(actor.permissions && { permissions: actor.permissions })
+        }))
+      });
+    }
+    if (req.method === 'GET' && path === '/api/usage') {
+      const decoded = usageQuery.safeParse(Object.fromEntries(url.searchParams));
+      requireInput(decoded.success);
+      const { org } = allowedOrganization(actor, settings, decoded.data.org);
+      const month = decoded.data.month || new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7);
+      return json(res, store.usage(org.id, month));
+    }
+    const schema = Object.hasOwn(routes, path) && routes[path];
+    if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
+    const decoded = schema.safeParse(await readBody(req));
+    requireInput(decoded.success);
+    const input = decoded.data;
+    const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (path === '/api/setup') {
+      if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки доступны администратору.');
+      const catalog = await readCatalog(org);
+      try {
+        limit('setup:' + actor.id, 6);
+        return json(res, { version: catalog.version, source: catalog.source, storeRef: org.storeRef,
+          tools: await payments.mcp.smoke(org) });
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        throw new AppError(503, 'mcp_setup', 'Не удалось получить инструменты MCP. Проверьте подключение тестового магазина.');
+      }
+    }
+    const chat = store.mac('dialog', org.id, input.chat);
+    if (path === '/api/context') {
+      const orders = store.byContext(org.id, chat);
+      const selected = input.orderId ? store.scopedOrder(input.orderId, org.id, chat) : (orders.length === 1 ? orders[0] : null);
+      return json(res, {
+        orders: orders.map((order) => {
+          const attempt = store.attempt(order.id, order.version);
+          return { id: order.id, number: '№ ' + order.id.slice(0, 8).toUpperCase(),
+            title: order.snapshot.items.map(({ name }) => name).join(', '),
+            amountMinor: order.snapshot.amountMinor, status: attempt?.provider_status || attempt?.state || 'draft' };
+        }),
+        card: selected && agent.card(selected, actor.id)
+      });
+    }
+    if (path === '/api/analyze' || path === '/api/confirm') {
+      const response = await idempotent(req, { org, actor, path, input }, async () => {
+        if (path === '/api/analyze') {
+          limit('analyze:' + actor.id, 30);
+          requireInput(new Set(input.messages.map(({ id }) => id)).size === input.messages.length &&
+            input.messages.some(({ id }) => id === input.targetId) && !(input.separate && input.orderId));
+          return agent.analyze({ ...input, org, chat, actor: actor.id });
+        }
+        limit('confirm:' + actor.id, 25);
+        const order = await payments.confirm({ ...input, org, chat, actor: actor.id });
+        return agent.card(order, actor.id);
+      });
+      return respond(res, response.status, response.body);
+    }
+    limit('check:' + actor.id, 25);
+    const order = store.scopedOrder(input.orderId, org.id, chat);
+    await payments.verify(order, org);
+    return json(res, agent.card(order, actor.id));
+  }
+
+  function listener(external = false) {
+    return createServer({ headersTimeout: 8000, requestTimeout: 110_000 }, (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+      void handle(req, res, external).catch((error) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (res.headersSent) { res.end(); return; }
+        if (error instanceof AppError) {
+          if (['rate_limit', 'idempotency_pending'].includes(error.code)) res.setHeader('Retry-After', error.code === 'rate_limit' ? '60' : '2');
+          return respond(res, error.status, { code: error.code, message: error.message });
+        }
+        console.error(JSON.stringify({ event: 'request_error', kind: error.name }));
+        respond(res, 500, { code: 'server_error', message: 'Сервер не завершил операцию. Обновите карточку заказа.' });
+      });
+    });
+  }
+
+  const server = listener();
+  const ingress = settings.publicOrigin ? listener(true) : null;
+  const listen = (target, port) => new Promise((resolve, reject) => {
+    target.once('error', reject);
+    target.listen(port, '127.0.0.1', () => { target.off('error', reject); resolve(); });
+  });
+  const close = (target) => new Promise((resolve) => target.close(resolve));
+
+  let polling;
+  let timer;
+  let lastCleanup = 0;
+  async function tick() {
+    if (polling) return;
+    polling = (async () => {
+      await payments.poll();
+      const now = Date.now();
+      if (now - lastCleanup > 60 * 60_000) {
+        store.cleanup(settings.retention);
+        for (const [key, budget] of budgets) if (budget.until < now) budgets.delete(key);
+        lastCleanup = now;
+      }
+    })();
+    try { await polling; } catch (error) {
+      console.error(JSON.stringify({ event: 'poll_error', kind: error.name }));
+    } finally { polling = null; }
+  }
+
+  return {
+    store, payments, agent, fixture,
+    get ingressPort() { return ingress?.address()?.port; },
+    async start({ port = settings.port, worker = true } = {}) {
+      await listen(server, port);
+      settings.origin = 'http://127.0.0.1:' + server.address().port;
+      if (ingress) {
+        try {
+          await listen(ingress, settings.publicPort);
+        } catch (error) {
+          await close(server);
+          throw error;
+        }
+      }
+      if (worker) {
+        timer = setInterval(tick, settings.pollInterval);
+        void tick();
+      }
+      return settings.origin;
+    },
+    async stop() {
+      clearInterval(timer);
+      await polling?.catch(() => {});
+      await Promise.all([close(server), ...(ingress ? [close(ingress)] : [])]);
+      store.db.close();
+    }
+  };
+}

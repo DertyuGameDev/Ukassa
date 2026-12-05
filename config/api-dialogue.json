@@ -1,0 +1,9 @@
+{
+  "org": "kurs",
+  "channel": "crm",
+  "messages": [
+    { "id": "request-1", "text": "Берём «Стандарт» на двоих, пришлите ссылку." }
+  ],
+  "targetId": "request-1",
+  "amountMinor": 398000
+}

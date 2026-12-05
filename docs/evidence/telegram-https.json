@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-12-05T08:54:58.642Z",
+  "tab": "https://web.telegram.org/a/",
+  "dialogue": "synthetic DOM served to test browser",
+  "server": "https://6lterf-ip-67-159-11-226.tunnelmole.net",
+  "model": "Модель Ollama",
+  "mode": "mcp-fixture",
+  "keyboard": "passed",
+  "amountMinor": 398000,
+  "reusedCheckout": true,
+  "finalPaymentStatus": "succeeded",
+  "confetti": true
+}

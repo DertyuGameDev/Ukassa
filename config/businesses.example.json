@@ -1,0 +1,68 @@
+{
+  "organizations": [
+    {
+      "id": "kurs",
+      "name": "Линия курса",
+      "catalog": "catalog-kurs.json",
+      "storeRef": "TEST_SHOP_ID_A",
+      "environment": "test",
+      "tokenEnv": "YOOKASSA_MCP_TOKEN_A"
+    },
+    {
+      "id": "ateliye",
+      "name": "Керамика рядом",
+      "catalog": "catalog-ateliye.json",
+      "storeRef": "TEST_SHOP_ID_B",
+      "environment": "test",
+      "tokenEnv": "YOOKASSA_MCP_TOKEN_B"
+    }
+  ],
+  "staff": [
+    {
+      "id": "lead",
+      "name": "Администратор",
+      "tokenEnv": "OTMETKA_ADMIN_KEY",
+      "memberships": {
+        "kurs": {
+          "role": "admin",
+          "chats": "*"
+        }
+      }
+    },
+    {
+      "id": "manager-b",
+      "name": "Менеджер студии",
+      "tokenEnv": "OTMETKA_MANAGER_B_KEY",
+      "memberships": {
+        "ateliye": {
+          "role": "manager",
+          "chats": "*"
+        }
+      }
+    }
+  ],
+  "integrations": [
+    {
+      "id": "crm-kurs",
+      "name": "CRM курса",
+      "org": "kurs",
+      "tokenEnv": "OTMETKA_CRM_A_KEY",
+      "permissions": [
+        "read",
+        "analyze",
+        "confirm"
+      ]
+    },
+    {
+      "id": "crm-ateliye",
+      "name": "CRM студии",
+      "org": "ateliye",
+      "tokenEnv": "OTMETKA_CRM_B_KEY",
+      "permissions": [
+        "read",
+        "analyze",
+        "confirm"
+      ]
+    }
+  ]
+}

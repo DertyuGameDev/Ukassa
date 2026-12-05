@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e9eef8">
+  <title>Учебный чат · Отметка</title>
+  <link rel="stylesheet" href="/demo/demo.css">
+  <script src="/demo/demo.js" defer></script>
+</head>
+<body>
+  <div id="Main" class="workspace">
+    <aside class="cases" aria-label="Учебные переписки">
+      <header class="workspace-heading"><span class="demo-icon" aria-hidden="true">О</span><div><h1>Учебный чат</h1><p>Локальный MCP-стенд</p></div></header>
+      <nav aria-label="Диалоги">
+        <button data-chat="501"><span class="avatar blue" aria-hidden="true">МС</span><span><strong>Марина Соколова</strong><small>Покупка курса на двоих</small></span></button>
+        <button data-chat="502"><span class="avatar orange" aria-hidden="true">АИ</span><span><strong>Алексей Иванов</strong><small>Устаревшая цена</small></span></button>
+        <button data-chat="503"><span class="avatar green" aria-hidden="true">ОВ</span><span><strong>Ольга Волкова</strong><small>Подключение студии</small></span></button>
+      </nav>
+      <div class="workspace-tools">
+        <button id="theme" class="secondary" type="button" aria-pressed="false">Тёмная тема</button>
+        <button id="accent" class="secondary" type="button" aria-pressed="false">Другой акцент</button>
+        <details><summary>Доступ на стенд</summary><p>Ключ сотрудника из README вводится в настройках расширения.</p></details>
+      </div>
+    </aside>
+    <main id="MiddleColumn" class="conversation" aria-label="Текущая переписка">
+      <header class="MiddleHeader room-header"><div id="room-avatar" class="avatar blue" aria-hidden="true"></div><div><h2 class="title"></h2><p>Тестовая переписка</p></div></header>
+      <div id="chat-body" class="messages-layout">
+        <section class="MessageList" aria-label="Сообщения"></section>
+        <form id="composer" class="composer">
+          <div id="editable-message-text" role="textbox" aria-label="Поле ввода сообщения" aria-multiline="true" contenteditable="true"></div>
+          <button type="submit" class="send">Отправить</button>
+        </form>
+      </div>
+      <form class="next-message" id="buyer">
+        <label for="buyer-line">Учебные реплики</label>
+        <select id="buyer-line">
+          <option value="again">Скиньте ссылку ещё раз</option>
+          <option value="paid">Я уже оплатила</option>
+          <option value="quote">Что входит в «Плюс»?</option>
+          <option value="new">Оформите два места на «Плюс»</option>
+        </select>
+        <button type="submit" class="secondary">Добавить в чат</button>
+      </form>
+    </main>
+  </div>
+</body>
+</html>

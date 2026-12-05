@@ -1,0 +1,9 @@
+{
+  "version": "ateliye-2026-12-05-r1",
+  "updatedAt": "2026-12-05T07:05:00Z",
+  "source": "Прайс «Керамика рядом»",
+  "items": [
+    { "id": "standard", "name": "Стандарт", "aliases": ["стандартный", "базовый"], "unitMinor": 165000, "currency": "RUB", "available": true, "terms": "Одно место на групповом занятии, материалы включены." },
+    { "id": "plus", "name": "Плюс", "aliases": ["продвинутый", "с обжигом"], "unitMinor": 295000, "currency": "RUB", "available": true, "terms": "Одно место, материалы и дополнительный обжиг." }
+  ]
+}

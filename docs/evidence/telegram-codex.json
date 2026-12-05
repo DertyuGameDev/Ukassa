@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-12-05T08:54:54.365Z",
+  "tab": "https://web.telegram.org/a/",
+  "dialogue": "synthetic DOM served to test browser",
+  "server": "loopback",
+  "model": "Модель Codex",
+  "mode": "mcp-fixture",
+  "keyboard": "passed",
+  "amountMinor": 398000,
+  "reusedCheckout": true,
+  "finalPaymentStatus": "succeeded",
+  "confetti": true
+}

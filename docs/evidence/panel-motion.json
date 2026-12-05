@@ -1,0 +1,35 @@
+{
+  "checkedAt": "2026-12-05T08:53:32.276Z",
+  "environment": "Chromium with local synthetic chat",
+  "results": [
+    {
+      "reducedMotion": "no-preference",
+      "opening": {
+        "compositor": [
+          "opacity",
+          "transform"
+        ],
+        "dock": [
+          250
+        ],
+        "expanded": "true",
+        "before": 1440
+      },
+      "dockingAfterReversal": 1008,
+      "fits390px": true,
+      "escapeRestoresFocus": true
+    },
+    {
+      "reducedMotion": "reduce",
+      "opening": {
+        "compositor": [],
+        "dock": [],
+        "expanded": "true",
+        "before": 1440
+      },
+      "dockingAfterReversal": 1008,
+      "fits390px": true,
+      "escapeRestoresFocus": true
+    }
+  ]
+}

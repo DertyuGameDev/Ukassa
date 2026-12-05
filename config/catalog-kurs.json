@@ -1,0 +1,10 @@
+{
+  "version": "kurs-2026-12-05-r2",
+  "updatedAt": "2026-12-05T07:00:00Z",
+  "source": "Прайс «Линия курса»",
+  "items": [
+    { "id": "standard", "name": "Стандарт", "aliases": ["стандартный", "базовый"], "unitMinor": 199000, "currency": "RUB", "available": true, "terms": "Одно место на онлайн-курсе, запись доступна 30 дней." },
+    { "id": "plus", "name": "Плюс", "aliases": ["с обратной связью", "продвинутый"], "unitMinor": 349000, "currency": "RUB", "available": true, "terms": "Одно место, записи на 30 дней и проверка заданий." },
+    { "id": "mentor", "name": "С наставником", "aliases": ["наставник", "премиум"], "unitMinor": 590000, "currency": "RUB", "available": false, "terms": "Индивидуальные места на ближайший поток закончились." }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-12-05T08:57:47.351Z",
+  "browser": "Google Chrome for Testing",
+  "tab": "https://web.telegram.org/a/",
+  "authenticated": true,
+  "extensionVersion": "0.1.2",
+  "dialogue": "built-in test example in Saved Messages",
+  "model": "codex",
+  "amountMinor": 398000,
+  "priceSourceVisible": true,
+  "confirmationOffered": true,
+  "paymentStarted": false
+}

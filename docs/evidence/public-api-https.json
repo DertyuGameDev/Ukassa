@@ -1,0 +1,74 @@
+{
+  "checkedAt": "2026-12-05T08:40:09.554Z",
+  "base": "https://6lterf-ip-67-159-11-226.tunnelmole.net",
+  "verification": "mcp-fixture",
+  "checks": {
+    "health": {
+      "status": 200,
+      "data": {
+        "status": "ready",
+        "mode": "fixture"
+      },
+      "cors": null
+    },
+    "contract": {
+      "status": 200,
+      "data": {
+        "openapi": "3.1.1",
+        "servers": [
+          {
+            "url": "https://6lterf-ip-67-159-11-226.tunnelmole.net"
+          }
+        ],
+        "paths": [
+          "/healthz",
+          "/openapi.json",
+          "/api/v1/session",
+          "/api/v1/context",
+          "/api/v1/analyze",
+          "/api/v1/confirm",
+          "/api/v1/check",
+          "/api/v1/usage"
+        ]
+      },
+      "cors": null
+    },
+    "anonymous": {
+      "status": 401,
+      "data": {
+        "code": "access_key",
+        "message": "Требуется действующий ключ сотрудника или интеграции."
+      },
+      "cors": null
+    },
+    "simulator": {
+      "status": 404,
+      "data": {
+        "code": "route_missing",
+        "message": "Страница не найдена."
+      },
+      "cors": null
+    },
+    "forbiddenBusiness": {
+      "status": 403,
+      "data": {
+        "code": "organization_access",
+        "message": "У вас нет доступа к этому бизнесу или диалогу."
+      },
+      "cors": null
+    },
+    "allowedBrowser": {
+      "status": 204,
+      "data": null,
+      "cors": "chrome-extension://fmibgbjfhjcgahlckbcnhamnpkggihoc"
+    },
+    "forbiddenOrigin": {
+      "status": 403,
+      "data": {
+        "code": "origin",
+        "message": "Этот источник не входит в список доступа к API."
+      },
+      "cors": null
+    }
+  }
+}

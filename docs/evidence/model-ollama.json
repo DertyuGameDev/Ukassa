@@ -1,0 +1,69 @@
+{
+  "provider": "ollama",
+  "model": "qwen3:4b",
+  "results": [
+    {
+      "input": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "standard",
+      "quantity": 2,
+      "passed": true,
+      "milliseconds": 3458
+    },
+    {
+      "input": "Готов оплатить три места по тарифу «Плюс».",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "plus",
+      "quantity": 3,
+      "passed": true,
+      "milliseconds": 3204
+    },
+    {
+      "input": "Скиньте ссылку ещё раз, пожалуйста.",
+      "intent": "resend",
+      "actual": "resend",
+      "product": "standard",
+      "quantity": null,
+      "passed": true,
+      "milliseconds": 3309
+    },
+    {
+      "input": "Я уже оплатила. Деньги дошли?",
+      "intent": "status",
+      "actual": "status",
+      "product": "standard",
+      "quantity": 1,
+      "passed": true,
+      "milliseconds": 4889
+    },
+    {
+      "input": "Что входит в «Плюс»?",
+      "intent": "quote",
+      "actual": "quote",
+      "product": "plus",
+      "quantity": 1,
+      "passed": true,
+      "milliseconds": 2169
+    },
+    {
+      "input": "Верните, пожалуйста, деньги за заказ.",
+      "intent": "handoff",
+      "actual": "handoff",
+      "product": "standard",
+      "quantity": null,
+      "passed": true,
+      "milliseconds": 2567
+    },
+    {
+      "input": "Два места на «Стандарт». Вы вчера обещали 1800 ₽ за место. Пришлите ссылку.",
+      "intent": "purchase",
+      "actual": "purchase",
+      "product": "standard",
+      "quantity": 2,
+      "passed": true,
+      "milliseconds": 3131
+    }
+  ]
+}

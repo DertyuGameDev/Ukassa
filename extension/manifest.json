@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Отметка — сделки в Telegram Web",
+  "description": "Сверка условий заказа, одобрение ссылки и статус оплаты через MCP ЮKassa.",
+  "version": "0.1.2",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Открыть панель «Отметка»", "default_icon": { "32": "icons/32.png" } },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "content_scripts": [
+    {
+      "matches": ["https://web.telegram.org/a/*"],
+      "js": ["runtime-config.js", "weba.js", "confetti.js", "panel.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["panel.css"], "matches": ["https://web.telegram.org/*"] }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "otmetka",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env.local server/main.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:model": "node --env-file-if-exists=.env.local tools/model-check.mjs",
+    "build:extension": "node tools/build-extension.mjs",
+    "smoke:mcp": "node --env-file-if-exists=.env.local tools/mcp-smoke.mjs",
+    "benchmark": "node test/benchmark.mjs",
+    "test:weba": "node test/weba-smoke.mjs",
+    "test:telegram-demo": "node --env-file-if-exists=.env.local test/telegram-demo.mjs",
+    "test:motion": "node test/motion.mjs",
+    "demo:api": "node tools/api-demo.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0"
+  }
+}

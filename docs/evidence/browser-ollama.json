@@ -1,0 +1,58 @@
+{
+  "checkedAt": "2026-12-05T08:54:26.627Z",
+  "environment": "local Chromium and MCP fixture",
+  "model": "ollama",
+  "steps": [
+    "Вход сотрудника, фокус с клавиатуры, заказ на 3 980 ₽ и источник цены",
+    "Подтверждённое создание через MCP и вставка черновика в исходный диалог",
+    "Повторная просьба возвращает ту же ссылку, слова клиента оставляют pending",
+    "Оплата на стенде, фоновый get_payment, одно конфетти и сохранение после перезагрузки",
+    "Тёмная тема и смена пользовательского акцента применяются без перезагрузки",
+    "Смена диалога убирает прежний черновик, конфликт цен требует отдельного согласия",
+    "Второй бизнес рассчитывает 3 300 ₽ и обращается к отдельному магазину"
+  ],
+  "payment": {
+    "order": "№ 1577E733 · v1",
+    "paymentRef": "465ad9f8",
+    "currency": "RUB",
+    "amountMinor": 398000,
+    "track": [
+      {
+        "at": "2026-12-05T08:53:55.328Z",
+        "tool": "create_payment",
+        "result": "pending",
+        "milliseconds": 42
+      },
+      {
+        "at": "2026-12-05T08:53:59.078Z",
+        "tool": "get_payment",
+        "result": "pending",
+        "milliseconds": 49
+      },
+      {
+        "at": "2026-12-05T08:53:59.956Z",
+        "tool": "get_payment",
+        "result": "pending",
+        "milliseconds": 6
+      },
+      {
+        "at": "2026-12-05T08:54:03.192Z",
+        "tool": "get_payment",
+        "result": "pending",
+        "milliseconds": 10
+      },
+      {
+        "at": "2026-12-05T08:54:09.541Z",
+        "tool": "get_payment",
+        "result": "succeeded",
+        "milliseconds": 9
+      },
+      {
+        "at": "2026-12-05T08:54:09.541Z",
+        "tool": "deal_completed",
+        "result": "saved",
+        "milliseconds": null
+      }
+    ]
+  }
+}

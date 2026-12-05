@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки · Отметка</title>
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="options.css">
+  <script src="runtime-config.js" defer></script>
+  <script src="options.js" defer></script>
+</head>
+<body class="ot-root">
+  <main class="settings-layout">
+    <header class="bar"><span class="mark" aria-hidden="true"></span><h1 class="brand">Отметка<small>Настройки расширения</small></h1></header>
+    <p class="muted" id="server"></p>
+    <form id="login">
+      <label for="key">Ключ сотрудника</label>
+      <input id="key" class="field" type="password" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="hint message" required>
+      <p class="muted" id="hint">Ключ выдаёт администратор бизнеса. Вход действует до закрытия браузера.</p>
+      <button class="action primary full" type="submit">Войти</button>
+    </form>
+    <button class="action" id="demo-login" type="button" hidden>Войти на стенд</button>
+    <div id="account" hidden>
+      <p id="identity"></p>
+      <button class="action" id="logout" type="button">Выйти</button>
+    </div>
+    <form id="setup" hidden>
+      <label for="org">Подключение бизнеса</label>
+      <select class="field" id="org"></select>
+      <button class="action" type="submit">Проверить каталог и MCP</button>
+      <pre id="result" hidden></pre>
+    </form>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

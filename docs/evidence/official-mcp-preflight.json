@@ -1,0 +1,7 @@
+{
+  "checkedAt": "2026-12-05T07:49:33.572Z",
+  "endpoint": "https://mcp.yookassa.ru",
+  "method": "initialize",
+  "authentication": "none",
+  "httpStatus": 401
+}
