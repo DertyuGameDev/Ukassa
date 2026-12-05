@@ -220,6 +220,30 @@ test('large catalogs describe the search key instead of listing a distracting pr
   assert.doesNotMatch(markdown, /Север Плюс|1900 ₽|Травмы на тренировках/u);
 });
 
+test('a newer case table leaves room for every product and its primary source', () => {
+  const products = [['apartment', 'Страхование квартиры'], ['travel', 'Страхование поездки'],
+    ['sport', 'Страхование для спорта'], ['gadget', 'Страхование гаджета']];
+  const sources = [
+    { id: 'case-v1', name: '07-Ситуации.csv', updated: 3, excerpt: 'case_id,tariff_id,Описание' },
+    { id: 'coverage-v1', name: '02-Покрытие.csv', updated: 2, excerpt: 'tariff_id,Тариф,Покрытие' },
+    { id: 'tariff-v1', name: '01-Тарифы.sql', updated: 1, excerpt: 'tariff_id,Тариф,Цена' }
+  ];
+  const cases = products.flatMap(([productId, product]) => Array.from({ length: 10 }, (_, index) => {
+    const caseId = productId + (index + 1);
+    return { caseId, productId, product, situation: 'Описание события из учебной базы.', locator: { recordId: caseId } };
+  }));
+  const facts = (kind) => products.map(([productId, product]) => ({ productId, product, kind, locator: { recordId: productId } }));
+  const { markdown } = buildKnowledgeContext(sources, [{ cases }, { facts: facts('coverage') }, { facts: facts('price') }]);
+  for (const [id, name] of products) {
+    const productLine = markdown.split('\n').find((line) => line.startsWith('- «' + name + '»'));
+    assert(productLine, name);
+    assert(productLine.includes('цена — «01-Тарифы.sql», запись ' + id));
+    assert(productLine.includes('покрытие — «02-Покрытие.csv», запись ' + id));
+  }
+  assert.match(markdown, /В файле 40 ситуаций/u);
+  assert.doesNotMatch(markdown, /решения по ситуациям — «07-Ситуации.csv», запись/u);
+});
+
 test('school inquiries stay grounded when the hosted Codex bridge rejects the request', async () => {
   const schoolText = await readFile(new URL('../docs/demo/burmaldy-school.txt', import.meta.url), 'utf8');
   const name = 'Школьный справочник.txt';

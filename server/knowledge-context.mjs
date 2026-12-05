@@ -71,7 +71,7 @@ function position(locator) {
   return parts.join(', ');
 }
 
-function catalogLines(documents) {
+function catalogEntries(documents) {
   const names = new Map();
   const products = new Map();
   for (const { facts, cases } of documents) {
@@ -114,16 +114,20 @@ function catalogLines(documents) {
         const count = quantity(products.size, { one: 'позиция', few: 'позиции', many: 'позиций', other: 'позиции' });
         const location = filename + (label ? ', ' + label : '');
         const byId = [...products].some(({ id }) => id);
-        catalogs.push('- ' + location + '. В индексе ' + count + '. Доступные сведения — ' + [...fields].join(', ') +
-          '. Поиск ' + (keyColumn ? 'по колонке ' + keyColumn : byId ? 'по ID или названию' : 'по названию') + '.');
+        catalogs.push({ title: '- ' + location + '. В индексе ' + count + '. Доступные сведения — ' + [...fields].join(', ') +
+          '. Поиск ' + (keyColumn ? 'по колонке ' + keyColumn : byId ? 'по ID или названию' : 'по названию') + '.' });
         continue;
       }
+      const location = filename + (label ? ', ' + label : '');
       for (const { current, field, locator } of items) {
-        const address = position(locator);
-        const location = filename + (address ? ', ' + address : '');
-        const fields = current.locations.get(location) || new Set();
-        fields.add(field);
-        current.locations.set(location, fields);
+        const group = current.locations.get(location) || { fields: new Set(), addresses: new Set(), priority: 0 };
+        group.fields.add(field);
+        const { recordId, row } = locator || {};
+        const address = position({ recordId, row });
+        if (address) group.addresses.add(address);
+        const priority = field === 'решения по ситуациям' ? 0 : field === 'условия' ? 1 : 2;
+        group.priority = Math.max(group.priority, priority);
+        current.locations.set(location, group);
       }
     }
     for (const { productId, alias } of aliases) {
@@ -134,11 +138,40 @@ function catalogLines(documents) {
     const title = product ? '«' + markdown(brief(product, 64)) + '»' : 'Продукт';
     const reference = id ? ' (ID ' + markdown(brief(id, 44)) + ')' : '';
     const also = [...aliases].slice(0, 4).map((alias) => '«' + markdown(brief(alias, 52)) + '»');
-    const where = [...locations].slice(0, 4).map(([location, fields]) => [...fields].join(', ') + ' — ' + location);
-    return '- ' + title + reference + (also.length ? '. Также ' + also.join(', ') : '') +
-      (where.length ? '. ' + where.join('. ') : '') + '.';
+    const links = [...locations].sort((a, b) => b[1].priority - a[1].priority).map(([location, { fields, addresses }]) => {
+      const address = addresses.size === 1 ? ', ' + addresses.values().next().value : '';
+      return ' ' + [...fields].join(', ') + ' — ' + location + address + '.';
+    });
+    return { title: '- ' + title + reference + '.', aliases: also.length ? ' Также ' + also.join(', ') + '.' : '', links };
   });
   return [...catalogs, ...details];
+}
+
+function abbreviateCatalog(documents, allowance) {
+  const rows = [];
+  let incomplete = false;
+  for (const { title, aliases, links = [] } of catalogEntries(documents)) {
+    if (cost(title) + 1 > allowance) { incomplete = true; continue; }
+    rows.push({ title, aliases: '', availableAliases: aliases, links, details: '' });
+    allowance -= cost(title) + 1;
+  }
+  // Give each product a source before adding extra links for products with long histories.
+  for (let rank = 0; rank < 3; rank++) {
+    for (const row of rows) {
+      const link = row.links[rank];
+      if (!link) continue;
+      if (cost(link) > allowance) { incomplete = true; continue; }
+      row.details += link;
+      allowance -= cost(link);
+    }
+  }
+  for (const row of rows) {
+    if (!row.availableAliases) continue;
+    if (cost(row.availableAliases) > allowance) { incomplete = true; continue; }
+    row.aliases = row.availableAliases;
+    allowance -= cost(row.aliases);
+  }
+  return { body: rows.map(({ title, aliases, details }) => title + aliases + details).join('\n'), incomplete };
 }
 
 function documentUnits(excerpt, kind, facts, cases) {
@@ -299,15 +332,10 @@ export function buildKnowledgeContext(sources, index = []) {
   }
   const productHeading = '\n\n## Продукты и источники\n';
   const productBudget = Math.min(1_150, Math.floor(available / 2));
-  let products = '';
-  for (const line of catalogLines(shown)) {
-    if (cost(productHeading) + cost(products) + cost(line) + 1 > productBudget) { truncated = true; continue; }
-    products += line + '\n';
-  }
-  if (products) {
-    products = productHeading + products.trimEnd();
-    available -= cost(products);
-  }
+  const catalog = abbreviateCatalog(shown, productBudget - cost(productHeading));
+  const products = catalog.body ? productHeading + catalog.body : '';
+  truncated ||= catalog.incomplete;
+  available -= cost(products);
 
   const sizes = shown.map(({ entries, version }) => entries.reduce((sum, { text }) => sum + cost(text) + 3, 0) +
     [...new Set(entries.map(({ section }) => section).filter(Boolean))].reduce((sum, name) => sum + cost(name) + 6, 0) +
