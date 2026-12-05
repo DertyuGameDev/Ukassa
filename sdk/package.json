@@ -1,0 +1,15 @@
+{
+  "name": "@otmetka/client",
+  "version": "0.1.0",
+  "description": "Node.js и TypeScript SDK для API интегратора платежей «Отметка»",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": { "node": ">=22" }
+}

@@ -6,6 +6,8 @@ const context = {
 };
 const uuid = z.uuid();
 const messageId = z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/);
+export const orderReadQuery = z.strictObject(context);
+export const orderReadId = uuid;
 export const usageQuery = z.strictObject({ org: context.org, month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/).optional() });
 export const routes = {
   '/api/context': z.strictObject({ ...context, orderId: uuid.optional() }),
@@ -82,6 +84,14 @@ export function openApiDocument(origin) {
       '/api/v1/analyze': post('/api/analyze', 'Analysis', 'Разбор фразы и предложение к подтверждению', true),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
       '/api/v1/check': post('/api/check', 'Card', 'Сверка связанного платежа через MCP'),
+      '/api/v1/orders/{orderId}': { get: { operationId: 'getOrder', summary: 'Сохранённая карточка заказа',
+        description: 'Возвращает карточку только в пределах разрешённой организации и диалога. Для актуальной сверки с ЮKassa используйте check.',
+        parameters: [
+          { name: 'orderId', in: 'path', required: true, schema: id },
+          { name: 'org', in: 'query', required: true, schema: z.toJSONSchema(context.org) },
+          { name: 'chat', in: 'query', required: true, schema: z.toJSONSchema(context.chat) }
+        ],
+        responses: { 200: success(reference('Card')), ...errorResponses } } },
       '/api/v1/usage': { get: { operationId: 'usage', summary: 'Обработки по организации за месяц',
         parameters: [
           { name: 'org', in: 'query', required: true, schema: z.toJSONSchema(context.org) },

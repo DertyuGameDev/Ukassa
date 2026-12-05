@@ -9,7 +9,7 @@ import { Fixture } from './fixture.mjs';
 import { readCatalog } from './catalog.mjs';
 import { root, digest, tokenPattern } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
-import { openApiDocument, routes, usageQuery } from './contract.mjs';
+import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -186,9 +186,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (req.method === 'GET' && path === '/openapi.json') return json(res, openApiDocument(origin));
     if ((!external || settings.hostedCheckout) && await handleFixture(req, res, path, external)) return;
     if (!path.startsWith('/api/')) throw new AppError(404, 'route_missing', 'Страница не найдена.');
+    const orderRead = /^\/api\/orders\/([^/]+)$/.exec(path);
     allowOrigin(req, res, external);
     if (req.method === 'OPTIONS' && req.headers.origin &&
-        (Object.hasOwn(routes, path) || ['/api/session', '/api/usage'].includes(path))) {
+        (orderRead || Object.hasOwn(routes, path) || ['/api/session', '/api/usage'].includes(path))) {
       res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key',
         'Access-Control-Max-Age': '300' });
@@ -218,6 +219,15 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { org } = allowedOrganization(actor, settings, decoded.data.org);
       const month = decoded.data.month || new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7);
       return json(res, store.usage(org.id, month));
+    }
+    if (req.method === 'GET' && orderRead) {
+      const query = orderReadQuery.safeParse(Object.fromEntries(url.searchParams));
+      const orderId = orderReadId.safeParse(orderRead[1]);
+      requireInput(query.success && orderId.success);
+      const { org } = allowedOrganization(actor, settings, query.data.org, query.data.chat);
+      const chat = store.mac('dialog', org.id, query.data.chat);
+      const order = store.scopedOrder(orderId.data, org.id, chat);
+      return json(res, agent.card(order, actor.id));
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
