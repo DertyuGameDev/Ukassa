@@ -164,6 +164,6 @@ npm run smoke:mcp -- kurs
 
 Браузерный сценарий открывает отдельный профиль Chromium. Для установленного Chromium можно указать `BROWSER_BINARY`. Переменные `BROWSER_MODEL=codex` и `BROWSER_MODEL=ollama` включают выбранного провайдера. `test:telegram-demo` подаёт синтетический диалог на URL WebA в тестовом браузере. `test:weba` отдельно проверяет подключение расширения на официальной странице.
 
-[Заявка на пре-чек](docs/precheck.md) · [Сценарий защиты](docs/demo.md) · [Матрица критериев](docs/evidence.md) · [Замеры и окупаемость](docs/measurement.md)
+[Заявка на пре-чек](docs/precheck.md) · [Сценарий защиты](docs/demo.md) · [Матрица критериев](docs/evidence.md) · [Экономика пилота](docs/measurement.md)
 
-На тестовом магазине ЮKassa подтверждён платёж на 19,90 ₽. Проверка двух организаций и парный замер проведены на симуляторе до подключения официального магазина. [Официальная тестовая оплата](docs/evidence/official-yookassa-checkout.json) · [Протокол приёмки](docs/verification.md)
+На тестовом магазине ЮKassa подтверждён платёж на 19,90 ₽. Изоляция двух организаций проверена на симуляторе MCP. [Официальная тестовая оплата](docs/evidence/official-yookassa-checkout.json) · [Протокол приёмки](docs/verification.md)
