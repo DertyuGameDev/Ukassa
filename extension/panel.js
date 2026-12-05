@@ -34,7 +34,15 @@
           <h2 id="source-heading">Сообщение клиента</h2>
           <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
           <blockquote class="input-fragment" id="capture" hidden></blockquote>
-          <div class="row source-actions"><button type="button" class="primary action" id="analyze">Разобрать сообщение</button></div>
+          <div class="row source-actions">
+            <button type="button" class="primary action" id="analyze">Разобрать сообщение</button>
+            <button type="button" class="action attach" id="pick-file" hidden>Файл</button>
+            <input id="chat-file" type="file" hidden>
+          </div>
+          <div class="row assistant-actions" id="assistant-actions" hidden>
+            <button type="button" class="quiet" id="read-history">По истории</button>
+            <button type="button" class="quiet" id="read-media">Вложение из чата</button>
+          </div>
           <details class="trace"><summary>Контекст</summary>
             <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
           </details>
@@ -53,6 +61,14 @@
           </details>
           <p class="error" id="error" role="alert" hidden></p>
           <p id="reason" class="muted" hidden></p>
+          <div id="assistant-result" class="assistant-result" hidden>
+            <h2 id="assistant-title">Рекомендация</h2>
+            <p id="assistant-summary"></p>
+            <p id="assistant-next"></p>
+            <label id="attachment-text-label" for="attachment-text" hidden>Текст вложения</label>
+            <textarea id="attachment-text" class="field" rows="3" maxlength="800" hidden></textarea>
+            <button type="button" class="action" id="analyze-attachment" hidden>Разобрать текст</button>
+          </div>
           <ul id="quote-facts" class="facts" aria-label="Данные каталога" hidden></ul>
         </section>
         <section class="section" id="deal" aria-labelledby="order-heading" hidden>
@@ -91,7 +107,7 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, orders: [], selection: '',
-    card: null, analysis: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
+    card: null, analysis: null, assistant: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
   };
   const labels = { draft: 'Черновик', pending: 'Ожидает оплату', succeeded: 'Оплачен', canceled: 'Отменён', unknown: 'Уточняется' };
   const examples = {
@@ -165,6 +181,7 @@
 
   function followDraft() {
     if (state.analysis?.draft) return state.analysis.draft;
+    if (state.assistant?.kind === 'history' && state.assistant.draft) return state.assistant.draft;
     return state.card?.draft || '';
   }
 
@@ -274,6 +291,21 @@
     updateChildren('quote-facts', quoted, () => factRows(quoted));
     get('analyze').disabled = !state.org || !state.frame || !!state.busy;
     write('analyze', state.busy === 'analyze' ? 'Разбираем сообщение…' : 'Разобрать сообщение');
+    const assistant = !!state.session?.assistant;
+    visible('pick-file', assistant);
+    visible('assistant-actions', assistant);
+    for (const id of ['pick-file', 'read-history', 'read-media', 'analyze-attachment']) {
+      get(id).disabled = !state.org || !state.frame || !!state.busy;
+    }
+    write('pick-file', state.busy === 'attachment' ? 'Читаем…' : 'Файл');
+    write('read-history', state.busy === 'history' ? 'Смотрим историю…' : 'По истории');
+    visible('assistant-result', !!state.assistant);
+    write('assistant-title', state.assistant?.kind === 'history' ? 'Рекомендация' : 'Содержание вложения');
+    write('assistant-summary', state.assistant?.summary || '');
+    write('assistant-next', state.assistant?.recommendation || '');
+    visible('assistant-next', !!state.assistant?.recommendation);
+    const hasText = state.assistant?.kind === 'attachment' && !!state.assistant.text;
+    for (const id of ['attachment-text-label', 'attachment-text', 'analyze-attachment']) visible(id, hasText);
     panel.setAttribute('aria-busy', String(!!state.busy));
     renderDeal();
     const draft = followDraft();
@@ -290,7 +322,7 @@
 
   function clear({ keepFrame = false } = {}) {
     state.epoch += 1;
-    Object.assign(state, { orders: [], card: null, analysis: null, captured: '', selection: '',
+    Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, captured: '', selection: '',
       error: '', busy: '', accepted: false, message: '' });
     if (!keepFrame) state.frame = null;
     announce('');
@@ -514,6 +546,45 @@
     });
   }
   get('analyze').addEventListener('click', () => void analyze());
+  get('pick-file').addEventListener('click', () => get('chat-file').click());
+  get('chat-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) void readAttachment(() => globalThis.watsonAttachments.prepare(file));
+  });
+  get('read-media').addEventListener('click', () => {
+    const media = adapter.attachment(updateFrame());
+    if (media) void readAttachment(() => globalThis.watsonAttachments.fromChat(media));
+    else {
+      state.message = 'Выберите файл или прокрутите до вложения.';
+      announce(state.message);
+      render();
+    }
+  });
+  function readAttachment(prepare) {
+    return grant('attachment', async ({ org, chat, frame, epoch }) => {
+      const attachment = await Promise.resolve().then(prepare).catch(() => null);
+      if (!attachment || !stillHere(epoch, frame)) return;
+      const result = await api('/api/attachment', { org, chat, attachment });
+      if (!stillHere(epoch, frame) || !(result.text || result.summary)) return;
+      state.assistant = { kind: 'attachment', ...result };
+      get('attachment-text').value = result.text;
+      announce('Вложение разобрано');
+    });
+  }
+  get('analyze-attachment').addEventListener('click', () => {
+    const text = get('attachment-text').value.trim();
+    if (text) void analyze(text);
+  });
+  get('read-history').addEventListener('click', () => void grant('history', async ({ org, chat, frame, epoch }) => {
+    const messages = adapter.history(frame);
+    if (!messages.length) throw new Error('В загруженной истории пока нет текста.');
+    const result = await api('/api/recommendations', { org, chat, messages });
+    if (!stillHere(epoch, frame)) return;
+    state.analysis = null;
+    state.assistant = { kind: 'history', ...result, draft: result.draft.replace(/https?:\/\/[^\s]+/gi, '') };
+    announce('Рекомендация готова');
+  }));
   get('sample-analyze').addEventListener('click', () => {
     if (!examplesAllowed()) return;
     const example = get('example').value;

@@ -95,6 +95,20 @@
     return { messages: [...recent.filter(({ id }) => id !== primary.id), primary], targetId: primary.id, text: primary.text };
   }
 
+  function history(context) {
+    if (!context || context.key !== routeKey()) return [];
+    return [...context.list.querySelectorAll(messageSelector)].slice(-30).filter(visible)
+      .map((item) => ({ role: item.classList.contains('own') ? 'staff' : 'buyer', text: textOf(item).slice(0, 500) }))
+      .filter(({ text }) => text).slice(-16);
+  }
+
+  function attachment(context) {
+    if (!context || context.key !== routeKey()) return null;
+    const selector = '.media-inner img, .media-inner video, img.full-media, video.full-media, .sticker-media img, .sticker-media video, .sticker-media canvas, .animated-sticker canvas';
+    return [...context.list.querySelectorAll(selector)].findLast((element) =>
+      element.closest(messageSelector) && within(element, context.list)) || null;
+  }
+
   function insert(context, text) {
     const chat = current();
     if (!chat || chat.key !== context.key || chat.list !== context.list || !chat.composer ||
@@ -162,5 +176,5 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, insert, dock, theme, chatHash };
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, attachment, insert, dock, theme, chatHash };
 })();

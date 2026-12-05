@@ -272,6 +272,13 @@
 .ot-root .conflict p + p { margin-top: 4px; }
 .ot-root .row { display: flex; gap: 7px; }
 .ot-root .row > * { flex: 1; min-width: 0; }
+.ot-root .source-actions .attach { flex: 0 0 auto; padding-inline: 16px; }
+.ot-root .assistant-actions { justify-content: start; gap: 12px; }
+.ot-root .quiet { flex: 0 1 auto; border: 0; background: none; color: var(--link); min-height: 28px; padding: 2px 0; font-size: 12px; text-align: left; }
+.ot-root .quiet:hover { text-decoration: underline; }
+.ot-root .assistant-result { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.ot-root .assistant-result p { overflow-wrap: anywhere; }
+.ot-root .assistant-result textarea { font: inherit; resize: vertical; }
 .ot-root .draft {
   padding: 8px 10px;
   border-radius: var(--radius);
