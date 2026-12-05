@@ -94,8 +94,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
-  function readableSources(org, question, forSales = false) {
-    const sources = knowledge.sources(org, question, forSales);
+  function readableSources(org, question, forSales = false, previousContext) {
+    const sources = knowledge.sources(org, question, forSales, previousContext);
     if (!sources.length) {
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
@@ -397,9 +397,13 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const isDigest = phase === 'digest';
       limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
       const { revision } = knowledge.status(org);
-      const recentBuyer = messages.filter(({ role }) => role === 'buyer').slice(-3).map(({ text }) => text);
-      const question = [...summaries.slice(-1), ...recentBuyer].join(' ').slice(-1500);
-      const sources = readableSources(org, question, !isDigest);
+      const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
+      const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
+      const question = messages[currentBuyer]?.text || summaries.at(-1) || '';
+      const priorSeller = previous.findLast(({ role }) => role === 'staff')?.text;
+      const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
+      const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
+      const sources = readableSources(org, question, !isDigest, previousContext);
       const batch = { messages, summaries, complete };
       const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch)
         : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources }));
@@ -409,7 +413,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       if (isDigest) return json(res, result);
       const { evidence, callOpening, ...reply } = result;
       return json(res, input.includeEvidence ? { ...reply, callOpening,
-        evidence: conversationEvidence(sources, reply.draft, evidence), checks: conversationChecks(sources, batch, evidence) } : reply);
+        evidence: conversationEvidence(sources, evidence), checks: conversationChecks(sources, batch) } : reply);
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);

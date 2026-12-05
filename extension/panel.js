@@ -40,16 +40,17 @@
             <div class="knowledge-gate-copy"><strong id="knowledge-gate-title"></strong><p id="knowledge-gate-hint" role="status"></p></div>
             <button type="button" class="action primary" id="knowledge-action" hidden>Войти</button>
           </div>
-          <section class="section" id="suggestion" aria-labelledby="suggestion-title" hidden>
-            <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title" hidden>
-              <h2 id="factcheck-title">Проверенные источники</h2>
+          <section class="section" id="suggestion" aria-labelledby="factcheck-title" hidden>
+            <section class="section factcheck" id="factcheck" aria-labelledby="factcheck-title">
+              <div class="row-between">
+                <h2 id="factcheck-title">Фактчек</h2>
+                <span class="tiny" id="conversation-status"></span>
+              </div>
+              <p class="factcheck-question" id="factcheck-question" hidden></p>
               <ul id="verified-sources" class="verified-sources"></ul>
               <p class="muted" id="factcheck-empty" role="status" hidden></p>
             </section>
-            <div class="row-between">
-              <h2 id="suggestion-title">Предложенный ответ</h2>
-              <span class="tiny" id="conversation-status"></span>
-            </div>
+            <h2 id="suggestion-title" hidden>Предложенный ответ</h2>
             <button type="button" class="suggestion-draft" id="suggestion-draft" aria-describedby="draft-send-hint" hidden></button>
             <span class="sr" id="draft-send-hint">Отправляет этот ответ в открытый чат Telegram</span>
             <p class="muted" id="suggestion-next" hidden></p>
@@ -195,31 +196,33 @@
     return state.session?.mode === 'live' || (state.session?.mode === 'fixture' && (adapter.fixture || OT_CONFIG.telegramDemo || OT_CONFIG.remote));
   }
 
-  function displayedSuggestion() {
-    const suggestion = state.suggestion;
-    return suggestion?.phase === 'reading' || suggestion?.phase === 'model' ? running?.prior : suggestion;
-  }
-
   function draftText() {
-    const suggestion = displayedSuggestion();
-    if (suggestion?.phase === 'ready' && suggestion.draft === '' && suggestion.orderRequested === false) return '';
-    return state.card?.payment?.url && checkoutAllowed() && state.card.draft || suggestion?.draft || '';
+    const suggestion = state.suggestion;
+    if (suggestion?.phase !== 'ready') return '';
+    if (suggestion.orderRequested && state.card?.payment?.url && checkoutAllowed()) return state.card.draft;
+    return suggestion.draft || '';
   }
 
   function draftKey(text) {
-    return [state.epoch, displayedSuggestion()?.marker, state.card?.payment?.url, text].join('\n');
+    return [state.epoch, state.suggestion?.marker, state.card?.payment?.url, text].join('\n');
   }
 
-  function renderEvidence(result) {
+  function questionPreview(text) {
+    const preview = (text ?? '').replace(/\s+/gu, ' ').trim();
+    return preview.length > 160 ? preview.slice(0, 159).trimEnd() + '…' : preview;
+  }
+
+  function renderEvidence(summary, result) {
     const checks = Array.isArray(result?.checks) ? result.checks : [];
     const sources = Array.isArray(result?.evidence) ? result.evidence : [];
     const names = sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
-    const hasEntries = Boolean(checks.length || sources.length || names.length);
-    const empty = !hasEntries && !!result?.draft;
-    visible('factcheck', hasEntries || empty);
-    write('factcheck-title', 'Фактчек');
+    const question = summary?.question || '';
+    const empty = !!result && !(checks.length || sources.length || names.length) &&
+      (question.includes('?') || !!result.draft);
+    visible('factcheck-question', !!question);
+    write('factcheck-question', question);
     visible('factcheck-empty', empty);
-    write('factcheck-empty', empty ? 'К этому ответу нет цитат из базы.' : '');
+    write('factcheck-empty', empty ? 'В активных файлах нет подтверждённых сведений по этой теме.' : '');
     updateChildren('verified-sources', [checks, sources, names], () => checks.length
       ? checks.map(({ label, status, source, quote }) => {
         const row = textElement('li');
@@ -282,7 +285,7 @@
     const gate = !signedIn || !frame || !ready;
     const connected = signedIn && !!state.org;
     const summary = ready && suggestion;
-    const result = ready && displayedSuggestion();
+    const result = summary?.phase === 'ready' ? summary : null;
     const draft = ready ? draftText() : '';
     visible('session-context', signedIn);
     replaceOptions(get('org'), orgs.map(({ id, name, shopId }) =>
@@ -300,19 +303,23 @@
     write('knowledge-action', connected ? 'Настроить' : 'Войти');
     visible('suggestion', !!(frame && ready));
     write('suggestion-title', summary?.first ? 'Первое сообщение' : 'Предложенный ответ');
+    visible('suggestion-title', !!draft);
     let status = 'Ждём сообщения';
     if (summary?.phase === 'reading') status = summary.count ? `Читаем историю · ${numberOfMessages.format(summary.count)}` : 'Читаем историю…';
-    if (summary?.phase === 'model') status = 'Готовим ответ…';
+    if (summary?.phase === 'model') status = summary.first ? 'Готовим первое сообщение…' : 'Сверяем с базой…';
     if (summary?.phase === 'ready') status = summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
-    if (summary?.phase === 'failed') status = 'Ответ недоступен';
+    if (summary?.phase === 'failed') status = 'Сверка недоступна';
     write('conversation-status', status);
     visible('suggestion-draft', !!draft);
     write('suggestion-draft', draft);
     get('suggestion-draft').disabled = sendingDraft || !frame?.composer || !checkoutAllowed() || !!state.busy ||
       !!running || lastDispatch === draftKey(draft);
-    visible('suggestion-next', !!result?.recommendation);
-    write('suggestion-next', result?.recommendation || '');
-    renderEvidence(result);
+    const recommendation = result?.recommendation;
+    const hasConfirmedFact = result?.checks?.some(({ status }) => status === 'confirmed') || result?.evidence?.length;
+    const repeatsFactcheck = hasConfirmedFact && /^Сверьте ответ с источником /u.test(recommendation || '');
+    visible('suggestion-next', !!recommendation && !repeatsFactcheck);
+    write('suggestion-next', recommendation || '');
+    renderEvidence(summary, result);
     visible('draft-actions', !!draft);
     get('insert').disabled = !frame?.composer || !checkoutAllowed() || !!state.busy;
     visible('outreach-call', !!result?.callOpening);
@@ -653,8 +660,8 @@
     if (first ? prior?.first : !initialRemote &&
         (!marker || !newerMarker(marker, history.cursor) || marker === history.failed)) return;
     const controller = new AbortController();
-    const record = { marker, first, phase: 'reading', count: 0 };
-    const run = { org, controller, prior, history, current: () => running === run && !controller.signal.aborted && isActive() &&
+    const record = { marker, first, phase: 'reading', count: 0, question: questionPreview(history.messages.get(marker)?.text) };
+    const run = { org, controller, history, current: () => running === run && !controller.signal.aborted && isActive() &&
       stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision };
     state.suggestion = record;
     state.message = '';
@@ -697,16 +704,19 @@
         const buyer = messages.findLast(({ role }) => role === 'buyer');
         if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
         const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
-        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id });
+        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id,
+          question: questionPreview(buyer.text) });
         render();
         let contextMessages = messages;
         if (attachment && buyer.id === mediaId) {
           const captured = await attachment;
           if (!run.current() || superseded()) return;
           if (captured) {
-            const parsed = await api('/api/attachment', { org, chat: run.chat, attachment: captured });
-            contextMessages = messages.map((message) => message.id === buyer.id
-              ? { ...message, text: [message.text, parsed.text || parsed.summary].filter(Boolean).join('\n') } : message);
+            const parsed = await api('/api/attachment', { org, chat: run.chat, attachment: captured }).catch(() => null);
+            if (parsed?.text || parsed?.summary) {
+              contextMessages = messages.map((message) => message.id === buyer.id
+                ? { ...message, text: [message.text, parsed.text || parsed.summary].filter(Boolean).join('\n') } : message);
+            }
           }
         }
         if (!run.current() || superseded()) return;
@@ -720,7 +730,7 @@
           state.message = adapter.insert(frame, draftText()) || 'Ответ готов в поле ввода.';
         }
       }
-      announce('Ответ готов');
+      announce(record.draft ? 'Ответ готов' : 'Сверка завершена');
     } catch (error) {
       if (run.current() && error.name !== 'AbortError') {
         if (error.code === 'knowledge_missing') {
@@ -740,6 +750,7 @@
         running = null;
         if (state.suggestion === record && ['reading', 'model'].includes(record.phase)) state.suggestion = prior || null;
         render();
+        if (record.marker && newerMarker(history.buyer, record.marker)) planRead();
       }
     }
   }

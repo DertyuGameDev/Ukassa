@@ -178,11 +178,21 @@ test('insurance dialogue answers each confirmed condition and stops after a refu
     assert.equal(refusal.callOpening, '');
     assert.equal(refusal.orderRequested, false);
 
+    for (const name of ['Акварель', 'Керамика', 'Графика', 'Лепка', 'Фотография', 'Каллиграфия']) {
+      await addSource(name + '.txt', 'Вводное занятие по направлению «' + name + '» стоит 790 ₽.');
+    }
+    const options = await reply([staff('Здравствуйте! Хотите подобрать страховку?'), buyer('Какие варианты?')]);
+    assert.match(options.draft, /Страхование для спорта/u);
+    assert.match(options.draft, /Страхование квартиры/u);
+    assert.equal(options.checks.length, 2);
+    assert(options.checks.every(({ status, source }) => status === 'confirmed' && source === 'Условия полисов.csv'));
+
     knowledge.manage(shop, { sourceId: contract, action: 'disable' });
     const missing = await reply([question, buyer('А сколько стоит полис?')]);
     assert.equal(missing.checks[0].status, 'missing');
     assert.deepEqual(missing.evidence, []);
-    assert.doesNotMatch(missing.draft, /₽|спорт,|Участник получил/iu);
+    assert.equal(missing.draft, '');
+    assert.match(missing.recommendation, /цену/u);
     assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
   } finally {
     await app?.stop();
