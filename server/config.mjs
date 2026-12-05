@@ -73,9 +73,15 @@ function assertDistinct(records, field) {
   if (new Set(values).size !== values.length) throw new Error('Duplicate configuration field: ' + field);
 }
 
+const safariExtensionOrigin = /^safari-web-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function browserOriginKey(value) {
+  return safariExtensionOrigin.test(value) ? value.toLowerCase() : value;
+}
+
 function exactBrowserOrigin(value) {
   if (/^chrome-extension:\/\/[a-p]{32}$/.test(value)) return true;
-  if (/^safari-web-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return true;
+  if (safariExtensionOrigin.test(value)) return true;
   const parsed = URL.parse(value);
   return parsed?.protocol === 'https:' && parsed.origin === value;
 }
@@ -176,7 +182,8 @@ export async function readSettings(env = process.env, { modelKey, configuration 
   const port = bounded(env, 'APP_PORT', 49173, 1, 65535);
   const publicPort = publicOrigin ? bounded(env, 'APP_PUBLIC_PORT', 49175, 1, 65535) : null;
   if (publicPort === port) throw new Error('Use distinct local and public ingress ports');
-  const publicOrigins = new Set((env.APP_ALLOWED_ORIGINS || '').split(',').map((item) => item.trim()).filter(Boolean));
+  const publicOrigins = new Set((env.APP_ALLOWED_ORIGINS || '').split(',')
+    .map((item) => browserOriginKey(item.trim())).filter(Boolean));
   if ([...publicOrigins].some((origin) => !exactBrowserOrigin(origin))) {
     throw new Error('APP_ALLOWED_ORIGINS must contain exact HTTPS, Chrome, or Safari extension origins');
   }
