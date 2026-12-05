@@ -77,6 +77,8 @@ test('Hosted service persists isolated MCP transactions across handlers and retr
     assert.equal(checked.payment.id, payment.id);
     assert(checked.payment.completion);
     assert.equal((await call('/api/v1/usage?org=kurs&__otmetka_path=/api/v1/usage')).data.estimatedMinor, 550);
+    assert.equal((await call('/api/index?__otmetka_path=/api/usage&org=kurs')).data.estimatedMinor, 550);
+    assert.equal((await call('/api/index?__otmetka_path=/api/usage&org=kurs&unknown=1')).status, 400);
     assert(conflicts >= 1);
   } finally { await promisify(server.close.bind(server))(); }
 });

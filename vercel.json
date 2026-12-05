@@ -8,6 +8,8 @@
     }
   },
   "rewrites": [
+    { "source": "/api/v1/usage", "destination": "/api/index?__otmetka_path=/api/v1/usage" },
+    { "source": "/api/usage", "destination": "/api/index?__otmetka_path=/api/usage" },
     { "source": "/:path*", "destination": "/api/index?__otmetka_path=/:path*" }
   ]
 }
