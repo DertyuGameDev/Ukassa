@@ -2,9 +2,9 @@ importScripts('runtime-config.js');
 
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
-  '/api/attachment', '/api/conversation', '/api/outreach', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
+  '/api/attachment', '/api/conversation', '/api/outreach', '/api/telegram/history', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
   '/api/knowledge/settings', '/api/knowledge/index', '/api/knowledge/guide', '/api/knowledge/manage', '/api/knowledge/download']);
-const chatModels = new Set(['/api/conversation', '/api/analyze', '/api/attachment', '/api/outreach']);
+const chatModels = new Set(['/api/conversation', '/api/analyze', '/api/attachment', '/api/outreach', '/api/telegram/history']);
 const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link',
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
 let celebrationQueue = Promise.resolve();
@@ -31,12 +31,12 @@ function optionsAllowed(sender) {
 
 async function credentials() {
   await trustedStorage;
-  const [{ oauthToken, demoToken, demoExpiresAt }, { staffKey, demoSignedOut }] = await Promise.all([
+  const [{ oauthToken, demoToken, demoExpiresAt }, { staffKey }] = await Promise.all([
     chrome.storage.local.get(['oauthToken', 'demoToken', 'demoExpiresAt']),
-    chrome.storage.session.get(['staffKey', 'demoSignedOut'])
+    chrome.storage.session.get('staffKey')
   ]);
   const currentDemo = demoExpiresAt > Date.now() ? demoToken : null;
-  return { oauthToken, key: oauthToken || currentDemo || staffKey || (!demoSignedOut && demoKey) };
+  return { oauthToken, key: oauthToken || currentDemo || staffKey };
 }
 
 async function sha256(value) {
@@ -119,7 +119,7 @@ async function demoConfig() {
 async function loginWithKey(key) {
   const result = await session(key);
   if (result.data) {
-    await chrome.storage.session.set({ staffKey: key, demoSignedOut: false });
+    await chrome.storage.session.set({ staffKey: key });
     await chrome.storage.local.remove(['oauthToken', 'demoToken', 'demoExpiresAt']);
     await chrome.storage.session.remove('oauthPending');
     void sessionChanged();
@@ -142,7 +142,6 @@ async function demoLogin() {
   if (!result.data) return result;
   if (result.data.profile?.provider !== 'demo' || result.data.mode !== 'fixture') return unavailable;
   await chrome.storage.local.set({ demoToken: token, demoExpiresAt: expiresAt, oauthToken: null });
-  await chrome.storage.session.set({ demoSignedOut: true });
   await chrome.storage.session.remove(['staffKey', 'oauthPending']);
   void sessionChanged();
   return result;
@@ -268,9 +267,8 @@ async function handle(message, sender) {
   }
   if (options && message.kind === 'logout') return updateAccount(async () => {
     const { oauthToken } = await credentials();
-    if (demoKey) await chrome.storage.session.set({ demoSignedOut: true });
     await chrome.storage.session.remove(['staffKey', 'oauthPending']);
-    await chrome.storage.local.remove(['oauthToken', 'demoToken', 'demoExpiresAt']);
+    await chrome.storage.local.remove(['oauthToken', 'demoToken', 'demoExpiresAt', 'selectedShop']);
     void sessionChanged();
     const revoked = oauthToken && await oauthRequest('logout', {}, oauthToken);
     return { data: { revoked: !oauthToken || !!revoked.data?.ok || revoked.status === 401 } };

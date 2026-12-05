@@ -85,7 +85,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
     await settle();
     await checkBounds(336);
     assert(await panel.getByRole('button', { name: 'Войти', exact: true }).isVisible());
-    await panel.locator('#capture').filter({ hasText: 'Берём «Стандарт» на двоих, пришлите ссылку.' }).waitFor();
+    assert.equal(await panel.locator('#suggestion').isVisible(), false);
     assert.equal(await panel.getByRole('tab').count(), 0);
     assert.equal(await panel.getByRole('button', { name: 'Разобрать сообщение' }).count(), 0);
 
@@ -105,7 +105,8 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
     assert.deepEqual(await layout(), desktop, 'Desktop chat must not change after reversing the transition');
 
     await signIn(env);
-    await panel.getByRole('tab', { name: 'Заказ' }).waitFor();
+    await panel.locator('#knowledge-gate-title').filter({ hasText: /баз/iu }).waitFor();
+    assert.equal(await panel.locator('#suggestion').isVisible(), false);
     await checkBounds(336);
     await checkScroll();
     assert.deepEqual(await layout(), desktop);

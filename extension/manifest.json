@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Watson.ai — сделки в Telegram Web",
-  "description": "Сверка условий заказа, одобрение ссылки и статус оплаты через MCP ЮKassa.",
-  "version": "0.1.5",
+  "description": "Разбор переписки и сопровождение сделок в Telegram WebA.",
+  "version": "0.1.6",
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1/*"],
   "background": { "service_worker": "worker.js" },

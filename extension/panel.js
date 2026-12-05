@@ -79,7 +79,7 @@
   const panel = get('panel');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, knowledge: null, orders: [], selection: '',
-    card: null, accepted: false, suggestion: null, error: '', busy: '', message: '', palette: ''
+    card: null, accepted: false, suggestion: null, telegramHistory: false, error: '', busy: '', message: '', palette: ''
   };
   const problems = {
     mcp_auth: 'Сверьте токен тестового магазина.', mcp_timeout: 'Ответ MCP задержался.',
@@ -266,7 +266,8 @@
     running?.controller.abort();
     running = null;
     state.epoch++;
-    Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, selection: '', error: '', busy: '', message: '' });
+    Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, telegramHistory: false,
+      selection: '', error: '', busy: '', message: '' });
     if (!keepFrame) state.frame = null;
     lastSync = 0;
   }
@@ -355,6 +356,7 @@
       }
       state.orders = response.orders;
       state.knowledge = response.knowledge;
+      state.telegramHistory = response.telegramHistory === true;
       showCard(response.card);
       state.error = '';
     } catch (error) {
@@ -432,14 +434,40 @@
     showCard(card);
   }
 
+  async function telegramHistory(run, peer, progress) {
+    const pages = [];
+    const seen = new Set();
+    let beforeId;
+    do {
+      if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
+      const page = await api('/api/telegram/history', { org: run.org, chat: run.chat, peer, ...(beforeId && { beforeId }) });
+      const pageMessages = [];
+      for (const message of page.messages) {
+        const id = String(message.id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pageMessages.push({ ...message, id });
+      }
+      pages.push(pageMessages);
+      progress({ count: seen.size });
+      const next = page.nextBeforeId;
+      if (next !== null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) {
+        return { messages: pages.reverse().flat(), complete: false };
+      }
+      beforeId = next;
+    } while (beforeId);
+    return { messages: pages.reverse().flat(), complete: true };
+  }
+
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
     if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
     const marker = adapter.historyMarker(frame);
-    const first = !marker && adapter.isEmptyDirect(frame);
-    if (!marker && !first) return;
+    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
+    const first = !peer && !marker && adapter.isEmptyDirect(frame);
+    if (!marker && !first && !peer) return;
     const prior = state.suggestion;
-    if (first ? prior?.first : prior && !newerMarker(marker, prior.marker)) return;
+    if (first ? prior?.first : prior && (!marker || !newerMarker(marker, prior.marker))) return;
     const controller = new AbortController();
     const record = { marker, first, phase: 'reading', count: 0 };
     const run = { org, controller, current: () => running === run && !controller.signal.aborted && isActive() &&
@@ -452,23 +480,33 @@
       if (!(await rpc({ kind: 'active', href: location.href }))?.data || !run.current()) return;
       run.chat = await adapter.chatHash(frame.key);
       if (!run.current()) return;
-      if (first) {
-        Object.assign(record, { phase: 'model' });
+      async function proposeOutreach() {
+        Object.assign(record, { phase: 'model', first: true });
         render();
         const result = await api('/api/outreach', { org, chat: run.chat });
         if (!run.current() || !adapter.isEmptyDirect(frame)) return;
         Object.assign(record, result, { phase: 'ready' });
+      }
+      if (first) {
+        await proposeOutreach();
       } else {
         const latestMedia = state.session.assistant && adapter.attachment(frame);
         const mediaId = latestMedia && latestMedia.closest('[data-message-id]')?.dataset.messageId;
         const attachment = mediaId === marker ? globalThis.watsonAttachments.fromChat(latestMedia).catch(() => null) : null;
-        const { messages, complete } = await adapter.collectHistory(frame, { signal: controller.signal, onProgress: ({ count }) => {
+        const onProgress = ({ count }) => {
           if (run.current() && count !== record.count) {
             record.count = count;
             render();
           }
-        } });
-        if (!run.current() || !messages.length) return;
+        };
+        const { messages, complete } = peer ? await telegramHistory(run, peer, onProgress)
+          : await adapter.collectHistory(frame, { signal: controller.signal, onProgress });
+        if (!run.current()) return;
+        if (!messages.length) {
+          if (peer && adapter.isEmptyDirect(frame)) await proposeOutreach();
+          else if (peer) Object.assign(record, { phase: 'ready', count: 0, complete });
+          return;
+        }
         const last = messages.at(-1);
         Object.assign(record, { phase: 'model', count: messages.length, complete, marker: last?.id || marker });
         render();
@@ -534,6 +572,7 @@
       state.frame = frame;
       state.orders = response.orders;
       state.knowledge = response.knowledge;
+      state.telegramHistory = response.telegramHistory === true;
       showCard(response.card);
       lastSync = performance.now();
       toggle(true, { focus: false, refresh: false });
@@ -633,10 +672,11 @@
   });
   get('org').addEventListener('change', async (event) => {
     if (selecting) return;
+    const org = event.target.value;
     selecting = true;
     clear(true);
     render();
-    const result = await rpc({ kind: 'selectOrg', org: event.target.value });
+    const result = await rpc({ kind: 'selectOrg', org });
     selecting = false;
     if (result?.data) {
       epochOfSession++;

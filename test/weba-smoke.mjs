@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { launchFixture, signIn } from './fixture-browser.mjs';
+import { readFile } from 'node:fs/promises';
+import { launchFixture } from './fixture-browser.mjs';
 
 const webA = 'https://web.telegram.org/a/';
 const first = 'Что входит в тариф «Стандарт»?';
@@ -43,21 +44,18 @@ try {
     </div>` }));
 
   await page.goto(webA + '#501');
+  const adapterSource = await readFile(new URL('../extension/weba.js', import.meta.url), 'utf8');
+  await page.addScriptTag({ content: 'const OT_CONFIG = { fixture: false };\n' + adapterSource });
   const layout = () => page.locator('#Main').evaluate((element) =>
     ({ rect: element.getBoundingClientRect().toJSON(), width: element.style.width }));
   const before = await layout();
-  const panel = page.getByRole('complementary', { name: /Watson\.ai/u });
   await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
-  await signIn(preview);
-  const analyze = panel.locator('#analyze');
-  const capture = panel.locator('#capture');
-  const captured = async (text) => {
-    await analyze.click();
-    await capture.filter({ hasText: text }).waitFor();
-    assert.equal(await capture.textContent(), text);
-  };
-
-  await captured(first);
+  const capture = () => page.evaluate(() => {
+    const adapter = globalThis.otmetkaWebA;
+    const frame = adapter.current();
+    return adapter.capture(frame, adapter.selection(frame), false)?.text;
+  });
+  assert.equal(await capture(), first);
   assert.deepEqual(await layout(), before);
   await page.locator('.Message.own .text-content').evaluate((element) => {
     const range = document.createRange();
@@ -66,7 +64,7 @@ try {
     selection.removeAllRanges();
     selection.addRange(range);
   });
-  await captured(own);
+  assert.equal(await capture(), own);
 
   await page.evaluate(() => { location.hash = '#502'; });
   await page.locator('.MessageList').evaluate((list, text) => {
@@ -81,9 +79,69 @@ try {
         </div>
       </article>`;
   }, caption);
-  await captured(caption);
-  assert.equal(await page.locator('#editable-message-text').innerText(), '');
-  console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true }));
+  assert.equal(await capture(), caption);
+
+  const list = page.locator('.MessageList');
+  const composer = page.locator('#editable-message-text');
+  await composer.fill('Несохранённый черновик Telegram');
+  const prepareHistory = (loadPrevious) => list.evaluate((element, addPrevious) => {
+    element.onscroll = null;
+    element.style.height = '180px';
+    element.style.overflowAnchor = 'none';
+    const slide = element.querySelector('.Transition_slide-active');
+    const messages = document.createElement('div');
+    messages.className = 'messages-container';
+    const row = (id, own, text) => `<article class="Message${own ? ' own' : ''}" data-message-id="${id}" style="min-height: 48px">
+      <p class="text-content">${text}</p></article>`;
+    messages.innerHTML = '<div class="backwards-trigger"></div>' +
+      Array.from({ length: 8 }, (_, index) => row(20 + index, index % 2, 'Реплика ' + (index + 1))).join('') +
+      '<div class="list-bottom-marker"></div>';
+    messages.querySelector('[data-message-id="26"]').insertAdjacentHTML('beforeend',
+      '<img class="full-media" width="1" height="1" alt="">');
+    slide.replaceChildren(messages);
+    element.scrollTop = element.scrollHeight;
+    if (addPrevious) element.onscroll = () => {
+      if (element.scrollTop <= 1 && !messages.querySelector('[data-message-id="1"]')) {
+        messages.querySelector('.backwards-trigger').insertAdjacentHTML('afterend',
+          row(1, false, 'Старый вопрос') + row(2, true, 'Старый ответ'));
+      }
+    };
+    return element.scrollTop;
+  }, loadPrevious);
+
+  await prepareHistory(true);
+  const anchorOffset = () => list.evaluate((element) =>
+    element.querySelector('[data-message-id="27"]').getBoundingClientRect().top - element.getBoundingClientRect().top);
+  const beforeScan = await anchorOffset();
+  const history = await page.evaluate(async () => {
+    const adapter = globalThis.otmetkaWebA;
+    return adapter.collectHistory(adapter.current());
+  });
+  assert.equal(history.complete, true);
+  assert.deepEqual(history.messages.map(({ id }) => id), ['1', '2', '20', '21', '22', '23', '24', '25', '26', '27']);
+  assert.deepEqual(history.messages.find(({ id }) => id === '2'), { id: '2', role: 'staff', text: 'Старый ответ' });
+  assert.deepEqual(history.messages.find(({ id }) => id === '26'), { id: '26', role: 'buyer', text: 'Реплика 7', media: 'photo' });
+  assert(Math.abs(await anchorOffset() - beforeScan) < 2, 'History collection restores the original anchor');
+
+  const start = await prepareHistory(false);
+  await page.evaluate(() => {
+    const adapter = globalThis.otmetkaWebA;
+    globalThis.testHistoryScan = adapter.collectHistory(adapter.current());
+  });
+  await page.waitForFunction((initial) => document.querySelector('.MessageList').scrollTop < initial, start);
+  const newTop = await list.evaluate((element) => {
+    location.hash = '#503';
+    element.dataset.listKey = '503_-1_thread';
+    document.querySelector('.ChatInfo .Avatar').dataset.peerId = '503';
+    element.scrollTop = 41;
+    return element.scrollTop;
+  });
+  const interrupted = await page.evaluate(() => globalThis.testHistoryScan);
+  assert.equal(interrupted.complete, false);
+  assert.equal(await list.evaluate((element) => element.scrollTop), newTop);
+  assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
+  console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
+    restoredHistoryPosition: true, abortedOnChatChange: true }));
 } finally {
   await preview.close();
 }

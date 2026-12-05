@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
+import { Knowledge } from '../server/knowledge.mjs';
 import { launchFixture, signIn, evidence } from './fixture-browser.mjs';
 
 const model = process.env.BROWSER_MODEL || 'fixture';
@@ -10,6 +12,8 @@ const { page, context, origin, app } = env;
 const stage = [];
 let paymentEvidence;
 const panel = page.getByRole('complementary', { name: /Watson\.ai/u });
+const suggestion = panel.locator('#suggestion-draft');
+const composer = page.locator('#editable-message-text');
 const ask = (name) => panel.getByRole('button', { name });
 const shot = (name) => page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' });
 const step = (text) => { stage.push(text); console.log('✓ ' + text); };
@@ -19,10 +23,11 @@ async function add(choice) {
   await page.getByLabel('Учебные реплики').selectOption(choice);
   await page.getByRole('button', { name: 'Добавить в чат' }).click();
 }
-async function inspect(word) {
-  const field = word.endsWith('.') ? '#reason' : '#payment';
-  const exact = new RegExp('^' + word.replaceAll('.', '[.]') + '$', 'u');
-  await panel.locator(field).filter({ hasText: exact }).waitFor({ timeout: 60_000 });
+async function inspectPayment(text) {
+  await panel.locator('#payment').filter({ hasText: text }).waitFor({ timeout: 60_000 });
+}
+async function inspectHistory(count) {
+  await panel.locator('#conversation-status').filter({ hasText: 'Прочитано · ' + count }).waitFor({ timeout: 60_000 });
 }
 
 try {
@@ -32,21 +37,58 @@ try {
   assert(await launcher.evaluate((element) => element.matches(':focus-visible')));
   await page.keyboard.press('Enter');
   await panel.waitFor();
+  await ask('Войти').waitFor();
+  assert.equal(await suggestion.isVisible(), false);
   await signIn(env, { fromPanel: true });
-  await ask('Разобрать сообщение').click();
-  await panel.getByRole('button', { name: /Подтвердить 3\s?980/u }).waitFor({ timeout: 60_000 });
-  await panel.getByText(/Прайс «Линия курса»/u).waitFor();
+  const knowledgeGate = panel.locator('#knowledge-gate-title').filter({ hasText: /баз/iu });
+  await knowledgeGate.waitFor();
+  assert.equal(await suggestion.isVisible(), false);
+  assert.equal(app.store.get('SELECT count(*) AS total FROM orders').total, 0);
+
+  const knowledge = new Knowledge(app.store, { mode: 'fixture', model: { provider: model },
+    dataDir: dirname(app.store.get('PRAGMA database_list').file) });
+  const courses = { id: 'kurs', storeRef: 'fixture-kurs' };
+  const studio = { id: 'ateliye', storeRef: 'fixture-ateliye' };
+  async function addSource(org, text) {
+    knowledge.register(org, org.storeRef);
+    const id = randomUUID();
+    const bytes = Buffer.from(text);
+    await knowledge.upload(org, { id, name: 'Прайс.txt', mime: 'text/plain',
+      size: bytes.length, offset: 0, data: bytes.toString('base64') });
+    return id;
+  }
+  const sourceId = await addSource(courses, 'Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.');
+  await addSource(studio, 'Прайс ателье. Тариф «Стандарт» стоит 1650 ₽ за место.');
+  knowledge.manage(courses, { sourceId, action: 'disable' });
+  await page.reload();
+  await launcher.click();
+  await knowledgeGate.waitFor();
+  assert.equal(await suggestion.isVisible(), false);
+  assert.equal(app.store.get('SELECT count(*) AS total FROM orders').total, 0);
+  knowledge.manage(courses, { sourceId, action: 'enable' });
+  await page.reload();
+  await launcher.click();
+
+  await inspectHistory(2);
+  await suggestion.waitFor();
+  assert.ok((await suggestion.textContent()).trim());
+  await panel.locator('#copy').waitFor();
+  assert(await panel.locator('#copy').isEnabled());
+  assert.equal(await composer.innerText(), '');
+  assert.equal(await ask('Разобрать сообщение').count(), 0);
+  await ask(/Подтвердить 3\s?980/u).waitFor({ timeout: 60_000 });
+  assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
   await shot('01-proposal-light');
-  step('Вход сотрудника, фокус с клавиатуры, заказ на 3 980 ₽ и источник цены');
+  step('Вход, активная база, автоматическая подсказка и заказ на 3 980 ₽');
   await hold();
 
   await ask(/Подтвердить 3\s?980/u).click();
-  await inspect('Платёж ожидается');
+  await inspectPayment('Платёж ожидается');
   const link = panel.getByRole('link', { name: 'Открыть оплату' });
   const originalUrl = await link.getAttribute('href');
   assert.match(originalUrl, /fixture-kurs/);
-  const version = await page.locator('#order-number').textContent();
-  await ask('Вставить в чат').click();
+  const originalOrder = app.store.get('SELECT id, version FROM orders');
+  await ask('Вставить в Telegram').click();
   await page.waitForFunction(() => document.getElementById('editable-message-text').innerText.includes('Ссылка на оплату'));
   await page.getByRole('button', { name: 'Отправить', exact: true }).click();
   await shot('02-pending-light');
@@ -54,15 +96,16 @@ try {
   await hold();
 
   await add('again');
-  await ask('Разобрать сообщение').click();
-  await inspect('Найдена ссылка на платёж этого заказа.');
+  await inspectHistory(4);
+  await inspectPayment('Платёж ожидается');
   assert.equal(await link.getAttribute('href'), originalUrl);
-  assert.equal(await page.locator('#order-number').textContent(), version);
+  assert.deepEqual(app.store.get('SELECT id, version FROM orders'), originalOrder);
   assert.equal(app.store.all('SELECT id FROM fixture_payments').length, 1);
   await add('paid');
-  await ask('Разобрать сообщение').click();
-  await inspect('Платёж ожидается.');
-  await inspect('Платёж ожидается');
+  await inspectHistory(5);
+  await inspectPayment('Платёж ожидается');
+  await ask('Проверить статус').click();
+  await page.waitForFunction(() => !document.getElementById('otmetka-extension').shadowRoot.getElementById('check').disabled);
   step('Повторная просьба возвращает ту же ссылку, слова клиента оставляют pending');
   await hold();
 
@@ -73,8 +116,7 @@ try {
     throw error;
   });
   await page.bringToFront();
-  await inspect('Сделка завершена');
-  await panel.getByText('Платёж ожидается.', { exact: true }).waitFor({ state: 'hidden' });
+  await inspectPayment('Сделка завершена');
   await page.locator('#otmetka-celebration').waitFor();
   assert.equal(await page.locator('#otmetka-celebration').evaluate((node) => getComputedStyle(node).pointerEvents), 'none');
   await page.waitForTimeout(160);
@@ -87,15 +129,14 @@ try {
   }));
   assert(trail.some(({ tool, result }) => tool === 'get_payment' && result === 'succeeded'));
   assert(trail.some(({ tool, result }) => tool === 'get_payment' && result === 'pending'));
-  paymentEvidence = { order: version, paymentRef: settledPayment.provider_id.slice(0, 8),
+  paymentEvidence = { order: '№ ' + settledOrder.id.slice(0, 8).toUpperCase() + ' · v' + settledOrder.version,
+    paymentRef: settledPayment.provider_id.slice(0, 8),
     currency: settledPayment.currency, amountMinor: settledPayment.amount_minor, track: trail };
   await page.locator('#otmetka-celebration').waitFor({ state: 'detached' });
-  await ask('Разобрать сообщение').click();
-  await inspect('Сделка завершена.');
   await page.reload();
-  await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
-  await inspect('Сделка завершена');
-  assert.equal(await page.locator('#order-number').textContent(), version);
+  await launcher.click();
+  await inspectPayment('Сделка завершена');
+  assert.deepEqual(app.store.get('SELECT id, version FROM orders'), originalOrder);
   assert.equal(await page.locator('#otmetka-celebration').count(), 0);
   step('Оплата на стенде, фоновый get_payment, одно конфетти и сохранение после перезагрузки');
   await hold();
@@ -115,12 +156,8 @@ try {
   step('Тёмная тема и смена пользовательского акцента применяются без перезагрузки');
 
   await page.getByRole('button', { name: /Алексей Иванов/u }).click();
-  await panel.locator('#capture').filter({ hasText: /Вы обещали 1\s?800 ₽ за место/u }).waitFor();
-  await panel.getByRole('heading', { name: 'Черновик ответа' }).waitFor({ state: 'hidden' });
-  assert.equal(await page.locator('#editable-message-text').innerText(), '');
-  await ask('Разобрать сообщение').click();
-  await panel.locator('#reason').filter({ hasText: /Согласуйте актуальную сумму с покупателем/u }).waitFor({ timeout: 60_000 });
-  await panel.getByText(/1\s?800 ₽ за место/u).waitFor();
+  await panel.locator('#conflict').filter({ hasText: /1\s?800\s+₽ за место/u }).waitFor({ timeout: 60_000 });
+  assert.equal(await composer.innerText(), '');
   assert(await ask(/Подтвердить 3\s?980/u).isDisabled());
   await shot('05-price-conflict');
   await page.getByRole('checkbox', { name: 'Покупатель согласовал актуальную сумму' }).check();
@@ -129,20 +166,13 @@ try {
   await hold();
 
   await page.getByRole('button', { name: /Ольга Волкова/u }).click();
-  await panel.locator('#capture').filter({ hasText: 'Берём «Стандарт» на двоих, пришлите ссылку.' }).waitFor();
   await panel.getByLabel('Бизнес', { exact: true }).selectOption('ateliye');
-  await add('quote');
-  await page.locator('.Message[data-message-id="2"] .text-content').evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const selection = document.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+  await page.waitForFunction(() => {
+    const business = document.getElementById('otmetka-extension').shadowRoot.getElementById('org');
+    return business.value === 'ateliye' && !business.disabled;
   });
-  await ask('Разобрать сообщение').click();
-  assert.equal(await panel.locator('#capture').textContent(), 'Берём «Стандарт» на двоих, пришлите ссылку.');
   await ask(/Подтвердить 3\s?300/u).click({ timeout: 60_000 });
-  await inspect('Платёж ожидается');
+  await inspectPayment('Платёж ожидается');
   assert.match(await link.getAttribute('href'), /fixture-ateliye/);
   await shot('06-second-business');
   step('Второй бизнес рассчитывает 3 300 ₽ и обращается к отдельному магазину');

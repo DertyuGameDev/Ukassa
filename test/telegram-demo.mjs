@@ -1,102 +1,148 @@
 import assert from 'node:assert/strict';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { root } from '../server/config.mjs';
+import { Knowledge } from '../server/knowledge.mjs';
 import { evidence, launchFixture, signIn } from './fixture-browser.mjs';
 
 const webA = 'https://web.telegram.org/a/';
 const publicOrigin = process.env.BROWSER_ORIGIN;
-const staffKey = process.env.BROWSER_STAFF_KEY;
 const record = process.env.RECORD_BROWSER === '1';
-if (publicOrigin) assert(staffKey, 'BROWSER_STAFF_KEY is required for the HTTPS stand.');
-const model = process.env.BROWSER_MODEL || 'fixture';
-const modelLabel = publicOrigin ? (process.env.BROWSER_MODEL_LABEL || 'Модель Ollama') : {
-  codex: 'Модель Codex', ollama: 'Модель Ollama', fixture: 'Тестовый разбор'
-}[model];
-const env = await launchFixture({ model: publicOrigin ? 'fixture' : model,
-  fixtureExtension: false, telegramDemo: !publicOrigin, publicOrigin, inspectPanel: true, record });
-const { context, page } = env;
-const hold = () => record ? page.waitForTimeout(1700) : Promise.resolve();
+const model = publicOrigin ? 'fixture' : process.env.BROWSER_MODEL || 'fixture';
+const env = await launchFixture({
+  model, fixtureExtension: false, telegramDemo: !publicOrigin, publicOrigin, inspectPanel: true, record
+});
+const { app, context, page, origin } = env;
+const baseOrigin = publicOrigin ? new URL(publicOrigin).origin : origin;
+const name = publicOrigin ? 'telegram-https' : 'telegram-' + model;
+const shot = (stage) => page.screenshot({ path: join(evidence, name + '-' + stage + '.png'), animations: 'disabled' });
+const hold = () => record ? page.waitForTimeout(1400) : Promise.resolve();
+const timeout = 95_000;
+let confirmations = 0;
+context.on('request', (request) => {
+  if (request.method() === 'POST' && request.url() === baseOrigin + '/api/v1/confirm') confirmations += 1;
+});
+
+async function seedLocalProfile() {
+  const knowledge = new Knowledge(app.store, {
+    mode: 'fixture', model: { provider: model }, dataDir: dirname(app.store.get('PRAGMA database_list').file)
+  });
+  const org = { id: 'kurs', storeRef: 'fixture-kurs' };
+  const bytes = Buffer.from('Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.');
+  knowledge.register(org, org.storeRef);
+  await knowledge.upload(org, {
+    id: randomUUID(), name: 'Прайс.txt', mime: 'text/plain', size: bytes.length, offset: 0, data: bytes.toString('base64')
+  });
+  const worker = context.serviceWorkers().find((candidate) => new URL(candidate.url()).hostname === env.extensionId);
+  assert(worker, 'Fixture extension service worker is missing.');
+  // Disable the bundled demo account in this isolated browser to exercise the staff sign-in form.
+  await worker.evaluate(() => chrome.storage.session.set({ demoSignedOut: true }));
+  await signIn(env);
+}
+
+async function seedHostedDemo() {
+  const options = await context.newPage();
+  try {
+    await options.goto('chrome-extension://' + env.extensionId + '/options.html');
+    await options.getByRole('button', { name: 'Войти в демо', exact: true }).click({ timeout });
+    await options.locator('#message').filter({ hasText: 'Демо открыто. Вернитесь в чат.' }).waitFor({ timeout });
+    await options.getByRole('button', { name: 'Создать демо-базу' }).click({ timeout });
+    await options.getByLabel('Файлы о компании').setInputFiles({
+      name: 'Учебный прайс.txt', mimeType: 'text/plain',
+      buffer: Buffer.from('В учебном магазине одно пробное занятие стоит 19,90 ₽. Оплата тестовая.')
+    });
+    await options.getByRole('button', { name: 'Загрузить файлы' }).click();
+    await options.locator('#knowledge-status').filter({ hasText: 'База подключена.' }).waitFor({ timeout });
+  } finally {
+    await options.close();
+    await page.bringToFront();
+  }
+}
+
 const fixtures = {
-  '': { file: 'index.html', contentType: 'text/html' },
-  'demo.css': { file: 'demo.css', contentType: 'text/css' },
-  'demo.js': { file: 'demo.js', contentType: 'text/javascript' }
+  '/a/': { file: 'index.html', contentType: 'text/html' },
+  '/a/demo.css': { file: 'demo.css', contentType: 'text/css' },
+  '/a/demo.js': { file: 'demo.js', contentType: 'text/javascript' }
 };
 
 try {
+  if (publicOrigin) await seedHostedDemo();
+  else await seedLocalProfile();
+
   const peer = String(randomInt(100_000, 99_999_999));
   await page.route(webA + '**', async (route) => {
-    const asset = fixtures[new URL(route.request().url()).pathname.slice(3)];
+    const asset = fixtures[new URL(route.request().url()).pathname];
     if (!asset) return route.abort();
-    const body = await readFile(join(root, 'demo', asset.file), 'utf8');
-    return route.fulfill({ contentType: asset.contentType, body: body.replace(/\b501\b/g, peer).replaceAll('/demo/demo.', '/a/demo.') });
+    let body = (await readFile(join(root, 'demo', asset.file), 'utf8'))
+      .replace(/\b501\b/g, peer).replaceAll('/demo/demo.', '/a/demo.');
+    if (publicOrigin && asset.file === 'demo.js') {
+      body = body.replace('Берём «Стандарт» на двоих, пришлите ссылку.',
+        'Хочу купить одно пробное занятие. Пришлите ссылку для оплаты.');
+    }
+    return route.fulfill({ contentType: asset.contentType + '; charset=utf-8', body });
   });
-  await page.goto(webA);
-  const panel = page.getByRole('complementary', { name: /Watson\.ai/u });
-  const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
-  if (publicOrigin) {
-    await launcher.focus();
-    await page.keyboard.press('Enter');
-    await signIn(env, { staffKey });
-  }
-  await panel.getByText(modelLabel, { exact: true }).waitFor();
-  const summary = panel.locator('#examples summary');
-  await summary.focus();
-  assert(await summary.evaluate((element) => element.matches(':focus-visible')));
-  await page.keyboard.press('Enter');
-  await page.keyboard.press('Tab');
-  assert(await panel.getByLabel('Сценарий').evaluate((element) => element.matches(':focus')));
-  await page.keyboard.press('Tab');
-  const analyze = panel.getByRole('button', { name: 'Разобрать пример' });
-  assert(await analyze.evaluate((element) => element.matches(':focus')));
-  await page.keyboard.press('Enter');
+  await page.goto(webA + '#' + peer);
+  await page.locator('.MessageList .Message:not(.own)').waitFor();
+  await page.locator('.MessageList').evaluate((list, id) => {
+    list.dataset.listKey = id + '_-1_thread';
+    const end = document.createElement('div');
+    end.className = 'list-bottom-marker';
+    list.append(end);
+  }, peer);
 
-  const confirmation = panel.getByRole('button', { name: /Подтвердить 3\s?980/u });
-  await confirmation.waitFor({ timeout: 95_000 });
-  await panel.getByText(/Прайс «Линия курса»/u).waitFor();
-  const name = publicOrigin ? 'telegram-https' : 'telegram-' + model;
-  await page.screenshot({ path: join(evidence, name + '-proposal.png'), animations: 'disabled' });
+  const panel = page.getByRole('complementary', { name: 'Watson.ai', exact: true });
+  const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
+  // The local WebA demo build opens its panel automatically. The hosted build waits for the launcher.
+  if (publicOrigin) await launcher.click();
+  await panel.locator('#conversation-status').filter({ hasText: 'Прочитано · 2' }).waitFor({ timeout });
+  const suggestion = panel.locator('#suggestion-draft');
+  await suggestion.waitFor({ timeout });
+  assert.ok((await suggestion.textContent()).trim());
+  assert.equal(await page.locator('#editable-message-text').innerText(), '');
+  const confirmation = panel.getByRole('button', { name: publicOrigin ? /Подтвердить 19,90/u : /Подтвердить 3\s?980/u });
+  await confirmation.waitFor({ timeout });
+  assert.equal(confirmations, 0);
+  await shot('proposal');
   await hold();
   await confirmation.click();
-  const checkout = panel.getByRole('link', { name: 'Открыть симулятор' });
-  await checkout.waitFor({ timeout: 35_000 });
-  const link = await checkout.getAttribute('href');
-  assert(new URL(link).hostname === '127.0.0.1' || (publicOrigin && new URL(link).origin === publicOrigin));
-  assert.match(new URL(link).pathname, /\/demo\/pay\/fixture-kurs\//);
-  await hold();
 
-  await panel.getByLabel('Сценарий').selectOption('resend');
-  await analyze.click();
-  await panel.locator('#reason').filter({ hasText: 'Найдена ссылка на платёж этого заказа.' }).waitFor({ timeout: 95_000 });
-  assert.equal(await checkout.getAttribute('href'), link);
-  await hold();
-  const [buyer] = await Promise.all([context.waitForEvent('page'), checkout.click()]);
-  await buyer.getByRole('button', { name: 'Оплатить на стенде' }).click();
-  await buyer.getByText('Оплачено на стенде', { exact: true }).waitFor();
-  await hold();
+  const payment = panel.locator('#payment');
+  await payment.filter({ hasText: /^Платёж ожидается$/u }).waitFor({ timeout });
+  const link = panel.getByRole('link', { name: 'Открыть симулятор', exact: true });
+  const checkout = new URL(await link.getAttribute('href'));
+  assert.equal(checkout.origin, baseOrigin);
+  assert.match(checkout.pathname, publicOrigin
+    ? /^\/demo\/pay\/fixture-[a-f0-9]{32}\/[a-f0-9-]{36}$/u
+    : /^\/demo\/pay\/fixture-kurs\/[a-f0-9-]{36}$/u);
+  const [buyer] = await Promise.all([context.waitForEvent('page'), link.click()]);
+  await buyer.waitForURL(checkout.href);
+  await buyer.getByText('Симулятор MCP', { exact: true }).waitFor();
+  await buyer.getByRole('button', { name: 'Оплатить на стенде', exact: true }).click();
+  await buyer.getByRole('status').filter({ hasText: /^Оплачено на стенде$/u }).waitFor({ timeout });
   await buyer.close();
   await page.bringToFront();
-  await panel.locator('#payment').filter({ hasText: 'Сделка завершена' }).waitFor({ timeout: 30_000 });
-  await page.locator('#otmetka-celebration').waitFor({ timeout: 10_000 });
-  await page.screenshot({ path: join(evidence, name + '-complete.png'), animations: 'disabled' });
+  await payment.filter({ hasText: /^Сделка завершена$/u }).waitFor({ timeout });
+  assert.equal(await payment.getAttribute('data-status'), 'succeeded');
+  assert.equal(confirmations, 1);
+  if (!publicOrigin) assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 1);
+  await shot('complete');
   await hold();
   await panel.getByRole('button', { name: 'Закрыть панель' }).focus();
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   assert(await launcher.evaluate((element) => element.matches(':focus')));
-  const proof = { checkedAt: new Date().toISOString(), tab: webA, dialogue: 'synthetic DOM served to test browser',
-    server: publicOrigin || 'loopback', model: modelLabel, mode: 'mcp-fixture', keyboard: 'passed',
-    amountMinor: 398000, reusedCheckout: true, finalPaymentStatus: 'succeeded', confetti: true };
+
+  const proof = {
+    checkedAt: new Date().toISOString(), tab: webA, dialogue: 'synthetic DOM served to test browser',
+    server: publicOrigin || 'loopback', model, mode: 'mcp-fixture', keyboard: 'passed',
+    amountMinor: publicOrigin ? 1990 : 398000, automaticSuggestion: true, confirmations, finalPaymentStatus: 'succeeded'
+  };
   await writeFile(join(evidence, name + '.json'), JSON.stringify(proof, null, 2) + '\n');
   console.log(JSON.stringify(proof));
-  if (record) {
-    console.log(JSON.stringify({ managerTake: await page.video().path(), buyerTake: await buyer.video().path() }));
-  }
+  if (record) console.log(JSON.stringify({ managerTake: await page.video().path(), buyerTake: await buyer.video().path() }));
 } catch (error) {
-  if ((await page.title()).includes('Учебный чат')) {
-    await page.screenshot({ path: join(evidence, 'telegram-' + (publicOrigin ? 'https' : model) + '-failure.png') }).catch(() => {});
-  }
+  if ((await page.title()).includes('Учебный чат')) await shot('failure').catch(() => {});
   throw error;
 } finally {
   await env.close();
