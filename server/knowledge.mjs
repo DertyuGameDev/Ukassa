@@ -28,6 +28,7 @@ const inlineDemoVersions = 6;
 const emptyIndex = { text: '', truncated: false };
 const zipName = /\.zip$/iu;
 const tablePrefixes = [worksheetTitlePrefix, worksheetCheckPrefix, sqlTablePrefix, sqliteTablePrefix];
+const contextCacheLimit = 32;
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -71,6 +72,17 @@ const usableSources = `FROM knowledge_sources s JOIN knowledge_files f
   ORDER BY f.updated DESC, f.id`;
 const tokenize = (value) => [...new Set((value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).map((word) => word.slice(0, 7)))];
 
+export function snapshotKnowledgeRevision(db, org) {
+  const tables = db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table' AND
+    name IN ('knowledge_shops','knowledge_sources','knowledge_files')`).all().map(({ name }) => name);
+  if (!tables.includes('knowledge_shops') || !tables.includes('knowledge_files')) return;
+  if (!db.prepare('SELECT 1 FROM knowledge_shops WHERE shop_ref = ? AND org = ?').get(org.storeRef, org.id)) return;
+  const rows = tables.includes('knowledge_sources') ? db.prepare('SELECT f.id, f.updated ' + usableSources).all(org.storeRef) :
+    db.prepare(`SELECT id, updated FROM knowledge_files WHERE shop_ref = ? AND received = size AND excerpt != ''
+      ORDER BY updated DESC, id`).all(org.storeRef);
+  return knowledgeRevision(rows);
+}
+
 function completeRows(text, limit) {
   if (text.length <= limit) return text;
   return text.slice(0, Math.max(0, text.lastIndexOf('\n', limit)));
@@ -113,9 +125,11 @@ function conflictingChunk() {
 }
 
 export class Knowledge {
-  constructor(store, settings) {
+  constructor(store, settings, { contexts = new Map(), indexAttempt } = {}) {
     this.store = store;
     this.settings = settings;
+    this.contexts = contexts;
+    this.indexAttempt = indexAttempt;
     this.externalDemoChunks = settings.demoProfile && !!(settings.saveKnowledgeChunk && settings.loadKnowledgeChunk);
     this.checkedInlineXlsx = new Set();
     this.store.transaction(() => {
@@ -176,9 +190,21 @@ export class Knowledge {
     };
   }
 
-  context(org) {
-    if (!this.current(org)) return null;
-    return buildKnowledgeContext(this.store.all('SELECT f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef));
+  context(org, status = this.status(org)) {
+    if (!status.sourceNames.length) return null;
+    const key = (revision) => JSON.stringify([this.settings.mode, this.settings.publicOrigin, org.id, org.storeRef, revision]);
+    const currentKey = key(status.revision);
+    const cached = this.contexts.get(currentKey);
+    if (cached) {
+      this.contexts.delete(currentKey);
+      this.contexts.set(currentKey, cached);
+      return cached;
+    }
+    const built = buildKnowledgeContext(this.store.all('SELECT f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef));
+    if (!built) return null;
+    this.contexts.set(key(built.revision), Object.freeze(built));
+    if (this.contexts.size > contextCacheLimit) this.contexts.delete(this.contexts.keys().next().value);
+    return built;
   }
 
   details(org) {
@@ -204,7 +230,8 @@ export class Knowledge {
       }
     }
     files.sort((a, b) => b.updated - a.updated);
-    return { ...this.status(org), shopId: current?.shop_ref, guide: current?.guide || '', context: this.context(org), files,
+    const status = this.status(org);
+    return { ...status, shopId: current?.shop_ref, guide: current?.guide || '', context: this.context(org, status), files,
       sources: [...sources.values()] };
   }
 
@@ -547,20 +574,24 @@ export class Knowledge {
     this.requireShop(org);
     const file = this.store.get('SELECT * FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
     if (!file || file.received !== file.size) throw new AppError(404, 'file_missing', 'Сначала загрузите файл в эту базу.');
+    const attempt = this.indexAttempt ?? {};
+    attempt.updated ??= file.updated;
+    if (attempt.updated !== file.updated) return { indexed: !!file.excerpt };
     const model = attachment?.type === 'visual' ? this.settings.conversationModel || this.settings.model : this.settings.model;
-    const parsed = attachment ? await assistantTask(model, 'attachment', attachment) :
+    const parsed = attempt.parsed ??= attachment ? await assistantTask(model, 'attachment', attachment) :
       await this.indexFile(org.storeRef, file);
     const excerpt = parsed.text || parsed.summary;
     const truncated = Number(attachment ? !!excerpt : parsed.truncated);
     if (excerpt) this.store.transaction(() => {
       const updated = this.store.run(`UPDATE knowledge_files SET excerpt = ?, truncated = ?, updated = max(updated + 1, ?)
-        WHERE shop_ref = ? AND id = ? AND (excerpt != ? OR truncated != ?)`,
-      excerpt, truncated, Date.now(), org.storeRef, id, excerpt, truncated);
+        WHERE shop_ref = ? AND id = ? AND updated = ? AND (excerpt != ? OR truncated != ?)`,
+      excerpt, truncated, Date.now(), org.storeRef, id, attempt.updated, excerpt, truncated);
       this.checkDemoMetadataCapacity();
       const active = updated.changes && this.store.get(`SELECT 1 FROM knowledge_sources
         WHERE shop_ref = ? AND active_id = ? AND enabled = 1 AND deleted = 0`, org.storeRef, id);
       if (active) this.clearGuide(org);
     });
-    return { indexed: !!(excerpt || file.excerpt) };
+    const saved = this.store.get('SELECT length(excerpt) > 0 AS indexed FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
+    return { indexed: !!saved?.indexed };
   }
 }

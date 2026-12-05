@@ -85,13 +85,14 @@ const documentation = new Map([
   ['/docs.css', ['docs.css', 'text/css; charset=utf-8']]
 ]);
 
-export function makeApplication(settings, { budgets = new Map(), embeddedFixture = false } = {}) {
+export function makeApplication(settings, { budgets = new Map(), embeddedFixture = false,
+  knowledgeContexts, verifyKnowledgeRevision, knowledgeIndexAttempt } = {}) {
   const store = new Store(settings);
   const fixture = settings.mode === 'fixture' ? new Fixture(store, settings) : null;
   if (embeddedFixture && fixture) settings.embeddedMcp = (org) => fixture.localTransport(org);
   const payments = new Payments(store, settings);
   const agent = new Agent(store, payments, settings);
-  const knowledge = new Knowledge(store, settings);
+  const knowledge = new Knowledge(store, settings, { contexts: knowledgeContexts, indexAttempt: knowledgeIndexAttempt });
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
@@ -101,6 +102,13 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
     return sources;
+  }
+
+  async function checkKnowledgeRevision(org, revision, message, checkSnapshot = true) {
+    if (knowledge.status(org).revision !== revision ||
+      (checkSnapshot && verifyKnowledgeRevision && !await verifyKnowledgeRevision(org, revision))) {
+      throw new AppError(409, 'knowledge_changed', message);
+    }
   }
 
   const fastReplyModel = { provider: 'fixture' };
@@ -403,7 +411,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const isDigest = phase === 'digest';
       const fast = input.latency === 'fast';
       limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
-      const { revision } = knowledge.status(org);
+      const knowledgeStatus = knowledge.status(org);
       const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
       const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
       const question = buyerRequest(messages, currentBuyer) || summaries.at(-1) || '';
@@ -413,14 +421,12 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const batch = { messages, summaries, complete };
       const selection = !isDigest && salesProductSelection(salesDialogue(batch));
       const sources = readableSources(org, question, !isDigest, previousContext, selection ? [...selection.target] : undefined);
-      const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org)?.markdown;
+      const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
         : await salesReply((model) => assistantTask(model, 'conversationReply', {
           ...batch, business: org.name, sources, contextMarkdown
         }), fast);
-      if (knowledge.status(org).revision !== revision) {
-        throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
-      }
+      await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Повторите разбор переписки.', !isDigest);
       if (isDigest) return json(res, result);
       const { evidence, callOpening, ...reply } = result;
       if (!input.includeEvidence) return json(res, reply);
@@ -430,14 +436,12 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);
-      const { revision } = knowledge.status(org);
+      const knowledgeStatus = knowledge.status(org);
       const activeSources = knowledge.sources(org, '', true);
       const fast = input.latency === 'fast';
-      const contextMarkdown = fast ? undefined : knowledge.context(org)?.markdown;
+      const contextMarkdown = fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
       const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, contextMarkdown), fast);
-      if (knowledge.status(org).revision !== revision) {
-        throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
-      }
+      await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Подготовьте новый черновик.');
       return json(res, draft);
     }
     if (path === '/api/knowledge' || path.startsWith('/api/knowledge/')) {
@@ -472,11 +476,13 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (path === '/api/attachment' || path === '/api/recommendations') {
       limit(path + ':' + actor.id, 12);
       const attachment = path === '/api/attachment';
-      const guide = !attachment && knowledge.current(org)?.guide;
-      const result = await assistantTask(settings.model, attachment ? 'attachment' : 'history',
-        attachment ? input.attachment : { messages:input.messages,
-          sources:knowledge.sources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org)?.markdown,
-          ...(guide && { guide }) });
+      if (attachment) return json(res, await assistantTask(settings.model, 'attachment', input.attachment));
+      const guide = knowledge.current(org)?.guide;
+      const status = knowledge.status(org);
+      const result = await assistantTask(settings.model, 'history', { messages:input.messages,
+        sources:knowledge.sources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org, status)?.markdown,
+        ...(guide && { guide }) });
+      await checkKnowledgeRevision(org, status.revision, 'База обновилась. Повторите разбор переписки.');
       return json(res, result);
     }
     if (path === '/api/setup') {
@@ -497,6 +503,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const selected = input.orderId ? store.scopedOrder(input.orderId, org.id, chat) : (orders.length === 1 ? orders[0] : null);
       if (settings.recheckInContext && selected) await payments.verify(selected, org, true);
       const knowledgeStatus = knowledge.status(org);
+      if (input.refreshKnowledge) {
+        knowledge.context(org, knowledgeStatus);
+        await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Повторите проверку.');
+      }
       return json(res, {
         orders: orders.map((order) => {
           const attempt = store.attempt(order.id, order.version);

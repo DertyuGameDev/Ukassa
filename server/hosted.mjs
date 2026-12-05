@@ -1,13 +1,14 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
 import { digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { attachmentBodyLimit, conversationBodyLimit, historyBodyLimit } from './assistant.mjs';
-import { KB_REQUEST_BYTES } from './knowledge.mjs';
+import { KB_REQUEST_BYTES, snapshotKnowledgeRevision } from './knowledge.mjs';
 import { validOAuthBearer, validOAuthState } from './oauth.mjs';
 
 const database = 'otmetka.sqlite';
@@ -82,7 +83,7 @@ function failure(output, error, stage) {
   }));
 }
 
-export function createHostedHandler(settings, state, { budgets = new Map() } = {}) {
+export function createHostedHandler(settings, state, { budgets = new Map(), knowledgeContexts = new Map() } = {}) {
   const official = settings.mode === 'live';
   if (!settings.publicOrigin || (official && !state.acquire)) throw new Error('Hosted store configuration is incomplete');
   return async (request, output) => {
@@ -111,6 +112,7 @@ export function createHostedHandler(settings, state, { budgets = new Map() } = {
         (!stateless.has(path) && (!api || authorized)) ||
         (authorized && route === '/api/attachment' && attachmentUsesKnowledge(request, raw));
       const writeApi = api && request.method === 'POST' && !stateless.has(path) && !readOnlyPosts.has(path);
+      const knowledgeIndexAttempt = route === '/api/knowledge/index' ? {} : undefined;
       for (let attempt = 0; attempt < 4; attempt++) {
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));
         const file = join(dir, database);
@@ -128,6 +130,22 @@ export function createHostedHandler(settings, state, { budgets = new Map() } = {
             app.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
             return readFile(file);
           }
+          async function verifyKnowledgeRevision(org, revision) {
+            try {
+              const latest = await state.read();
+              if (latest?.etag === previous?.etag) return true;
+              if (!latest?.data) return revision === undefined;
+              if (previous?.data && latest.data.equals(previous.data)) return true;
+              const latestFile = join(dir, 'knowledge-current.sqlite');
+              await writeFile(latestFile, latest.data, { mode: 0o600 });
+              const db = new DatabaseSync(latestFile, { readOnly: true });
+              try { return snapshotKnowledgeRevision(db, org) === revision; }
+              finally { db.close(); }
+            } catch (error) {
+              console.error(JSON.stringify({ event: 'knowledge_revision_unavailable', kind: error.name }));
+              throw new AppError(503, 'storage', 'Не удалось сверить версию базы. Повторите запрос.');
+            }
+          }
           const oidc = request.headers['x-vercel-oidc-token'];
           const model = settings.model.url === 'https://ai-gateway.vercel.sh/v1' && typeof settings.model.key === 'function' &&
             typeof oidc === 'string' ? { ...settings.model, key: oidc } : settings.model;
@@ -135,7 +153,8 @@ export function createHostedHandler(settings, state, { budgets = new Map() } = {
           app = makeApplication({ ...settings, dataDir: dir, origin: settings.publicOrigin,
             model, hostedCheckout: !official, recheckInContext: true,
             ...(lease && { beforeMcpCreate: async () => lease.checkpoint(await snapshot()) })
-          }, { budgets, embeddedFixture: !official });
+          }, { budgets, embeddedFixture: !official, knowledgeContexts, knowledgeIndexAttempt,
+            ...(useSnapshot && !lease && { verifyKnowledgeRevision }) });
           const before = app.store.get('SELECT total_changes() AS count').count;
           if (lease) app.store.expireSends(Date.now() - settings.mcpTimeout - 10_000);
           const copy = Object.assign(Readable.from([raw]), { url, method: request.method, headers: request.headers,

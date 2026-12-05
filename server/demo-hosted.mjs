@@ -36,6 +36,7 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     ? { ...baseSettings.model, timeout: Math.min(baseSettings.model.timeout, 20_000) } : undefined;
   const host = new URL(publicOrigin).host;
   const budgets = new Map();
+  const knowledgeContexts = new Map();
   const loginBudgets = new Map();
   let nextLoginCleanup = 0;
 
@@ -93,7 +94,7 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     const settings = { mode: 'fixture', publicOrigin, publicOrigins: sessionOrigins, mcpTimeout, pollInterval, pollMax, retention,
       orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' }, conversationModel,
       loadKnowledgeChunk: state.loadKnowledgeChunk, saveKnowledgeChunk: state.saveKnowledgeChunk };
-    await createHostedHandler(settings, state, { budgets })(request, response);
+    await createHostedHandler(settings, state, { budgets, knowledgeContexts })(request, response);
     return true;
   }
 

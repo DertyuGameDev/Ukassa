@@ -15,7 +15,8 @@ export const orderReadQuery = z.strictObject(context);
 export const orderReadId = uuid;
 export const usageQuery = z.strictObject({ org: context.org, month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/).optional() });
 export const routes = {
-  '/api/context': z.strictObject({ ...context, orderId: uuid.optional() }),
+  '/api/context': z.strictObject({ ...context, orderId: uuid.optional(),
+    refreshKnowledge: z.boolean().describe('Сверить ревизию и подготовить контекст из активных источников магазина.').optional() }),
   '/api/analyze': z.strictObject({
     ...context, orderId: uuid.optional(), separate: z.boolean().optional(),
     knowledgeRequired: z.boolean().optional(),
