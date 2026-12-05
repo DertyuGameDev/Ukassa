@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { AppError } from './errors.mjs';
-import { asksToPay, buyerProductChoice, factsForSalesProduct, salesDialogue, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
+import { asksToPay, buyerProductChoice, factsForSalesProduct, salesDialogue, salesFactTarget, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { portableDocumentText } from './document-text.mjs';
 import { knowledgeContextLimit } from './knowledge-context.mjs';
@@ -47,6 +47,8 @@ const conversationAdvice = advice.extend({ orderRequested: z.boolean() });
 const sources = z.array(z.strictObject({ name: z.string().max(190), excerpt: z.string().max(2200) })).max(4);
 const salesSources = z.array(z.strictObject({ name: z.string().max(190), excerpt: z.string().max(24_000) })).min(1).max(8);
 const contextMarkdown = z.string().max(knowledgeContextLimit).optional();
+const extraFactLimit = 16;
+const extraFactChars = 4_800;
 const writingStyle = writingStyleProfile.optional();
 const sourceQuote = z.strictObject({ sourceIndex: z.number().int().min(0).max(7), quote: z.string().trim().min(5).max(260) });
 const citedConversation = conversationAdvice.extend({ evidence: z.array(sourceQuote).max(12), callOpening: z.string().max(400) });
@@ -131,7 +133,7 @@ const tasks = {
       'Подготовь резюме, следующее действие для менеджера и редактируемый черновик ответа от указанного бизнеса.',
       'Сводки summaries идут от ранних к поздним. Следом идут более свежие сообщения messages от ранних к поздним. Отвечай прежде всего на последнюю просьбу покупателя, используя более ранний контекст.',
       'selectedProduct передаёт явный выбор покупателя для вопроса без нового названия продукта. Более позднее предложение менеджера само по себе выбор не меняет.',
-      'contextMarkdown — общий контекст компании из её активных документов. Учитывай его, чтобы определить продукт, понять термины и заметить противоречия. При противоречии укажи менеджеру, что нужно проверить.',
+      'contextMarkdown — краткий обзор активных источников. Учитывай его для понимания темы. Условия и цены из таблиц передаются как подтверждённые выдержки. При противоречии укажи менеджеру, что нужно проверить.',
       'Если передан refundCalculation, сумма рассчитана по правилам в evidence и данным клиента. Назови её как расчёт по его данным, а не как подтверждённую выплату. Перенеси все его подтверждающие цитаты в evidence. Другие денежные суммы не вычисляй.',
       'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если информации не хватает, назови пробел в рекомендации менеджеру. В черновике не обещай уточнить и вернуться позже. При неполной истории не додумывай договорённости.',
       'В evidence перечисли использованные пары sourceIndex и quote дословно из facts или sourceFacts, включая цитаты для имён, времени, цены и правил. Поле text описывает смысл цитаты, его можно естественно пересказать. Заголовки документов, таблицы, служебные поля, цитаты покупателя и технический JSON в черновик не попадают.',
@@ -202,28 +204,42 @@ function prepareConversation(data) {
   const facts = dialogue.stage === 'cold'
     ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
     : selectSalesFacts(dialogue, all);
-  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue) };
+  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target: salesFactTarget(dialogue) };
 }
 
-function relevantConversationFacts(data, dialogue) {
+function relevantConversationFacts(data, dialogue, calculation) {
   const recent = data.messages.slice(-4).map(({ text }) => text).join(' ');
   const words = new Set((recent.toLocaleLowerCase('ru').match(/[\p{L}\p{N}]{4,}/gu) || []).map((word) => word.slice(0, 6)));
   const used = new Set(dialogue.facts.map(({ sourceIndex, quote }) => sourceIndex + ':' + quote));
-  const pool = dialogue.selection && dialogue.fields.length
-    ? factsForSalesProduct(dialogue.selection.target, dialogue.all)
-    : dialogue.all;
-  const candidates = pool.filter(({ sourceIndex, quote }) => {
+  const required = new Set((calculation?.evidence || []).map(({ sourceIndex, quote }) => sourceIndex + ':' + quote));
+  const isRefundFact = ({ sourceIndex, quote }) => required.has(sourceIndex + ':' + quote) ||
+    Boolean(calculation && courseRefundTerm.test(quote));
+  const pinned = dialogue.all.filter(isRefundFact);
+  const restrictProduct = dialogue.target?.size && dialogue.fields.length && !dialogue.fields.some(({ id }) => id === 'options');
+  const pool = restrictProduct ? factsForSalesProduct(dialogue.target, dialogue.all) : dialogue.all;
+  const candidates = [...pinned, ...pool].filter(({ sourceIndex, quote }) => {
     const key = sourceIndex + ':' + quote;
     if (used.has(key)) return false;
     used.add(key);
     return true;
   });
-  return candidates.map(({ sourceIndex, quote, text, context, sourceName }) => {
+  const ranked = candidates.map(({ sourceIndex, quote, text, context, sourceName }) => {
     const quoteText = (quote + ' ' + text).toLocaleLowerCase('ru');
     const subject = (context + ' ' + sourceName).toLocaleLowerCase('ru');
+    const priority = Number(isRefundFact({ sourceIndex, quote }));
     const score = [...words].reduce((total, word) => total + (quoteText.includes(word) ? 3 : 0) + (subject.includes(word) ? 2 : 0), 0);
-    return { fact: { sourceIndex, quote, text, context, sourceName }, score };
-  }).sort((a, b) => b.score - a.score).slice(0, 160).map(({ fact }) => fact);
+    return { fact: { sourceIndex, quote, text, context, sourceName }, score, priority };
+  }).sort((a, b) => b.priority - a.priority || b.score - a.score);
+  const facts = [];
+  let room = extraFactChars;
+  for (const { fact } of ranked) {
+    const cost = JSON.stringify(fact).length + 1;
+    if (cost > room) continue;
+    facts.push(fact);
+    room -= cost;
+    if (facts.length === extraFactLimit) break;
+  }
+  return facts;
 }
 
 const sentence = (text) => /[.!?]$/u.test(text) ? text : text + '.';
@@ -486,8 +502,10 @@ export async function assistantTask(settings, name, input) {
     return data.type === 'text' ? { text: data.text.slice(0, 800), summary: '' } : skipped;
   }
   if (settings.provider !== 'codex') throw new AppError(503, 'codex_unavailable', 'Для этой операции нужен Codex.');
-  const sourceFacts = modelContext ? relevantConversationFacts(data, dialogue) : [];
-  const refundCalculation = modelContext ? courseRefundCalculation(dialogue.buyer, [...dialogue.facts, ...sourceFacts]) : undefined;
+  const refundPool = modelContext && dialogue.selection && dialogue.fields.length
+    ? factsForSalesProduct(dialogue.selection.target, dialogue.all) : dialogue?.all;
+  const refundCalculation = modelContext ? courseRefundCalculation(dialogue.buyer, [...dialogue.facts, ...refundPool]) : undefined;
+  const sourceFacts = modelContext ? relevantConversationFacts(data, dialogue, refundCalculation) : [];
   let result;
   try {
     if (settings.codexUrl) {

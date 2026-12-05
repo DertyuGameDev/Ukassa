@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { digest } from './config.mjs';
-import { salesEvidence } from './sales-evidence.mjs';
+import { archiveKnowledgeParts, focusTableSource, knowledgeSourceKind, salesEvidence } from './sales-evidence.mjs';
+import { factsForSalesProduct, salesDialogue } from './sales-dialogue.mjs';
 import { AppError } from './errors.mjs';
 import { worksheetCheckPrefix, worksheetTitlePrefix, xlsxDocumentSource } from './xlsx-source.mjs';
 import { decodeText, documentByteLimit, documentKind, packagedDocumentKind, portableDocumentText } from './document-text.mjs';
@@ -32,6 +33,7 @@ const emptyIndex = { text: '', truncated: false };
 const zipName = /\.zip$/iu;
 const tablePrefixes = [worksheetTitlePrefix, worksheetCheckPrefix, sqlTablePrefix, sqliteTablePrefix];
 const contextCacheLimit = 32;
+const modelSourceLimit = 6_000;
 const styleInputChars = 60_000;
 const styleModelChars = 24_000;
 const styleModelRows = 32;
@@ -164,6 +166,30 @@ function relevantExcerpt(name, excerpt, rank, limit) {
     if (nextLine !== -1 && nextLine - start < 300) start = nextLine + 1;
   }
   return excerpt.slice(start, start + limit);
+}
+
+function modelExcerpt(name, excerpt, options, allowArchive = true) {
+  const { limit, rank } = options;
+  const kind = knowledgeSourceKind(name, excerpt);
+  if (kind === 'table') return focusTableSource(name, excerpt, options);
+  if (kind === 'sql') return '';
+  if (kind === 'text') return relevantExcerpt(name, excerpt, rank, limit);
+  if (!allowArchive) return '';
+
+  const files = archiveKnowledgeParts(name, excerpt).map((part) => ({ ...part,
+    score: rank((part.name + ' ' + part.content).toLowerCase()) })).sort((a, b) => b.score - a.score).slice(0, 4);
+  const sections = [];
+  let remaining = limit - documentArchiveTitle.length - 2;
+  for (const [index, part] of files.entries()) {
+    const heading = '### ' + part.heading + '\n\n';
+    const allowance = Math.floor(remaining / (files.length - index)) - heading.length - 2;
+    if (allowance <= 0) continue;
+    const content = modelExcerpt(part.name, part.content, { ...options, limit: allowance }, false);
+    if (!content) continue;
+    sections.push(heading + content);
+    remaining -= heading.length + content.length + 2;
+  }
+  return sections.length ? documentArchiveTitle + '\n\n' + sections.join('\n\n') : '';
 }
 
 function sourceMissing() {
@@ -621,7 +647,11 @@ export class Knowledge {
     return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '', forSales = false, context = '', productTerms = []) {
+  modelSources(org, question = '', forSales = false, context = '', productTerms = []) {
+    return this.sources(org, question, forSales, context, productTerms, { focused: true });
+  }
+
+  sources(org, question = '', forSales = false, context = '', productTerms = [], { focused = false } = {}) {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     const support = tokenize(context).filter((word) => !words.includes(word));
@@ -630,16 +660,26 @@ export class Knowledge {
     const mentionsProduct = (text) => productTerms.length > 0 &&
       productTerms.every((term) => text.replace(/ё/gu, 'е').includes(term));
     const excerptScore = (text) => 12 * Number(mentionsProduct(text)) + score(text);
-    const limit = forSales ? 24_000 : 2200;
-    return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
+    const salesLimit = focused ? modelSourceLimit : 24_000;
+    const limit = forSales ? salesLimit : 2200;
+    const target = new Set(productTerms);
+    const dialogue = focused && forSales && question ? salesDialogue({ messages: [
+      ...(context ? [{ role: 'staff', text: context }] : []), { role: 'buyer', text: question }
+    ] }) : undefined;
+    return this.store.all('SELECT f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
-      .map(({name, excerpt}) => {
-        const selected = relevantExcerpt(name, excerpt, excerptScore, limit);
+      .map(({name, excerpt, truncated}) => {
+        const selected = focused ? modelExcerpt(name, excerpt, { rank: excerptScore, target, limit, truncated, dialogue }) :
+          relevantExcerpt(name, excerpt, excerptScore, limit);
+        const facts = forSales || (focused && knowledgeSourceKind(name, excerpt) !== 'text') ? salesEvidence([{ name, excerpt: selected }]) : [];
         const title = name.replace(/\.[a-z0-9]+$/iu, '').toLowerCase();
         const content = (name + ' ' + selected).toLowerCase();
         const productRank = Number(mentionsProduct(content)) + Number(mentionsProduct(title));
-        return { name, excerpt: selected, productRank, rank: score(content),
-          factual: forSales ? Number(salesEvidence([{ name, excerpt: selected }]).length > 0) : 0 };
+        const exact = focused && target.size > 0 && factsForSalesProduct(target, facts).length > 0;
+        const rendered = !forSales && focused && knowledgeSourceKind(name, excerpt) !== 'text'
+          ? completeRows(facts.map(({ text }) => text).join('\n'), limit) : selected;
+        return { name, excerpt: rendered, productRank: Number(exact) * 3 + productRank, rank: score(content),
+          factual: Number(facts.length > 0) };
       })
       .sort((a,b) => b.factual - a.factual || b.productRank - a.productRank || b.rank - a.rank)
       .slice(0, forSales ? 8 : 4)

@@ -12,7 +12,7 @@ import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
-import { buyerRequest, salesDialogue, salesProductSelection } from './sales-dialogue.mjs';
+import { buyerRequest, salesDialogue, salesFactTarget } from './sales-dialogue.mjs';
 import { suggestAddOn } from './sales-addons.mjs';
 import { generateWritingStyle, Knowledge, KB_REQUEST_BYTES, KB_STYLE_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -98,8 +98,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
-  function readableSources(org, question, forSales = false, previousContext, productTerms) {
-    const sources = knowledge.sources(org, question, forSales, previousContext, productTerms);
+  function requireReadableSources(sources) {
     if (!sources.length) {
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
@@ -428,10 +427,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { text, writingStyle } = input;
       return json(res, await assistantTask(settings.conversationModel || settings.model, 'styleRewrite', { text, writingStyle }));
     }
-    if (input.knowledgeRequired) readableSources(org);
+    if (input.knowledgeRequired) requireReadableSources(knowledge.sources(org));
     if (path === '/api/telegram/history') {
       return json(res, await readTelegramHistory(settings.telegramHistory, { ...input, actor: actor.id }, () => {
-        readableSources(org);
+        requireReadableSources(knowledge.sources(org));
         limit('telegram-history:' + actor.id, 24);
       }));
     }
@@ -448,8 +447,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
       const batch = { messages, summaries, complete };
-      const selection = !isDigest && salesProductSelection(salesDialogue(batch));
-      const sources = readableSources(org, question, !isDigest, previousContext, selection ? [...selection.target] : undefined);
+      const target = !isDigest && salesFactTarget(salesDialogue(batch));
+      const sources = requireReadableSources(isDigest ? knowledge.sources(org) :
+        knowledge.modelSources(org, question, true, previousContext, target ? [...target] : []));
       const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
       const writingStyle = isDigest ? undefined : knowledge.writingStyle(org) || undefined;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
@@ -467,7 +467,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);
       const knowledgeStatus = knowledge.status(org);
-      const activeSources = knowledge.sources(org, '', true);
+      const activeSources = knowledge.modelSources(org, '', true);
       const fast = input.latency === 'fast';
       const contextMarkdown = fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
       const writingStyle = knowledge.writingStyle(org) || undefined;
@@ -517,7 +517,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const guide = knowledge.current(org)?.guide;
       const status = knowledge.status(org);
       const result = await assistantTask(settings.model, 'history', { messages:input.messages,
-        sources:knowledge.sources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org, status)?.markdown,
+        sources:knowledge.modelSources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org, status)?.markdown,
         writingStyle: knowledge.writingStyle(org) || undefined,
         ...(guide && { guide }) });
       await checkKnowledgeRevision(org, status.revision, 'База обновилась. Повторите разбор переписки.');

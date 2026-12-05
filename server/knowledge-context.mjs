@@ -1,7 +1,10 @@
 import { digest } from './config.mjs';
+import { knowledgeSourceKind } from './sales-evidence.mjs';
 
+// The relay still accepts the previous limit during a staged rollout.
 export const knowledgeContextLimit = 72_000;
-const clipped = '\n\n_Фрагмент сокращён._';
+export const knowledgePromptLimit = 6_000;
+const clipped = ' …';
 
 export function formatKnowledgeText(excerpt, level = 3) {
   const text = excerpt.trim().replace(/^([^\n]+)\n(={3,}|[-—]{3,})[ \t]*$/gmu,
@@ -18,12 +21,19 @@ export function knowledgeRevision(sources) {
 
 export function buildKnowledgeContext(sources) {
   if (!sources.length) return null;
-  const heading = '# Контекст компании\n\nТекст из активных источников. Условия и цены сверяйте по оригиналам.';
-  const documents = sources.map(({ name, excerpt, truncated }) => ({
-    title: '\n\n## ' + name.replace(/\s+/gu, ' ').replace(/[\\`*_{}\[\]<>#!|]/gu, '\\$&') + '\n\n',
-    body: formatKnowledgeText(excerpt), truncated: !!truncated
-  }));
-  let available = knowledgeContextLimit - heading.length - 1 -
+  const heading = '# Контекст компании\n\nКраткие сведения об активных источниках. Условия таблиц проверяются по цитатам, выбранным для вопроса.';
+  const namesBudget = Math.floor((knowledgePromptLimit - heading.length - 1) / sources.length) - 21;
+  const documents = sources.map(({ name, excerpt, truncated }) => {
+    const kind = knowledgeSourceKind(name, excerpt);
+    const original = name.replace(/\s+/gu, ' ').replace(/[\\`*_{}\[\]<>#!|]/gu, '\\$&');
+    const title = original.length <= namesBudget ? original :
+      original.slice(0, namesBudget - 1).replace(/[\\\uD800-\uDBFF]$/u, '').trimEnd() + '…';
+    const label = { table: ' · таблица', archive: ' · архив', sql: ' · SQL' }[kind] || '';
+    const body = kind === 'text' ? formatKnowledgeText(excerpt) : '';
+    return { title: '\n\n## ' + title + label + (body ? '\n\n' : ''), body,
+      truncated: !!truncated || kind !== 'text' || title !== original };
+  });
+  let available = knowledgePromptLimit - heading.length - 1 -
     documents.reduce((length, { title }) => length + title.length + clipped.length, 0);
   const sizes = documents.map(({ body }) => body.length).sort((a, b) => a - b);
   let allowance;

@@ -1,5 +1,6 @@
 import { worksheetCheckPrefix, worksheetTitlePrefix } from './xlsx-source.mjs';
 import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix, sqlTextPrefix } from './document-tables.mjs';
+import { factsForSalesProduct, selectSalesFacts } from './sales-dialogue.mjs';
 
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
@@ -110,27 +111,94 @@ function tableFacts(schema, row, fallback, raw) {
   return facts;
 }
 
-function csvFacts(excerpt, name) {
+function csvRecords(excerpt, name, truncated = false) {
   for (const delimiter of ['\t', ';', ',']) {
     let record = '';
     let schema;
-    const facts = [];
+    let header;
+    const records = [];
     for (const line of excerpt.split(/(?<=\n)/u)) {
       record += line;
       const row = cells(record, delimiter);
       if (row === null) continue;
-      const raw = record;
+      const raw = record.replace(/\r?\n$/u, '');
+      const incomplete = truncated && !record.endsWith('\n');
       record = '';
+      if (incomplete) break;
       if (!row.some(({ quote }) => quote)) continue;
-      if (schema) facts.push(...tableFacts(schema, row, name, raw));
+      if (schema) {
+        const facts = tableFacts(schema, row, name, raw);
+        if (facts.length) records.push({ raw, facts });
+      }
       else {
         schema = tableSchema(row);
         if (!schema) break;
+        header = raw;
       }
     }
-    if (schema) return facts;
+    if (schema) return { header, records };
   }
-  return [];
+  return null;
+}
+
+export function archiveKnowledgeParts(name, excerpt) {
+  if (!excerpt.startsWith(documentArchiveTitle + '\n\n') && !(/\.zip$/iu.test(name) && excerpt.startsWith('### '))) return null;
+  return [...excerpt.matchAll(/(?:^|\n\n)### ([^\n]+)\n\n([\s\S]*?)(?=\n\n### |$)/gu)]
+    .map(([, heading, content]) => ({ heading, name: heading.replace(/\\([\\`*_{}\[\]<>#!|])/gu, '$1'), content }));
+}
+
+export function knowledgeSourceKind(name, excerpt) {
+  if (excerpt.startsWith(documentArchiveTitle + '\n\n') || (/\.zip$/iu.test(name) && excerpt.startsWith('### '))) return 'archive';
+  if (excerpt.startsWith(sqlTextPrefix.trimEnd() + '\n')) return 'sql';
+  if (/\.(?:csv|tsv|xlsx|xlsm)$/iu.test(name) || [worksheetCheckPrefix, ...tablePrefixes].some((prefix) => excerpt.startsWith(prefix))) return 'table';
+  const firstLine = excerpt.split('\n', 1)[0];
+  return ['\t', ';', ','].some((separator) => firstLine.includes(separator) && tableSchema(cells(firstLine, separator))) ? 'table' : 'text';
+}
+
+function tablesInSource(name, excerpt, truncated = false) {
+  if (sourceScaffolding.test(name)) return [];
+  const structured = [worksheetCheckPrefix, ...tablePrefixes].some((prefix) => excerpt.startsWith(prefix));
+  if (!structured) {
+    const table = csvRecords(excerpt, name, truncated && !/\.(?:xlsx|xlsm)$/iu.test(name));
+    return table ? [{ title: '', ...table }] : [];
+  }
+  return excerpt.split('\n\n').flatMap((block) => {
+    if (block.startsWith(worksheetCheckPrefix)) return [];
+    const prefix = tablePrefixes.find((item) => block.startsWith(item));
+    const newline = block.indexOf('\n');
+    if (!prefix || newline < 0) return [];
+    const title = block.slice(0, newline);
+    const label = title.slice(prefix.length);
+    const table = !sourceScaffolding.test(label) && csvRecords(block.slice(newline + 1), name + ' · ' + label);
+    return table ? [{ title, ...table }] : [];
+  });
+}
+
+export function focusTableSource(name, excerpt, { rank, target, limit, truncated, dialogue }) {
+  const file = name.split(/[\\/]/u).at(-1);
+  const records = tablesInSource(file, excerpt, truncated).flatMap((table) => table.records.map((record) => ({
+    table, record, exact: target.size > 0 && factsForSalesProduct(target, record.facts).length > 0,
+    score: rank(record.facts.map(({ text }) => text).join(' ').toLowerCase())
+  })));
+  const key = ({ quote, text }) => quote + '\0' + text;
+  const facts = records.flatMap(({ record, exact }) => !target.size || exact ? record.facts : []);
+  const preferred = new Set(dialogue ? selectSalesFacts(dialogue, facts).map(key) : []);
+  const ranked = records.map((entry) => ({ ...entry,
+    requested: entry.record.facts.some((fact) => preferred.has(key(fact)))
+  })).sort((a, b) => Number(b.requested) - Number(a.requested) || Number(b.exact) - Number(a.exact) || b.score - a.score);
+  const chosen = new Map();
+  let remaining = limit;
+  let count = 0;
+  for (const { table, record } of ranked) {
+    const rows = chosen.get(table);
+    const cost = record.raw.length + 1 + (rows ? 0 : table.header.length + table.title.length + 3);
+    if (cost > remaining) continue;
+    if (rows) rows.push(record.raw);
+    else chosen.set(table, [record.raw]);
+    remaining -= cost;
+    if (++count >= 8) break;
+  }
+  return [...chosen].map(([table, rows]) => [table.title, table.header, ...rows].filter(Boolean).join('\n')).join('\n\n');
 }
 
 function proseFacts(excerpt, name) {
@@ -210,24 +278,12 @@ function fileFacts(name, excerpt, archive = true) {
   const file = name.split(/[\\/]/u).at(-1);
   if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) ||
     excerpt.startsWith(sqlTextPrefix.trimEnd() + '\n') || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(excerpt)) return [];
-  if (archive && (excerpt.startsWith(documentArchiveTitle + '\n\n') || (/\.zip$/iu.test(file) && excerpt.startsWith('### ')))) {
-    return [...excerpt.matchAll(/(?:^|\n\n)### ([^\n]+)\n\n([\s\S]*?)(?=\n\n### |$)/gu)]
-      .flatMap(([, path, content]) => fileFacts(path.replace(/\\([\\`*_{}\[\]<>#!|])/gu, '$1'), content, false));
+  const nested = archive && archiveKnowledgeParts(file, excerpt);
+  if (nested) return nested.flatMap(({ name: child, content }) => fileFacts(child, content, false));
+  if (knowledgeSourceKind(file, excerpt) === 'table') {
+    return tablesInSource(file, excerpt).flatMap(({ records }) => records.flatMap(({ facts }) => facts));
   }
-  const structured = [worksheetCheckPrefix, ...tablePrefixes].some((prefix) => excerpt.startsWith(prefix));
-  const spreadsheet = /\.(?:xlsx|xlsm)$/iu.test(file);
-  if (structured || spreadsheet) {
-    return excerpt.split('\n\n').flatMap((table) => {
-      if (table.startsWith(worksheetCheckPrefix)) return [];
-      const prefix = tablePrefixes.find((item) => table.startsWith(item));
-      const newline = table.indexOf('\n');
-      if (!prefix) return spreadsheet ? csvFacts(table, file) : [];
-      if (newline < 0) return [];
-      const title = table.slice(prefix.length, newline);
-      return sourceScaffolding.test(title) ? [] : csvFacts(table.slice(newline + 1), file + ' · ' + title);
-    });
-  }
-  return /\.(?:csv|tsv)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
+  return proseFacts(excerpt, file);
 }
 
 export function salesEvidence(sources) {
