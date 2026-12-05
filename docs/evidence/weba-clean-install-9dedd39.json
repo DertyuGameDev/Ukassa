@@ -46,5 +46,24 @@
     "npm test": {
       "passed": 22
     }
+  },
+  "publishedRelease": {
+    "archiveSha256": "748d8392689c62febe78fd19be5bb6c8a1a08f37f255e94bb38b10985715afdf",
+    "identicalExtensionFiles": 17,
+    "freshChromiumProfile": true,
+    "automaticDraft": true,
+    "draftUsesSourceDuration": true,
+    "composerRemainedEmpty": true,
+    "vercelConversation": {
+      "checkedAt": "2026-12-05T11:36:25.853Z",
+      "health": "live",
+      "unsigned": 401,
+      "noSource": 409,
+      "activeSource": 200,
+      "digestPreservesEarlyMessage": true,
+      "draftUsesSourceDuration": true,
+      "draftMentionsEarlyTopic": true,
+      "requestedOrder": false
+    }
   }
 }
