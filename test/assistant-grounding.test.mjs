@@ -66,3 +66,49 @@ test('a media label, acknowledgement or refusal do not become a factual reply', 
   const caption = await reply(proposal, '[Фото] А что за страховка?');
   assert.equal(caption.checks[0]?.status, 'confirmed');
 });
+
+test('a question listing several risks keeps each citation and missing condition separate', async () => {
+  const policy = 'Предлагаю полис «Маяк».';
+  const name = 'Маяк.txt';
+  const damage = 'Полис Маяк покрывает повреждение учебного оборудования.';
+  const theft = 'Полис Маяк покрывает кражу оборудования.';
+  const other = { name: 'Север.txt', excerpt: 'Полис Север покрывает кражу оборудования.' };
+  const damageCheck = { label: 'Покрытие · повреждение оборудования', status: 'confirmed', source: name, quote: damage };
+  for (const question of [
+    'Полис Маяк покрывает повреждение оборудования и кражу?',
+    'Какое возмещение по полису Маяк за повреждение оборудования и кражу?'
+  ]) {
+    const partial = await reply(policy, question, [{ name, excerpt: damage }, other]);
+    assert.deepEqual(partial.checks, [damageCheck, { label: 'Покрытие · кражу', status: 'missing' }]);
+    assert.deepEqual(partial.evidence, [{ source: name, quote: damage }]);
+    assert.equal(partial.draft, damage);
+    assert.match(partial.recommendation, /кражу/u);
+
+    const full = await reply(policy, question, [{ name, excerpt: `${damage}\n${theft}` }, other]);
+    assert.deepEqual(full.checks, [damageCheck,
+      { label: 'Покрытие · кражу', status: 'confirmed', source: name, quote: theft }]);
+    assert.deepEqual(full.evidence, [{ source: name, quote: damage }, { source: name, quote: theft }]);
+  }
+});
+
+test('covered risks in one cell share a quote, while an excluded risk stays missing', async () => {
+  const name = 'Условия полисов.csv';
+  const question = 'Полис Маяк покрывает повреждение оборудования, кражу и пожар?';
+  const quote = 'Повреждение оборудования и пожар, кроме кражи';
+  const result = await reply('Могу предложить полис «Маяк».', question,
+    [{ name, excerpt: `Полис;Покрытие\nМаяк;${quote}` }]);
+  assert.deepEqual(result.checks, [
+    { label: 'Покрытие · повреждение оборудования', status: 'confirmed', source: name, quote },
+    { label: 'Покрытие · кражу', status: 'missing' },
+    { label: 'Покрытие · пожар', status: 'confirmed', source: name, quote }
+  ]);
+  assert.deepEqual(result.evidence, [{ source: name, quote }]);
+  assert.match(result.recommendation, /кражу/u);
+  assert.equal(result.draft.match(/пожар/giu).length, 1);
+
+  const crossed = await reply('Могу предложить полис «Маяк».', 'Полис Маяк покрывает поломку зеркала и кражу двигателя?',
+    [{ name, excerpt: 'Полис;Покрытие\nМаяк;Поломка двигателя и кража зеркала' }]);
+  assert.deepEqual(crossed.checks.map(({ status }) => status), ['missing', 'missing']);
+  assert.deepEqual(crossed.evidence, []);
+  assert.equal(crossed.draft, '');
+});
