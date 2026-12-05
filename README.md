@@ -56,7 +56,7 @@ Watson.ai открывается сбоку слева или справа. Пе
 
 ## Публичный API
 
-Основной стенд на Vercel подключён к тестовому магазину ЮKassa. Внешнему клиенту доступны состояние API, контракт и операции над разрешёнными сделками. Отдельный HTTPS-стенд на Mac воспроизводит учебные сделки двух организаций на симуляторе. [OpenAPI Vercel](https://ukassa-otmetka.vercel.app/openapi.json) · [OpenAPI симулятора](https://6lterf-ip-67-159-11-226.tunnelmole.net/openapi.json) · [Протокол проверки](docs/verification.md)
+Основной стенд на Vercel подключён к тестовому магазину ЮKassa. Внешнему клиенту доступны состояние API, контракт и операции над разрешёнными сделками. Отдельный HTTPS-стенд на Mac воспроизводит учебные сделки двух организаций на симуляторе. [OpenAPI Vercel](https://ukassa-otmetka.vercel.app/openapi.json) · [OpenAPI симулятора](https://jpcvur-ip-213-139-219-2.tunnelmole.net/openapi.json) · [Протокол проверки](docs/verification.md)
 
 | Операция | Назначение |
 | --- | --- |
@@ -78,7 +78,7 @@ Watson.ai открывается сбоку слева или справа. Пе
 Запускаемый пример берёт ключ из окружения и читает [тестовый JSON](config/api-dialogue.json). В переменную `BASE_URL` передайте HTTPS-адрес, а `API_TOKEN` задайте в своём менеджере секретов или окружении. Для анализа выполните команду ниже. `--confirm` добавляет явное подтверждение и проверку, `--wait` опрашивает статус. На машине стенда `--settle-fixture` запускает локальную симуляцию оплаты.
 
 ```bash
-export BASE_URL=https://6lterf-ip-67-159-11-226.tunnelmole.net
+export BASE_URL=https://jpcvur-ip-213-139-219-2.tunnelmole.net
 npm run demo:api
 npm run demo:api -- --confirm --wait
 ```
