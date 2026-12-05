@@ -12,7 +12,7 @@ import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
-import { buyerRequest } from './sales-dialogue.mjs';
+import { buyerRequest, salesDialogue, salesProductSelection } from './sales-dialogue.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
 import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
@@ -95,8 +95,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
-  function readableSources(org, question, forSales = false, previousContext) {
-    const sources = knowledge.sources(org, question, forSales, previousContext);
+  function readableSources(org, question, forSales = false, previousContext, productTerms) {
+    const sources = knowledge.sources(org, question, forSales, previousContext, productTerms);
     if (!sources.length) {
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
@@ -410,8 +410,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const priorSeller = previous.findLast(({ role }) => role === 'staff')?.text;
       const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
-      const sources = readableSources(org, question, !isDigest, previousContext);
       const batch = { messages, summaries, complete };
+      const selection = !isDigest && salesProductSelection(salesDialogue(batch));
+      const sources = readableSources(org, question, !isDigest, previousContext, selection ? [...selection.target] : undefined);
       const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org)?.markdown;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
         : await salesReply((model) => assistantTask(model, 'conversationReply', {

@@ -68,6 +68,103 @@ test('published extension requests keep working with local rules beside the new 
   }
 });
 
+test('a late staff offer does not override the buyer choice in a long conversation or its digest', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-buyer-choice-'));
+  const watercolor = 'Занятие «Акварель» длится 47 минут.';
+  const pottery = 'Занятие «Керамика» длится 60 минут.';
+  const competingSources = [];
+  const relay = createServer(async (request, response) => {
+    const { input } = JSON.parse(Buffer.concat(await Array.fromAsync(request)));
+    const sourceIndex = input.sources.findIndex(({ excerpt }) => excerpt === pottery);
+    competingSources.push(sourceIndex);
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      summary: 'Покупатель спрашивает о длительности.', recommendation: 'Ответьте на вопрос.',
+      draft: pottery, callOpening: '', orderRequested: false, evidence: [{ sourceIndex, quote: pottery }]
+    }));
+  });
+  let app;
+  try {
+    await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
+    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: dataDir });
+    settings.conversationModel = { ...settings.model, provider: 'codex',
+      codexUrl: 'http://127.0.0.1:' + relay.address().port, key: 'test-bridge', timeout: 5000 };
+    app = makeApplication(settings);
+    const origin = await app.start({ port: 0, worker: false });
+    const shop = settings.orgs.get('kurs');
+    const knowledge = new Knowledge(app.store, settings);
+    knowledge.register(shop, shop.storeRef);
+    async function addSource(name, quote) {
+      const id = randomUUID();
+      const bytes = Buffer.from(quote);
+      await knowledge.upload(shop, { id, name, mime: 'text/plain', size: bytes.length, offset: 0, data: bytes.toString('base64') });
+      return id;
+    }
+
+    const chosen = await addSource('Акварель.txt', watercolor);
+    await addSource('Керамика.txt', pottery);
+    for (const name of ['Лепка', 'Рисунок', 'Эскиз', 'Пастель', 'Фотография', 'Каллиграфия', 'Коллаж', 'Гравюра']) {
+      await addSource(name + '.txt', 'Занятие «' + name + '» длится 90 минут.');
+    }
+
+    const buyer = (text) => ({ role: 'buyer', text });
+    const staff = (text) => ({ role: 'staff', text });
+    const offer = staff('Могу предложить занятие «Керамика».');
+    const followup = buyer('А сколько оно длится?');
+    const messages = [buyer('Выбираю занятие «Акварель».'),
+      ...Array.from({ length: 138 }, () => staff('Обсуждаем адрес и время визита.')), offer, followup];
+    async function conversation(history, { phase = 'reply', latency, summaries = [] } = {}) {
+      const response = await fetch(origin + '/api/v1/conversation', {
+        method: 'POST', headers: { authorization: 'Bearer ' + fixtureKeys.crm, 'content-type': 'application/json' },
+        body: JSON.stringify({ org: shop.id, chat: digest('buyer-choice'), phase, latency, messages: history,
+          summaries, complete: true, includeEvidence: true })
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const expected = [{ source: 'Акварель.txt', quote: watercolor }];
+    const first = await conversation(messages.slice(0, 100), { phase: 'digest' });
+    const second = await conversation(messages.slice(100, 105), { phase: 'digest' });
+    assert(first.summary.length <= 1000);
+    assert.match(first.summary, /Покупатель: Выбираю занятие «Акварель»\./u);
+    for (const latency of [undefined, 'fast']) {
+      for (const result of [
+        await conversation(messages, { latency }),
+        await conversation(messages.slice(-36), { latency, summaries: [first.summary, second.summary] }),
+        await conversation([...messages.slice(0, -1), buyer('Не выбираю занятие «Керамика».'), followup], { latency })
+      ]) {
+        assert.match(result.draft, /47 минут/u);
+        assert.deepEqual(result.evidence, expected);
+        assert.equal(result.checks[0].status, 'confirmed');
+        assert.equal(result.orderRequested, false);
+      }
+    }
+    assert.equal(competingSources.length, 3);
+    assert(competingSources.every((index) => index >= 0));
+
+    for (const history of [
+      [offer, followup],
+      [...messages.slice(0, -1), buyer('Выбираю занятие «Керамика».'), followup],
+      [...messages.slice(0, -1), buyer('А по керамике сколько длится занятие?')]
+    ]) {
+      const result = await conversation(history, { latency: 'fast' });
+      assert.deepEqual(result.evidence, [{ source: 'Керамика.txt', quote: pottery }]);
+    }
+
+    knowledge.manage(shop, { sourceId: chosen, action: 'disable' });
+    for (const latency of [undefined, 'fast']) {
+      const missing = await conversation(messages, { latency });
+      assert.equal(missing.draft, '');
+      assert.deepEqual(missing.evidence, []);
+      assert.equal(missing.checks[0].status, 'missing');
+    }
+    assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
+  } finally {
+    await app?.stop();
+    await new Promise((resolve) => relay.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('conversation digest and reply require authorization and a readable active knowledge source', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'watson-conversation-'));
   let app;

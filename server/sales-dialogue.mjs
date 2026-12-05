@@ -106,14 +106,40 @@ function products(text) {
   return found;
 }
 
-function scopeOf(buyer, earlier) {
+const buyerChoice = /(?<!\p{L})(?:выбира(?:ю|ем|ет|ют)|выбрал[аи]?|беру|бер[её]м|возьм(?:у|[её]м)|(?:хочу|хотим)\s+(?:выбрать|взять|купить)|(?:мне|нам)\s+подходит)(?!\p{L})/iu;
+const summaryBuyer = /(?:^|[.!?;\n])\s*(?:покупатель|клиент)(?:\s*:\s*|\s+)([^.!?;\n]+\??)/giu;
+
+export function buyerProductChoice({ messages = [], summaries = [] }, category = '') {
+  const choices = [
+    ...messages.filter(({ role }) => role === 'buyer').map(({ text }) => text).reverse(),
+    ...summaries.toReversed().flatMap((summary) => [...summary.matchAll(summaryBuyer)].reverse().map(([, text]) => text))
+  ];
+  for (const text of choices) {
+    for (const clause of (text.match(/[^.!?;\n]+\??/gu) || []).reverse()) {
+      const choice = buyerChoice.exec(clause);
+      if (!choice || clause.endsWith('?') || conditional.test(clause) ||
+          /(?<!\p{L})не\s*$/iu.test(clause.slice(0, choice.index)) ||
+          /^\s+не(?!\p{L})/iu.test(clause.slice(choice.index + choice[0].length)) ||
+          /(?<!\p{L})(?:между|или)(?!\p{L})/iu.test(clause)) continue;
+      const productCategory = categoryOf(clause);
+      if (category && productCategory && category !== productCategory) continue;
+      const target = products(clause);
+      if (target.size) return { text: clause.trim(), target, category: productCategory };
+    }
+  }
+}
+
+function scopeOf(buyer, earlier, prior = {}) {
   const recent = terms(buyer);
-  const category = categoryOf(buyer) || earlier.map(categoryOf).find(Boolean) || '';
+  const buyerCategory = categoryOf(buyer);
   let chosen = recent;
   const namedProduct = products(buyer);
   let target = namedProduct;
   const mentioned = freshTopic.exec(buyer);
   if (!target.size && mentioned) target = terms(mentioned[1] || mentioned[2]);
+  const selection = target.size ? undefined : buyerProductChoice(prior, buyerCategory);
+  const category = buyerCategory || selection?.category || earlier.map(categoryOf).find(Boolean) || '';
+  if (selection) target = selection.target;
   if (!target.size) {
     for (const text of earlier) {
       const previousCategory = categoryOf(text);
@@ -131,7 +157,7 @@ function scopeOf(buyer, earlier) {
   const riskTerms = terms(explicitRisk || '');
   const coveredTopic = riskTerms.size ? riskTerms : terms(covered || '');
   for (const word of target) coveredTopic.delete(word);
-  return { target, namedProduct, focus: chosen, category, coveredTopic };
+  return { target, namedProduct, focus: chosen, category, coveredTopic, selection };
 }
 
 function categoryOf(text) {
@@ -190,9 +216,10 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   const substantive = ({ text }) => /[\p{L}\p{N}]/u.test(text) && !emptyReply.test(text.trim());
   const index = messages.findLastIndex((message) => message.role === 'buyer' && substantive(message));
   const buyer = buyerRequest(messages, index);
-  const earlier = messages.slice(0, index).reverse().map(({ text }) => text).concat([...summaries].reverse());
+  const priorMessages = messages.slice(0, index);
+  const earlier = priorMessages.toReversed().map(({ text }) => text).concat(summaries.toReversed());
   const last = messages.findLast(substantive);
-  const priorStaff = messages.slice(0, index).findLast(({ role }) => role === 'staff')?.text ||
+  const priorStaff = priorMessages.findLast(({ role }) => role === 'staff')?.text ||
     summaries.findLast((summary) => /менеджер|сотрудник/iu.test(summary)) || '';
   const paymentFollowup = repeatedLink.test(buyer) && priorPaymentLink.test(priorStaff);
   const refusedOffer = bareNo.test(buyer) && (offer.test(priorStaff) || bookingOffer.test(priorStaff));
@@ -203,11 +230,15 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   else if (paymentFollowup || buyer.split(/[.!?;\n]+/u).some((part) =>
     (order.test(part) || asksToPay.test(part)) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
   else stage = 'warm';
-  const scope = scopeOf(buyer, earlier);
-  scope.previousBuyer = messages.slice(0, index).findLast((message) => message.role === 'buyer' && substantive(message))?.text || '';
+  const scope = scopeOf(buyer, earlier, { messages: priorMessages, summaries });
+  scope.previousBuyer = priorMessages.findLast((message) => message.role === 'buyer' && substantive(message))?.text || '';
   const result = { stage, buyer, fields: ['warm', 'hot'].includes(stage) ? requestedFields(buyer, scope) : [], paymentFollowup };
   stageContext.set(result, scope);
   return result;
+}
+
+export function salesProductSelection(dialogue) {
+  return stageContext.get(dialogue)?.selection;
 }
 
 const exclusion = /исключ(?:ени|а(?:ют|ет)ся|[её]н[аыо])|ограничени[ея]|не\s+(?:покрыва(?:[её]т(?:е|ся)?|ются)|распространяется|вход[яи]т|включен[оы]|подлежит\s+(?:страховани|возмещени)|выплачивается|относится)/iu;
@@ -238,6 +269,16 @@ function common(first, second) {
   return [...first].filter((word) => second.has(word)).length;
 }
 
+function matchesProduct(target, named, evidence) {
+  return common(target, evidence) === target.size &&
+    (!named.size || (named.size === target.size && common(target, named) === target.size));
+}
+
+export function factsForSalesProduct(target, facts) {
+  return facts.filter(({ quote, text, context, product }) =>
+    matchesProduct(target, product ? terms(product) : products(quote), terms(text + ' ' + (context || ''))));
+}
+
 function categoryOfFact(candidate) {
   return [candidate.category, candidate.product, candidate.text, candidate.section, candidate.context, candidate.sourceName]
     .map((text) => categoryOf(text || '')).find(Boolean) || '';
@@ -266,10 +307,8 @@ function ranked(dialogue, id, candidates, risk) {
     const ownTerms = terms(quote);
     const joined = text + ' ' + (context || '');
     const joinedTerms = terms(joined);
-    if (target.size) {
-      if (quoteProducts.size && (quoteProducts.size !== target.size || common(target, quoteProducts) < target.size)) continue;
-      if (common(target, joinedTerms) < target.size) continue;
-    } else if (focus.size && !descriptive) {
+    if (target.size && !matchesProduct(target, quoteProducts, joinedTerms)) continue;
+    if (!target.size && focus.size && !descriptive) {
       if (quoteProducts.size ? !common(focus, quoteProducts) : !common(focus, joinedTerms)) continue;
     }
     if (risk && !supportsRisk(candidate, required)) continue;
@@ -445,9 +484,7 @@ function generalFacts(dialogue, candidates) {
     if (!score) continue;
     const named = products(text);
     const subject = named.size ? named : terms((context || '').replace(/\.\w{2,5}$/u, ''));
-    const productMatches = common(target, terms(text + ' ' + (context || '')));
-    if (target.size && (productMatches < target.size || (named.size &&
-        (named.size !== target.size || common(target, named) < target.size)))) continue;
+    if (target.size && !matchesProduct(target, named, terms(text + ' ' + (context || '')))) continue;
     matches.push({ candidate, score, subject });
   }
   if (!target.size) {

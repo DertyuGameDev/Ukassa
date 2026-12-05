@@ -486,21 +486,27 @@ export class Knowledge {
     return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '', forSales = false, context = '') {
+  sources(org, question = '', forSales = false, context = '', productTerms = []) {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     const support = tokenize(context).filter((word) => !words.includes(word));
     const score = (text) => 3 * words.filter((word) => text.includes(word)).length +
       support.filter((word) => text.includes(word)).length;
+    const mentionsProduct = (text) => productTerms.length > 0 &&
+      productTerms.every((term) => text.replace(/ё/gu, 'е').includes(term));
+    const excerptScore = (text) => 12 * Number(mentionsProduct(text)) + score(text);
     const limit = forSales ? 24_000 : 2200;
     return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
-        const selected = relevantExcerpt(name, excerpt, score, limit);
-        return { name, excerpt: selected, rank: score((name + ' ' + selected).toLowerCase()),
+        const selected = relevantExcerpt(name, excerpt, excerptScore, limit);
+        const title = name.replace(/\.[a-z0-9]+$/iu, '').toLowerCase();
+        const content = (name + ' ' + selected).toLowerCase();
+        const productRank = Number(mentionsProduct(content)) + Number(mentionsProduct(title));
+        return { name, excerpt: selected, productRank, rank: score(content),
           factual: forSales ? Number(salesEvidence([{ name, excerpt: selected }]).length > 0) : 0 };
       })
-      .sort((a,b) => b.factual - a.factual || b.rank - a.rank)
+      .sort((a,b) => b.factual - a.factual || b.productRank - a.productRank || b.rank - a.rank)
       .slice(0, forSales ? 8 : 4)
       .map(({name, excerpt}) => ({ name, excerpt }));
   }
