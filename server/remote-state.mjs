@@ -9,8 +9,9 @@ function remoteError(code) {
   return Object.assign(new Error('Remote state request failed'), { code });
 }
 
-function knowledgePath(shop, file, offset) {
-  if (!/^[1-9]\d{0,14}$/.test(shop) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file) ||
+function knowledgePath(shop, file, offset, demo) {
+  const allowedShop = demo === undefined ? /^[1-9]\d{0,14}$/.test(shop) : shop === 'fixture-' + demo;
+  if (!allowedShop || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file) ||
       !Number.isSafeInteger(offset) || offset < 0) throw remoteError('REMOTE_STATE_CHUNK_PATH');
   return '/private/state/knowledge/' + shop + '/' + file + '/' + offset;
 }
@@ -79,20 +80,24 @@ export function remoteState(base, key, mode, { demo } = {}) {
   }
 
   async function loadKnowledgeChunk(shop, file, offset) {
-    const response = await send(knowledgePath(shop, file, offset), 'GET', 404);
+    const response = await send(knowledgePath(shop, file, offset, demo), 'GET', 404);
     if (response.status !== 404) return Buffer.from(await response.arrayBuffer());
     await response.body?.cancel().catch(() => {});
     return null;
   }
 
   async function saveKnowledgeChunk(shop, file, offset, bytes) {
-    const response = await send(knowledgePath(shop, file, offset), 'PUT', 409, bytes, octets);
-    await response.body?.cancel().catch(() => {});
+    const response = await send(knowledgePath(shop, file, offset, demo), 'PUT', 409, bytes, octets);
     if (response.status === 409) {
+      const error = await decode(response).catch(() => null);
+      if (demo !== undefined && ['demo_storage_limit', 'demo_file_limit', 'demo_session_missing'].includes(error?.code)) {
+        throw new AppError(409, error.code, error.message);
+      }
       throw new AppError(409, 'file_offset', 'Начните загрузку файла заново.');
     }
+    await response.body?.cancel().catch(() => {});
   }
 
   const state = snapshotState(mode, read, write);
-  return demo === undefined ? { ...state, loadKnowledgeChunk, saveKnowledgeChunk } : state;
+  return { ...state, loadKnowledgeChunk, saveKnowledgeChunk };
 }

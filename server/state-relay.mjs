@@ -5,13 +5,14 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { AppError } from './errors.mjs';
-import { KB_CHUNK_BYTES, KB_MAX_FILE } from './knowledge.mjs';
+import { KB_CHUNK_BYTES, KB_MAX_FILE, KB_DEMO_FILE_BYTES, KB_DEMO_TOTAL_BYTES, KB_DEMO_VERSIONS,
+  KB_DEMO_SNAPSHOT_BYTES } from './knowledge.mjs';
 
 const snapshotMaxBytes = 32 * 1024 * 1024;
 const snapshotBase64Max = Math.ceil(snapshotMaxBytes / 3) * 4;
 export const STATE_SNAPSHOT_REQUEST_BYTES = snapshotBase64Max + 1024;
 export const STATE_CHUNK_REQUEST_BYTES = KB_CHUNK_BYTES;
-export const STATE_DEMO_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+export const STATE_DEMO_SNAPSHOT_BYTES = KB_DEMO_SNAPSHOT_BYTES;
 const demoBase64Max = Math.ceil(STATE_DEMO_SNAPSHOT_BYTES / 3) * 4;
 export const STATE_DEMO_REQUEST_BYTES = demoBase64Max + 1024;
 export const STATE_DEMO_PATH = /^\/private\/state\/demo\/([a-f0-9]{32})$/;
@@ -19,7 +20,8 @@ const demoId = /^[a-f0-9]{32}$/;
 const demoLifetime = 7 * 86400_000;
 const demoCapacity = 128;
 
-const shopPattern = '[1-9][0-9]{0,14}';
+const shopPattern = '(?:[1-9][0-9]{0,14}|fixture-[a-f0-9]{32})';
+const demoShop = /^fixture-([a-f0-9]{32})$/u;
 const uuidPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
 const offsetPattern = '0|[1-9][0-9]{0,7}';
 export const STATE_CHUNK_PATH = new RegExp(
@@ -63,7 +65,7 @@ export class StateRelay {
     this.db = new DatabaseSync(databasePath);
     try {
       chmodSync(databasePath, 0o600);
-      this.db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;
+      this.db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS snapshot (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           data BLOB, lease TEXT, etag TEXT NOT NULL
@@ -71,6 +73,13 @@ export class StateRelay {
         CREATE TABLE IF NOT EXISTS demo_snapshots (
           sid TEXT PRIMARY KEY NOT NULL,
           data BLOB, etag TEXT NOT NULL, updated INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS demo_chunks (
+          sid TEXT NOT NULL REFERENCES demo_snapshots(sid) ON DELETE CASCADE,
+          file_id TEXT NOT NULL,
+          offset INTEGER NOT NULL,
+          data BLOB NOT NULL,
+          PRIMARY KEY (sid, file_id, offset)
         ) STRICT;`);
     } catch (error) {
       this.db.close();
@@ -158,6 +167,14 @@ export class StateRelay {
 
   async loadChunk(shop, id, offset) {
     const path = this.chunkPath(shop, id, offset);
+    const sid = demoShop.exec(shop)?.[1];
+    if (sid) {
+      const saved = this.db.prepare(`SELECT c.data FROM demo_chunks c JOIN demo_snapshots s ON s.sid = c.sid
+        WHERE c.sid = ? AND c.file_id = ? AND c.offset = ? AND s.updated > ?`)
+        .get(sid, id, offset, Date.now() - demoLifetime);
+      if (!saved) throw new AppError(404, 'file_missing', 'Часть файла не найдена.');
+      return Buffer.from(saved.data);
+    }
     try {
       return await readFile(path);
     } catch (error) {
@@ -169,6 +186,8 @@ export class StateRelay {
   async saveChunk(shop, id, offset, bytes) {
     const path = this.chunkPath(shop, id, offset);
     if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > STATE_CHUNK_REQUEST_BYTES) throw invalidChunk();
+    const sid = demoShop.exec(shop)?.[1];
+    if (sid) return this.saveDemoChunk(sid, id, offset, bytes);
     const directory = dirname(path);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const temporary = path + '.' + randomUUID();
@@ -194,6 +213,40 @@ export class StateRelay {
       await syncDirectory(this.dataDir);
     } finally {
       await rm(temporary, { force: true });
+    }
+  }
+
+  saveDemoChunk(sid, id, offset, bytes) {
+    if (offset + bytes.length > KB_DEMO_FILE_BYTES) {
+      throw new AppError(413, 'demo_file_size', 'В демо можно загрузить файл до 8 МБ.');
+    }
+    const now = Date.now();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const active = this.db.prepare('SELECT 1 FROM demo_snapshots WHERE sid = ? AND updated > ?')
+        .get(sid, now - demoLifetime);
+      if (!active) throw new AppError(409, 'demo_session_missing', 'Откройте настройки демо и создайте базу заново.');
+      const stored = this.db.prepare('SELECT data FROM demo_chunks WHERE sid = ? AND file_id = ? AND offset = ?').get(sid, id, offset);
+      if (stored) {
+        if (!bytes.equals(Buffer.from(stored.data))) {
+          throw new AppError(409, 'file_chunk_conflict', 'Часть файла уже сохранена с другим содержимым.');
+        }
+      } else {
+        const usage = this.db.prepare(`SELECT count(DISTINCT file_id) AS versions, COALESCE(sum(length(data)), 0) AS bytes,
+          max(file_id = ?) AS existing FROM demo_chunks WHERE sid = ?`).get(id, sid);
+        if (!usage.existing && usage.versions >= KB_DEMO_VERSIONS) {
+          throw new AppError(409, 'demo_file_limit', 'В демо помещается до 100 версий файлов.');
+        }
+        if (usage.bytes + bytes.length > KB_DEMO_TOTAL_BYTES) {
+          throw new AppError(409, 'demo_storage_limit', 'Для файлов и их версий в демо доступно всего 24 МБ.');
+        }
+        this.db.prepare('INSERT INTO demo_chunks VALUES (?, ?, ?, ?)').run(sid, id, offset, bytes);
+        this.db.prepare('UPDATE demo_snapshots SET updated = ? WHERE sid = ?').run(now, sid);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 }

@@ -6,20 +6,26 @@ import { assistantTask, attachmentInput, extractDocumentText } from './assistant
 import { salesEvidence } from './sales-evidence.mjs';
 import { digest } from './config.mjs';
 import { AppError } from './errors.mjs';
+import { xlsxSource } from './xlsx-source.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
 export const KB_MAX_FILE = 48_000_000;
+export const KB_DEMO_FILE_BYTES = 8_000_000;
+export const KB_DEMO_TOTAL_BYTES = 24_000_000;
+export const KB_DEMO_VERSIONS = 100;
+export const KB_DEMO_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const demoCheckoutReserveBytes = 64 * 1024;
 const shop = z.string().regex(/^(?:[1-9]\d{0,14}|fixture-[a-f0-9]{32})$/);
 const org = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const chunkOffset = z.number().int().min(0).max(KB_MAX_FILE);
-const demoFileLimit = 128 * 1024;
-const demoVersionLimit = 6;
+const inlineDemoFileBytes = 128 * 1024;
+const inlineDemoVersions = 6;
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
   '/api/knowledge/register': z.strictObject({ org, shopId: shop }),
-  '/api/knowledge/file': z.strictObject({ org, id: z.uuid(), name: z.string().trim().min(1).max(190),
+  '/api/knowledge/file': z.strictObject({ org, shopId: shop.optional(), id: z.uuid(), name: z.string().trim().min(1).max(190),
     mime: z.string().max(110), size: z.number().int().min(1).max(KB_MAX_FILE), replace: z.uuid().optional(),
     offset: chunkOffset, data: z.string().max(Math.ceil(KB_CHUNK_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }),
   '/api/knowledge/manage': z.strictObject({ org, sourceId: z.uuid(),
@@ -57,7 +63,7 @@ const usableSources = `FROM knowledge_sources s JOIN knowledge_files f
   WHERE s.shop_ref = ? AND s.enabled = 1 AND s.deleted = 0 AND f.received = f.size AND f.excerpt != ''
   ORDER BY f.updated DESC, f.id`;
 const textTypes = new Set(['txt','md','csv','tsv','json','xml','yaml','yml','log','srt','vtt','ini','html']);
-const officeTypes = new Set(['pdf','doc','docx','odt','rtf','xlsx','pptx']);
+const officeTypes = new Set(['pdf','doc','docx','odt','rtf','pptx']);
 const tokenize = (value) => [...new Set((value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).map((word) => word.slice(0, 7)))];
 
 function sourceMissing() {
@@ -76,6 +82,8 @@ export class Knowledge {
   constructor(store, settings) {
     this.store = store;
     this.settings = settings;
+    this.externalDemoChunks = settings.demoProfile && !!(settings.saveKnowledgeChunk && settings.loadKnowledgeChunk);
+    this.checkedInlineXlsx = new Set();
     this.store.transaction(() => this.store.db.exec(versionSchema));
     if (settings.demoProfile) this.store.db.exec(`CREATE TABLE IF NOT EXISTS demo_files (
       shop_ref TEXT NOT NULL, file_id TEXT NOT NULL, data BLOB NOT NULL,
@@ -85,7 +93,34 @@ export class Knowledge {
   }
 
   current(org) {
-    return this.store.get('SELECT * FROM knowledge_shops WHERE shop_ref = ? AND org = ?', org.storeRef, org.id);
+    const shop = this.store.get('SELECT * FROM knowledge_shops WHERE shop_ref = ? AND org = ?', org.storeRef, org.id);
+    if (shop && this.externalDemoChunks && !this.checkedInlineXlsx.has(org.storeRef)) {
+      this.checkedInlineXlsx.add(org.storeRef);
+      this.indexLegacyInlineXlsx(org.storeRef);
+    }
+    return shop;
+  }
+
+  indexLegacyInlineXlsx(shopId) {
+    const files = this.store.all(`SELECT f.id, d.data FROM knowledge_files f
+      JOIN demo_files d ON d.shop_ref = f.shop_ref AND d.file_id = f.id
+      WHERE f.shop_ref = ? AND f.received = f.size AND f.size = length(d.data)
+        AND f.excerpt = '' AND f.name LIKE '%.xlsx'
+      LIMIT ?`, shopId, inlineDemoVersions);
+    const indexed = files.map(({ id, data }) => ({ id, excerpt: xlsxSource(Buffer.from(data)).slice(0, 4800) }))
+      .filter(({ excerpt }) => excerpt);
+    if (!indexed.length) return;
+    try {
+      this.store.transaction(() => {
+        for (const { id, excerpt } of indexed) {
+          this.store.run("UPDATE knowledge_files SET excerpt = ? WHERE shop_ref = ? AND id = ? AND excerpt = ''",
+            excerpt, shopId, id);
+        }
+        this.checkDemoMetadataCapacity();
+      });
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== 'demo_metadata_limit') throw error;
+    }
   }
 
   status(org) {
@@ -162,6 +197,15 @@ export class Knowledge {
     if (total >= 100) throw new AppError(409, 'knowledge_limit', 'В базе уже 100 подключённых источников.');
   }
 
+  checkDemoMetadataCapacity() {
+    if (!this.externalDemoChunks) return;
+    const { page_count: pages } = this.store.get('PRAGMA page_count');
+    const { page_size: pageBytes } = this.store.get('PRAGMA page_size');
+    if (pages * pageBytes > KB_DEMO_SNAPSHOT_BYTES - demoCheckoutReserveBytes) {
+      throw new AppError(409, 'demo_metadata_limit', 'В демо достигнут лимит данных базы. Файл не загружен полностью.');
+    }
+  }
+
   clearGuide(org) {
     this.store.run("UPDATE knowledge_shops SET guide = '' WHERE shop_ref = ? AND org = ? AND guide != ''",
       org.storeRef, org.id);
@@ -213,9 +257,16 @@ export class Knowledge {
       }
       if (offset > 0) throw conflictingChunk();
       if (this.settings.demoProfile) {
-        if (size > demoFileLimit) throw new AppError(413, 'demo_file_size', 'В демо можно загрузить файл до 128 КБ.');
-        const { total } = this.store.get('SELECT count(*) AS total FROM knowledge_files WHERE shop_ref = ?', shopId);
-        if (total >= demoVersionLimit) throw new AppError(409, 'demo_file_limit', 'В демо помещается до шести версий файлов.');
+        const maxFile = this.externalDemoChunks ? KB_DEMO_FILE_BYTES : inlineDemoFileBytes;
+        const maxVersions = this.externalDemoChunks ? KB_DEMO_VERSIONS : inlineDemoVersions;
+        if (size > maxFile) throw new AppError(413, 'demo_file_size',
+          'Допустимый размер файла в этой базе — ' + (this.externalDemoChunks ? '8 МБ.' : '128 КБ.'));
+        const { count, bytes } = this.store.get(`SELECT count(*) AS count, COALESCE(sum(size), 0) AS bytes
+          FROM knowledge_files WHERE shop_ref = ?`, shopId);
+        if (count >= maxVersions) throw new AppError(409, 'demo_file_limit', 'В демо помещается до ' + maxVersions + ' версий файлов.');
+        if (this.externalDemoChunks && bytes + size > KB_DEMO_TOTAL_BYTES) {
+          throw new AppError(409, 'demo_storage_limit', 'Для файлов и их версий в демо доступно всего 24 МБ.');
+        }
       }
       if (replace) {
         if (this.getSource(shopId, replace).deleted) throw sourceDeleted();
@@ -227,12 +278,13 @@ export class Knowledge {
       this.store.run(`INSERT INTO knowledge_files (shop_ref,id,name,mime,size,received,excerpt,updated)
         VALUES (?,?,?,?,?,0,'',?)`, shopId, id, name, mime, size, Date.now());
       this.store.run('INSERT INTO knowledge_versions (shop_ref, id, source_id) VALUES (?, ?, ?)', shopId, id, sourceId);
+      this.checkDemoMetadataCapacity();
       return { source_id: sourceId, received: 0 };
     });
   }
 
   async writeChunk(shopId, id, offset, bytes) {
-    if (this.settings.demoProfile) {
+    if (this.settings.demoProfile && !this.externalDemoChunks) {
       this.store.run('INSERT OR IGNORE INTO demo_files VALUES (?, ?, ?)', shopId, id, bytes);
       const { data } = this.store.get('SELECT data FROM demo_files WHERE shop_ref = ? AND file_id = ?', shopId, id);
       if (!bytes.equals(Buffer.from(data))) throw conflictingChunk();
@@ -257,6 +309,9 @@ export class Knowledge {
   }
 
   async upload(org, input) {
+    if (input.shopId !== undefined && input.shopId !== org.storeRef) {
+      throw new AppError(403, 'shop_scope', 'Загрузка предназначена для другого магазина. Выберите его в настройках.');
+    }
     this.requireShop(org);
     const { id, name, mime, size, offset, data } = input;
     const bytes = Buffer.from(data, 'base64');
@@ -266,12 +321,18 @@ export class Knowledge {
     }
     const shopId = org.storeRef;
     const row = this.reserveUpload(shopId, input);
-    if (row.received > offset) return { received: row.received, complete: row.received === size };
+    if (row.received > offset) {
+      const saved = await this.readChunk(shopId, id, offset);
+      if (!bytes.equals(saved)) throw conflictingChunk();
+      return { received: row.received, complete: row.received === size };
+    }
     await this.writeChunk(shopId, id, offset, bytes);
     const received = offset + bytes.length;
     const extension = name.split('.').at(-1).toLowerCase();
     let excerpt = row.excerpt || '';
-    if (offset === 0 && (textTypes.has(extension) || mime.startsWith('text/'))) {
+    if (extension === 'xlsx') {
+      if (offset === 0 && received === size) excerpt = xlsxSource(bytes).slice(0, 4800);
+    } else if (offset === 0 && (textTypes.has(extension) || mime.startsWith('text/'))) {
       const text = bytes.subarray(0, 20_000).toString('utf8').trim();
       if (!text.includes('\0')) excerpt = text.slice(0, 4800);
     } else if (offset === 0 && received === size && officeTypes.has(extension)) {
@@ -293,8 +354,28 @@ export class Knowledge {
         this.store.run('UPDATE knowledge_sources SET active_id = ? WHERE shop_ref = ? AND id = ?', id, shopId, row.source_id);
         if (source.enabled) this.clearGuide(org);
       }
+      this.checkDemoMetadataCapacity();
       return { received, complete: received === size };
     });
+  }
+
+  async readChunk(shopId, id, offset) {
+    let bytes;
+    try {
+      const inline = this.settings.demoProfile && offset === 0 &&
+        this.store.get('SELECT data FROM demo_files WHERE shop_ref = ? AND file_id = ?', shopId, id);
+      if (inline) {
+        bytes = inline.data;
+      } else if (this.settings.loadKnowledgeChunk) {
+        bytes = await this.settings.loadKnowledgeChunk(shopId, id, offset);
+      } else if (!this.settings.demoProfile) {
+        bytes = await readFile(join(this.settings.dataDir, 'knowledge', shopId, id, String(offset)));
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (!bytes) throw new AppError(503, 'file_storage', 'Часть файла недоступна. Повторите запрос позже.');
+    return Buffer.from(bytes);
   }
 
   async download(org, { id, offset }) {
@@ -306,32 +387,24 @@ export class Knowledge {
     if (!Number.isInteger(offset) || offset < 0 || offset >= file.size || offset % KB_CHUNK_BYTES) {
       throw new AppError(400, 'file_chunk', 'Запрошена неверная часть файла.');
     }
-    let bytes;
-    try {
-      if (this.settings.demoProfile) {
-        bytes = this.store.get('SELECT data FROM demo_files WHERE shop_ref = ? AND file_id = ?', shopId, id)?.data;
-      } else {
-        bytes = this.settings.loadKnowledgeChunk ? await this.settings.loadKnowledgeChunk(shopId, id, offset)
-          : await readFile(join(this.settings.dataDir, 'knowledge', shopId, id, String(offset)));
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    if (bytes?.length !== Math.min(KB_CHUNK_BYTES, file.size - offset)) {
+    const bytes = await this.readChunk(shopId, id, offset);
+    if (bytes.length !== Math.min(KB_CHUNK_BYTES, file.size - offset)) {
       throw new AppError(503, 'file_storage', 'Часть файла недоступна. Повторите запрос позже.');
     }
     const received = offset + bytes.length;
-    return { ...file, offset, data: Buffer.from(bytes).toString('base64'), received, complete: received === file.size };
+    return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '', forSales = false) {
+  sources(org, question = '', forSales = false, context = '') {
     if (!this.current(org)) return [];
     const words = tokenize(question);
+    const support = tokenize(context).filter((word) => !words.includes(word));
     return this.store.all('SELECT f.name, f.excerpt ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
         const lower = (name + ' ' + excerpt).toLowerCase();
-        return { name, excerpt, rank: words.reduce((score, word) => score + Number(lower.includes(word)), 0),
+        return { name, excerpt, rank: 3 * words.filter((word) => lower.includes(word)).length +
+          support.filter((word) => lower.includes(word)).length,
           factual: forSales ? Number(salesEvidence([{ name, excerpt }]).length > 0) : 0 };
       })
       .sort((a,b) => b.factual - a.factual || b.rank - a.rank)
@@ -361,6 +434,7 @@ export class Knowledge {
     if (excerpt) this.store.transaction(() => {
       const updated = this.store.run(`UPDATE knowledge_files SET excerpt = ?, updated = ?
         WHERE shop_ref = ? AND id = ? AND excerpt != ?`, excerpt, Date.now(), org.storeRef, id, excerpt);
+      this.checkDemoMetadataCapacity();
       const active = updated.changes && this.store.get(`SELECT 1 FROM knowledge_sources
         WHERE shop_ref = ? AND active_id = ? AND enabled = 1 AND deleted = 0`, org.storeRef, id);
       if (active) this.clearGuide(org);

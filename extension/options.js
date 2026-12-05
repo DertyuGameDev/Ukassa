@@ -9,9 +9,9 @@ const authorized = embedded ? initialTheme.then((result) => Object.hasOwn(result
 const call = async (message) => await authorized ? send(message) : denied;
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
-const demoFileBytes = 128 * 1024;
+const demoFileBytes = 8_000_000;
 const uploadHint = 'До 48 МБ на файл. Читаемые документы попадут в поиск по базе.';
-const demoUploadHint = 'До 128 КБ на тестовый файл. В демо можно сохранить шесть версий.';
+const demoUploadHint = 'До 8 МБ на файл, 24 МБ и 100 версий на демо-базу. В лимит входят старые версии и корзина.';
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let account;
@@ -19,6 +19,7 @@ let accountRevision = 0;
 let profile;
 let knowledgeRevision = 0;
 let knowledgeBusy = false;
+let uploadBatch;
 let demoEnabled = false;
 let oauthEnabled = false;
 let oauthPending = false;
@@ -37,6 +38,16 @@ function applyTheme(theme) {
 
 function selectedShop() {
   return account?.organizations.find(({ id }) => id === account.selectedOrg);
+}
+
+function knowledgeScope() {
+  const shop = selectedShop();
+  return shop && { org: shop.id, shopId: String(shop.shopId || ''), actor: account.id };
+}
+
+function sameKnowledgeScope(scope) {
+  const current = knowledgeScope();
+  return !!current && current.actor === scope.actor && current.org === scope.org && current.shopId === scope.shopId;
 }
 
 function demoAccount() {
@@ -78,10 +89,11 @@ function showAccount(data) {
   el('register-button').textContent = demo ? 'Создать демо-базу' : 'Создать базу магазина';
   showDemo();
   showOAuth();
-  if (shop?.id !== previous?.id || shop?.role !== previous?.role || data?.id !== previousActor) {
+  if (shop?.id !== previous?.id || shop?.shopId !== previous?.shopId || shop?.role !== previous?.role || data?.id !== previousActor) {
     el('result').hidden = true;
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
+    clearUploadReport();
     el('upload-hint').textContent = demo ? demoUploadHint : uploadHint;
     void loadKnowledge();
   }
@@ -363,8 +375,36 @@ function sourceRow(source) {
 
 function updateUploadMode() {
   const replacing = !!el('replace-source').value;
-  el('facts-files').multiple = !replacing;
-  el('upload-button').textContent = replacing ? 'Загрузить новую версию' : 'Загрузить файлы';
+  const fileInput = el('facts-files');
+  if (fileInput.multiple === replacing) fileInput.multiple = !replacing;
+  el('upload-button').textContent = uploadBatch?.items.some(({ state }) => state === 'error') ? 'Повторить незагруженные'
+    : replacing ? 'Загрузить новую версию' : 'Загрузить файлы';
+  el('upload-hint').textContent = (demoAccount() ? demoUploadHint : uploadHint) +
+    (replacing ? ' Для пакетной загрузки выберите «Новый источник».' : '');
+}
+
+function clearUploadReport() {
+  uploadBatch = undefined;
+  el('upload-summary').textContent = '';
+  el('upload-results').replaceChildren();
+  el('upload-report').hidden = true;
+  updateUploadMode();
+}
+
+function showUploadReport(batch) {
+  if (!sameKnowledgeScope(batch.scope) || uploadBatch !== batch) return;
+  const saved = batch.items.filter(({ state }) => state === 'saved').length;
+  const failed = batch.items.filter(({ state }) => state === 'error').length;
+  const skipped = batch.items.filter(({ state }) => state === 'skipped').length;
+  el('upload-summary').textContent = 'Сохранено ' + saved + ' из ' + batch.items.length +
+    (failed ? ' · Не загружено: ' + failed : '') + (skipped ? ' · Пропущено: ' + skipped : '');
+  el('upload-results').replaceChildren(...batch.items.map(({ file, message }) => {
+    const row = document.createElement('li');
+    row.textContent = file.name + ' · ' + message;
+    return row;
+  }));
+  el('upload-report').hidden = false;
+  updateUploadMode();
 }
 
 function showKnowledge(data) {
@@ -399,6 +439,10 @@ function showKnowledge(data) {
   select.replaceChildren(new Option('Новый источник', ''), ...replaceable.map(({ name, id }) =>
     new Option('Новая версия · ' + name, id)));
   select.value = replaceable.some(({ id }) => id === current) ? current : '';
+  if (current && !select.value) {
+    el('facts-files').value = '';
+    uploadBatch = undefined;
+  }
   updateUploadMode();
 }
 
@@ -440,21 +484,23 @@ el('compile-guide').addEventListener('click', () => {
 });
 el('replace-source').addEventListener('change', () => {
   el('facts-files').value = '';
-  updateUploadMode();
+  clearUploadReport();
 });
+el('facts-files').addEventListener('change', clearUploadReport);
 
 async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
-  const org = selectedShop()?.id;
-  if (knowledgeBusy || !org) return;
+  const scope = knowledgeScope();
+  if (knowledgeBusy || !scope) return;
+  const { org } = scope;
   knowledgeBusy = true;
   const fieldset = el('knowledge-controls');
   fieldset.disabled = true;
   fieldset.setAttribute('aria-busy', 'true');
   el('knowledge-status').textContent = message;
-  const isCurrent = () => selectedShop()?.id === org && !el('knowledge-settings').hidden;
+  const isCurrent = () => sameKnowledgeScope(scope) && !el('knowledge-settings').hidden;
   const progress = (text) => { if (isCurrent()) el('knowledge-status').textContent = text; };
   try {
-    const result = await run(org, progress);
+    const result = await run(org, progress, isCurrent);
     if (result && isCurrent()) showKnowledge(result);
     if (completeMessage) progress(completeMessage);
   } catch (error) {
@@ -499,44 +545,112 @@ function readChunk(blob) {
   });
 }
 
+function makeUploadBatch(scope, files, replace, sizeLimit) {
+  return {
+    scope, waitedForRateLimit: false,
+    items: files.map((file) => {
+      const reason = !file.size ? 'Пустой файл.' : file.size > sizeLimit
+        ? 'Размер больше ' + sizeLimit / 1_000_000 + ' МБ.' : '';
+      return {
+        file, offset: 0, state: reason ? 'skipped' : 'queued', message: reason ? 'Пропущен. ' + reason : 'Ожидает загрузки.',
+        meta: { shopId: scope.shopId, id: crypto.randomUUID(), name: file.name.trim().slice(0, 190) || 'Файл',
+          mime: file.type.slice(0, 110), size: file.size, ...(replace && { replace }) }
+      };
+    })
+  };
+}
+
+async function saveUploadChunk(batch, params, progress, isCurrent) {
+  for (let retries = 0; ; retries++) {
+    if (!isCurrent()) throw new Error('Магазин или аккаунт изменился.');
+    try {
+      return await knowledge('/file', params, batch.scope.org);
+    } catch (error) {
+      if (error.code === 'rate_limit' && !batch.waitedForRateLimit) {
+        batch.waitedForRateLimit = true;
+        progress('Сервер ограничил частоту загрузки. Продолжим через минуту.');
+        await wait(60_000);
+      } else if (retries < 2 && ['storage_busy', 'offline', 'storage', 'file_storage'].includes(error.code)) {
+        await wait(750 * (retries + 1));
+      } else {
+        throw error;
+      }
+    }
+  }
+}
+
 el('upload-facts').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!profile?.registered) return;
+  const scope = knowledgeScope();
+  if (!profile?.registered || knowledgeBusy || !scope?.shopId) return;
   const files = Array.from(el('facts-files').files);
   const replace = el('replace-source').value;
   const demo = demoAccount();
   const sizeLimit = demo ? demoFileBytes : maxFileBytes;
-  void runKnowledge('Загружаем файлы…', async (org, progress) => {
-    let skipped = 0;
-    for (const file of files) {
-      if (!file.size || file.size > sizeLimit) { skipped++; continue; }
-      const meta = { id: crypto.randomUUID(), name: file.name.trim().slice(0, 190) || 'Файл',
-        mime: file.type.slice(0, 110), size: file.size, ...(replace && { replace }) };
-      for (let offset = 0; offset < file.size;) {
-        progress(file.name + ' · ' + Math.floor(100 * offset / file.size) + '%');
-        const data = await readChunk(file.slice(offset, offset + chunkBytes));
-        const params = { ...meta, offset, data };
-        const saved = await knowledge('/file', params, org).catch(async (error) => {
-          if (!['storage_busy', 'offline'].includes(error.code)) throw error;
-          await wait(750);
-          return knowledge('/file', params, org);
-        });
-        if (saved.received <= offset) throw new Error('Сервер не подтвердил часть файла.');
-        offset = saved.received;
+  if (!files.length) return;
+  if (replace && files.length !== 1) {
+    el('knowledge-status').textContent = 'Для новой версии выберите один файл.';
+    return;
+  }
+  if (!uploadBatch || !sameKnowledgeScope(uploadBatch.scope)) {
+    uploadBatch = makeUploadBatch(scope, files, replace, sizeLimit);
+  }
+  const batch = uploadBatch;
+  batch.waitedForRateLimit = false;
+  showUploadReport(batch);
+  void runKnowledge('Загружаем файлы…', async (org, progress, isCurrent) => {
+    const savedIds = new Set();
+    for (const item of batch.items) {
+      if (!isCurrent()) return;
+      if (item.state === 'saved' || item.state === 'skipped') continue;
+      const { file, meta } = item;
+      item.state = 'queued';
+      item.message = 'Загружается.';
+      showUploadReport(batch);
+      try {
+        while (item.offset < file.size) {
+          const end = Math.min(file.size, item.offset + chunkBytes);
+          progress(file.name + ' · ' + Math.floor(100 * item.offset / file.size) + '%');
+          const data = await readChunk(file.slice(item.offset, end));
+          const saved = await saveUploadChunk(batch, { ...meta, offset: item.offset, data }, progress, isCurrent);
+          if (!Number.isInteger(saved.received) || saved.received < end || saved.received > file.size ||
+              saved.complete !== (saved.received === file.size) || (!saved.complete && saved.received % chunkBytes)) {
+            throw new Error('Сервер не подтвердил часть файла.');
+          }
+          item.offset = saved.received;
+        }
+        item.state = 'saved';
+        item.message = 'Сохранён.';
+        savedIds.add(meta.id);
+      } catch (error) {
+        item.state = 'error';
+        item.message = (item.offset ? 'Загрузка прервана на ' + Math.floor(100 * item.offset / file.size) + '%. '
+          : 'Не загружен. ') + error.message;
       }
-      if (!demo && (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name))) {
+      showUploadReport(batch);
+      if (item.state === 'saved' && !demo && isCurrent() &&
+          (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name))) {
         progress('Распознаём ' + file.name + '…');
-        const attachment = await globalThis.watsonAttachments.prepare(file).catch(() => null);
-        if (attachment) await knowledge('/index', { id: meta.id, attachment }, org).catch(() => {});
+        const attachment = await globalThis.watsonAttachments?.prepare(file).catch(() => null);
+        if (attachment && isCurrent()) await knowledge('/index', { id: meta.id, attachment }, org).catch(() => {});
       }
     }
-    if (selectedShop()?.id === org) {
+    if (!isCurrent()) return;
+    if (!batch.items.some(({ state }) => state === 'error')) {
       el('facts-files').value = '';
-      el('upload-hint').textContent = skipped
-        ? 'Пропущено пустых или слишком больших файлов — ' + skipped : demo ? demoUploadHint : uploadHint;
     }
     const state = await knowledge('', {}, org);
-    if (!demo && state.files?.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
+    const versions = state.sources?.flatMap(({ versions }) => versions) || state.files || [];
+    const byId = new Map(versions.map((version) => [version.id, version]));
+    for (const item of batch.items) {
+      if (item.state !== 'saved') continue;
+      const version = byId.get(item.meta.id);
+      if (version) item.message = version.indexed ? 'Сохранён и доступен для поиска.' : 'Сохранён. Текст для поиска не извлечён.';
+    }
+    showUploadReport(batch);
+    if (!demo && isCurrent() && versions.some((version) => version.indexed && savedIds.has(version.id))) {
+      return knowledge('/guide', {}, org).catch(() => state);
+    }
     return state;
   });
 });
