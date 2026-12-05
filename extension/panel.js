@@ -14,97 +14,133 @@
   root.innerHTML = `
     <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Watson.ai</button>
     <aside class="panel" id="panel" aria-labelledby="brand" hidden inert>
-      <header class="bar">
+      <header class="bar glass-chrome">
         <span class="mark" aria-hidden="true"></span>
-        <div class="brand" id="brand">Watson.ai<small id="provider" aria-hidden="true">Сделки</small></div>
+        <div class="brand" id="brand">Watson.ai<small class="sr" id="provider" aria-hidden="true">Сделки</small></div>
         <div class="toolbar">
           <button class="icon settings" id="settings" type="button" aria-label="Настройки" title="Настройки"></button>
           <button class="icon close" id="close" type="button" aria-label="Закрыть панель"></button>
         </div>
       </header>
-        <section class="context" aria-label="Выбранный бизнес и диалог">
-          <div class="business">
-            <label for="org" class="sr">Бизнес</label><select class="field" id="org"><option value="">Вход сотрудника</option></select>
-          </div>
-          <label for="order" class="sr">Заказ</label><select id="order" class="field"><option value="">Автовыбор</option></select>
-          <div class="chat-meta tiny"><span class="chat-name" id="chat">Откройте переписку</span><span id="mode">Тест</span></div>
-        </section>
-      <div class="scroll">
-        <div id="knowledge-gate" class="knowledge-gate" hidden>
-          <strong id="knowledge-gate-title"></strong>
-          <p id="knowledge-gate-hint"></p>
+      <div class="context">
+        <div class="business">
+          <label for="org" class="sr">Бизнес</label><select class="field" id="org"><option value="">Вход сотрудника</option></select>
         </div>
-        <section class="section" id="source-section" aria-labelledby="source-heading">
-          <h2 id="source-heading">Сообщение клиента</h2>
-          <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
-          <blockquote class="input-fragment" id="capture" hidden></blockquote>
-          <div class="row source-actions">
-            <button type="button" class="primary action" id="analyze">Разобрать сообщение</button>
-            <button type="button" class="action attach" id="pick-file" hidden>Файл</button>
-            <input id="chat-file" type="file" hidden>
-          </div>
-          <div class="row assistant-actions" id="assistant-actions" hidden>
-            <button type="button" class="quiet" id="read-history">По истории</button>
-            <button type="button" class="quiet" id="read-media">Вложение из чата</button>
-          </div>
-          <details class="trace"><summary>Контекст</summary>
-            <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
-          </details>
-          <details class="trace knowledge-sources" id="knowledge-sources" open hidden>
-            <summary>Источники базы магазина</summary>
-            <ul class="facts" id="source-names"></ul>
-          </details>
-          <details class="trace" id="examples" hidden>
-            <summary>Тестовые примеры</summary>
-            <div class="examples-body">
-              <label for="example">Сценарий</label>
-              <select id="example" class="field">
-                <option value="purchase">Заказ на двоих</option>
-                <option value="resend">Повторить ссылку</option>
-                <option value="status">Проверить оплату</option>
-                <option value="conflict">Расхождение цены</option>
-              </select>
-              <button type="button" id="sample-analyze" class="action full">Разобрать пример</button>
-            </div>
-          </details>
-          <p class="error" id="error" role="alert" hidden></p>
-          <p id="reason" class="muted" hidden></p>
-          <div id="assistant-result" class="assistant-result" hidden>
-            <h2 id="assistant-title">Рекомендация</h2>
-            <p id="assistant-summary"></p>
-            <p id="assistant-next"></p>
-            <label id="attachment-text-label" for="attachment-text" hidden>Текст вложения</label>
-            <textarea id="attachment-text" class="field" rows="3" maxlength="800" hidden></textarea>
-            <button type="button" class="action" id="analyze-attachment" hidden>Разобрать текст</button>
-          </div>
-          <ul id="quote-facts" class="facts" aria-label="Данные каталога" hidden></ul>
-        </section>
-        <section class="section" id="deal" aria-labelledby="order-heading" hidden>
-          <div class="row-between order-head"><h2 id="order-heading">Заказ</h2><span id="order-number" class="tiny"></span></div>
-          <ul id="facts" class="facts"></ul>
-          <strong id="total" class="amount"></strong>
-          <div id="conflict" class="conflict" hidden></div>
-          <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
-          <button type="button" class="primary action full" id="confirm" hidden></button>
-          <p id="payment" class="payment-line"></p>
-          <p id="checked" class="tiny" hidden></p>
-          <p id="next" class="muted"></p>
-          <div class="row" id="payment-actions" hidden>
-            <button type="button" class="action" id="check">Проверить статус</button>
-            <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
-          </div>
-          <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
-        </section>
-        <section class="section" id="draft-section" aria-labelledby="draft-heading" hidden>
-          <h2 id="draft-heading">Черновик ответа</h2>
-          <p id="draft" class="draft"></p>
-          <div class="row">
-            <button type="button" class="action primary" id="insert">Вставить в чат</button>
-            <button type="button" class="action" id="copy">Копировать</button>
-          </div>
-        </section>
+        <span class="mode-badge" id="mode">Тест</span>
+        <span class="sr" id="chat">Откройте переписку</span>
       </div>
-      <div class="notice" id="notice">Ответ отправляет менеджер.</div>
+      <div class="panel-tabs glass-chrome" id="panel-tabs" role="tablist" aria-label="Разделы Watson.ai" data-tab="order">
+        <button id="tab-order" type="button" role="tab" aria-selected="true" aria-controls="view-order">Заказ</button>
+        <button id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="view-history" tabindex="-1">История</button>
+        <button id="tab-draft" type="button" role="tab" aria-selected="false" aria-controls="view-draft" tabindex="-1">Черновик</button>
+      </div>
+      <div class="scroll">
+        <p class="error" id="error" role="alert" hidden></p>
+        <div class="tab-view" id="view-order" role="tabpanel" aria-labelledby="tab-order" tabindex="0">
+          <div id="knowledge-gate" class="knowledge-gate" hidden>
+            <strong id="knowledge-gate-title"></strong>
+            <p id="knowledge-gate-hint"></p>
+          </div>
+          <section class="section message-preview" aria-labelledby="source-heading">
+            <h2 id="source-heading">Сообщение</h2>
+            <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
+            <blockquote class="input-fragment" id="capture" hidden></blockquote>
+          </section>
+          <section class="section" id="deal" aria-labelledby="order-heading" hidden>
+            <div class="row-between order-head"><h2 id="order-heading">Заказ</h2><p id="payment" class="payment-line"></p></div>
+            <ul id="facts" class="facts"></ul>
+            <p class="settled-total" id="settled-total" hidden></p>
+            <div id="conflict" class="conflict" hidden></div>
+            <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
+            <div class="row" id="payment-actions" hidden>
+              <button type="button" class="action" id="check">Проверить статус</button>
+              <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
+            </div>
+          </section>
+          <p id="next" class="order-next muted" hidden></p>
+          <div class="row order-draft-actions" id="order-draft-actions" hidden>
+            <button type="button" class="action primary" id="insert">Вставить в чат</button>
+          </div>
+          <details class="order-tools" id="order-tools" data-compact="false" open>
+            <summary>Действия с сообщением</summary>
+            <section class="section" id="source-section" aria-label="Разбор сообщения">
+              <div class="row source-actions">
+                <button type="button" class="primary action" id="analyze">Разобрать сообщение</button>
+                <button type="button" class="action attach" id="pick-file" hidden>Файл</button>
+                <input id="chat-file" type="file" hidden>
+              </div>
+              <div class="row assistant-actions" id="assistant-actions" hidden>
+                <button type="button" class="quiet" id="read-media">Вложение из чата</button>
+              </div>
+              <details class="trace"><summary>Контекст</summary>
+                <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
+              </details>
+              <details class="trace knowledge-sources" id="knowledge-sources" open hidden>
+                <summary>Источники базы магазина</summary>
+                <ul class="facts" id="source-names"></ul>
+              </details>
+              <details class="trace" id="examples" hidden>
+                <summary>Тестовые примеры</summary>
+                <div class="examples-body">
+                  <label for="example">Сценарий</label>
+                  <select id="example" class="field">
+                    <option value="purchase">Заказ на двоих</option>
+                    <option value="resend">Повторить ссылку</option>
+                    <option value="status">Проверить оплату</option>
+                    <option value="conflict">Расхождение цены</option>
+                  </select>
+                  <button type="button" id="sample-analyze" class="action full">Разобрать пример</button>
+                </div>
+              </details>
+            </section>
+          </details>
+          <p id="reason" class="order-next muted" hidden></p>
+          <ul id="quote-facts" class="facts quote-facts" aria-label="Данные каталога" hidden></ul>
+          <div id="attachment-section">
+            <div id="assistant-result" class="assistant-result" hidden>
+              <h2 id="assistant-title">Рекомендация</h2>
+              <p id="assistant-summary"></p>
+              <p id="assistant-next"></p>
+              <label id="attachment-text-label" for="attachment-text" hidden>Текст вложения</label>
+              <textarea id="attachment-text" class="field" rows="3" maxlength="800" hidden></textarea>
+              <button type="button" class="action" id="analyze-attachment" hidden>Разобрать текст</button>
+            </div>
+          </div>
+        </div>
+        <div class="tab-view" id="view-history" role="tabpanel" aria-labelledby="tab-history" tabindex="0" hidden>
+          <section class="section stack">
+            <h2>История</h2>
+            <label class="muted" for="order">Заказы в этом чате</label>
+            <select id="order" class="field"><option value="">Автовыбор</option></select>
+            <div class="row" id="history-actions" hidden>
+              <button type="button" class="action" id="read-history">Разобрать историю</button>
+            </div>
+            <div id="history-assistant"></div>
+            <div class="row-between order-meta" id="order-meta" hidden>
+              <span id="order-number" class="tiny"></span>
+              <p id="checked" class="tiny" hidden></p>
+            </div>
+            <details class="trace" id="trace" open hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
+          </section>
+        </div>
+        <div class="tab-view" id="view-draft" role="tabpanel" aria-labelledby="tab-draft" tabindex="0" hidden>
+          <section class="section stack" aria-labelledby="draft-heading">
+            <h2 id="draft-heading">Черновик ответа</h2>
+            <p id="draft-empty" class="muted"></p>
+            <div id="draft-section" class="stack" hidden>
+              <p id="draft" class="draft"></p>
+              <div class="row" id="draft-actions">
+                <button type="button" class="action" id="copy">Копировать</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="notice" id="notice" hidden></div>
+      <footer class="confirmation glass-chrome" id="confirmation" hidden>
+        <strong id="total" class="amount"></strong>
+        <button type="button" class="primary action" id="confirm" hidden>Подтвердить</button>
+      </footer>
       <span class="sr" id="live" role="status" aria-live="polite"></span>
     </aside>`;
   shadow.append(root);
@@ -112,6 +148,8 @@
 
   const get = (id) => shadow.getElementById(id);
   const panel = get('panel');
+  const tabs = get('panel-tabs');
+  const tabNames = ['order', 'history', 'draft'];
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, orders: [], selection: '',
@@ -210,12 +248,17 @@
   function factRows(items) {
     return items.map((item) => {
       const li = document.createElement('li');
-      const row = htmlText('div', '', 'fact-row');
-      row.append(htmlText('strong', item.name + (item.quantity ? ' × ' + item.quantity : '')),
-        htmlText('span', rub(item.unitMinor) + ' / место'));
-      li.append(row, htmlText('span', (item.available ? 'Есть места. ' : 'Мест нет. ') + item.terms, 'source'),
-        htmlText('span', item.source.name + ' · ' + item.source.id + ' · ' +
-          item.source.version + ' · ' + time(item.source.updatedAt), 'source'));
+      li.className = 'catalog-item';
+      const details = htmlText('details', '', 'trace catalog-details');
+      details.append(
+        htmlText('summary', item.source.name),
+        htmlText('p', (item.available ? 'Есть места. ' : 'Мест нет. ') + item.terms, 'source'),
+        htmlText('p', item.source.id + ' · ' + item.source.version + ' · ' + time(item.source.updatedAt), 'source')
+      );
+      const price = htmlText('div', '', 'catalog-price');
+      price.append(htmlText('span', 'Цена из каталога'),
+        htmlText('strong', rub(item.unitMinor) + (item.quantity === 1 ? '' : ' / место')));
+      li.append(htmlText('strong', item.name + (item.quantity ? ' × ' + item.quantity : ''), 'catalog-item-name'), price, details);
       return li;
     });
   }
@@ -229,14 +272,53 @@
     }
   }
 
+  function compactTools(compact) {
+    const tools = get('order-tools');
+    if (tools.dataset.compact === String(compact)) return;
+    tools.dataset.compact = String(compact);
+    tools.open = !compact;
+  }
+
+  function selectTab(name, focus = false) {
+    tabs.dataset.tab = name;
+    for (const candidate of tabNames) {
+      const active = name === candidate;
+      const button = get('tab-' + candidate);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      visible('view-' + candidate, active);
+    }
+    tabs.nextElementSibling.scrollTop = 0;
+    renderTabActions(!!followDraft());
+    if (focus) get('tab-' + name).focus({ preventScroll: true });
+  }
+
+  function renderTabActions(hasDraft) {
+    const order = tabs.dataset.tab === 'order';
+    const draft = tabs.dataset.tab === 'draft';
+    const confirmable = !get('confirm').hidden;
+    visible('confirmation', order && confirmable);
+    const target = get(draft ? 'draft-actions' : 'order-draft-actions');
+    const insert = get('insert');
+    if (insert.parentElement !== target) target.prepend(insert);
+    visible('order-draft-actions', order && hasDraft && !confirmable);
+  }
+
   function renderDeal() {
     const card = state.card;
     visible('deal', !!card);
+    visible('order-meta', !!card);
+    const mayConfirm = !!card?.approval && Number(card.approval.split('.')[0]) >= Date.now() && offerAllowed();
+    visible('confirm', mayConfirm);
+    visible('next', !!card);
+    visible('trace', !!card?.journal.length);
+    compactTools(mayConfirm);
     if (!card) return;
     const { payment, snapshot } = card;
-    const mayConfirm = !!card.approval && Number(card.approval.split('.')[0]) >= Date.now() && offerAllowed();
     write('order-number', card.number + ' · v' + card.version);
     write('total', rub(snapshot.amountMinor));
+    visible('settled-total', !mayConfirm);
+    write('settled-total', 'Итого ' + rub(snapshot.amountMinor));
     updateChildren('facts', snapshot.items, () => factRows(snapshot.items));
     visible('conflict', snapshot.conflicts.length);
     updateChildren('conflict', snapshot.conflicts, () => snapshot.conflicts.map((item) =>
@@ -244,25 +326,27 @@
         (item.scope === 'unit' ? 'за место' : 'за заказ') + '. Прайс · ' + rub(item.expected) + '.')));
     visible('accept-line', mayConfirm && snapshot.conflicts.length);
     get('accept').checked = state.accepted;
-    visible('confirm', mayConfirm);
     get('confirm').disabled = !!state.busy || (!!snapshot.conflicts.length && !state.accepted);
-    write('confirm', state.busy === 'confirm' ? 'Создаём платёж…' : 'Подтвердить ' + rub(snapshot.amountMinor));
-    write('payment', card.label);
+    const confirmLabel = state.busy === 'confirm' ? 'Создаём платёж…' : 'Подтвердить';
+    write('confirm', confirmLabel);
+    get('confirm').setAttribute('aria-label', state.busy === 'confirm' ? confirmLabel : confirmLabel + ' ' + rub(snapshot.amountMinor));
+    write('payment', mayConfirm ? 'К подтверждению' : card.label);
     const paymentLine = get('payment');
     if (paymentLine.dataset.status !== card.status) paymentLine.dataset.status = card.status;
     visible('checked', !!payment?.id || !!payment?.operationId);
     write('checked', payment?.id ? (state.session?.mode === 'fixture' ? 'MCP стенда · ' : 'ЮKassa MCP · ') + payment.id + (payment.checked ? ' · ' + time(payment.checked) : '')
       : payment?.operationId ? 'Операция ' + payment.operationId : '');
-    const next = card.status === 'draft' && !mayConfirm
-      ? (offerAllowed() ? 'Разберите сообщение, чтобы обновить подтверждение.' : 'Тестовый платёж доступен в учебном чате.')
-      : card.next;
+    let next = card.next;
+    if (mayConfirm && !snapshot.conflicts.length) next = 'Ссылка появится в черновике.';
+    if (card.status === 'draft' && !mayConfirm) {
+      next = offerAllowed() ? 'Разберите сообщение, чтобы обновить подтверждение.' : 'Тестовый платёж доступен в учебном чате.';
+    }
     write('next', [payment?.reason && problems[payment.reason], next].filter(Boolean).join(' '));
     visible('payment-actions', !!payment && ['unknown', 'pending', 'waiting_for_capture', 'verifying'].includes(card.status));
     get('check').disabled = !!state.busy;
     visible('open-payment', !!payment?.url && offerAllowed());
     if (payment?.url && offerAllowed()) get('open-payment').href = payment.url;
     else get('open-payment').removeAttribute('href');
-    visible('trace', !!card.journal.length);
     updateChildren('events', card.journal, () => card.journal.map((event) =>
       htmlText('li', [time(event.at), event.tool, event.result, event.ms === null ? null : event.ms + ' мс',
         event.operationId?.slice(0, 8), event.reason].filter(Boolean).join(' · '))));
@@ -299,7 +383,7 @@
     visible('error', !!error);
     const reason = state.analysis?.reason || '';
     write('reason', reason);
-    visible('reason', !!reason);
+    visible('reason', !!reason && !(state.analysis?.intent === 'purchase' && state.card?.approval && !state.card.snapshot.conflicts.length));
     const quoted = state.analysis?.facts || [];
     visible('quote-facts', !!quoted.length);
     updateChildren('quote-facts', quoted, () => factRows(quoted));
@@ -318,11 +402,15 @@
     const assistant = !!state.session?.assistant;
     visible('pick-file', assistant);
     visible('assistant-actions', assistant);
+    visible('history-actions', assistant);
     for (const id of ['pick-file', 'read-history', 'read-media', 'analyze-attachment']) {
       get(id).disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
     }
     write('pick-file', state.busy === 'attachment' ? 'Читаем…' : 'Файл');
-    write('read-history', state.busy === 'history' ? 'Смотрим историю…' : 'По истории');
+    write('read-history', state.busy === 'history' ? 'Смотрим историю…' : 'Разобрать историю');
+    const result = get('assistant-result');
+    const resultParent = get(state.assistant?.kind === 'history' ? 'history-assistant' : 'attachment-section');
+    if (result.parentElement !== resultParent) resultParent.append(result);
     visible('assistant-result', !!state.assistant);
     write('assistant-title', state.assistant?.kind === 'history' ? 'Рекомендация' : 'Содержание вложения');
     write('assistant-summary', state.assistant?.summary || '');
@@ -334,20 +422,24 @@
     renderDeal();
     const draft = followDraft();
     write('draft', draft);
+    write('draft-empty', get('confirm').hidden ? 'Разберите сообщение, чтобы подготовить ответ.'
+      : 'Подтвердите заказ, чтобы добавить в черновик ссылку на оплату.');
+    visible('draft-empty', !draft);
     visible('draft-section', !!draft);
+    renderTabActions(!!draft);
     get('insert').disabled = !state.frame?.composer || !offerAllowed() || !!state.busy;
     get('copy').disabled = !offerAllowed() && !!state.card?.payment?.url;
-    write('notice', state.message || (simulated
-      ? (state.session.checkout === 'hosted' ? 'Платёж проходит в симуляторе HTTPS-стенда.'
-        : OT_CONFIG.remote ? 'Симулятор оплаты открывается на компьютере стенда.'
-        : OT_CONFIG.telegramDemo ? 'Локальная тестовая оплата. Ссылка работает на этом Mac.' : 'Платёжный симулятор. Ответ отправляет менеджер.')
-      : 'Ответ отправляет менеджер.'));
+    const notice = state.message || (simulated && OT_CONFIG.remote && state.session.checkout !== 'hosted' && state.card?.payment?.url
+      ? 'Симулятор оплаты открывается на компьютере стенда.' : '');
+    write('notice', notice);
+    visible('notice', !!notice);
   }
 
   function clear({ keepFrame = false } = {}) {
     state.epoch += 1;
     Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, knowledge: null, captured: '', selection: '',
       error: '', busy: '', accepted: false, message: '' });
+    selectTab('order');
     if (!keepFrame) state.frame = null;
     announce('');
     queuedSelection = null;
@@ -537,6 +629,23 @@
   get('settings').addEventListener('click', () => void rpc({ kind: 'openOptions' }));
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
+  tabs.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab.id.slice(4));
+  });
+  tabs.addEventListener('keydown', (event) => {
+    const index = tabNames.indexOf(tabs.dataset.tab);
+    let next;
+    switch (event.key) {
+      case 'ArrowRight': next = (index + 1) % tabNames.length; break;
+      case 'ArrowLeft': next = (index + tabNames.length - 1) % tabNames.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabNames.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    selectTab(tabNames[next], true);
+  });
   panel.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); toggle(false); }
   });
@@ -561,6 +670,7 @@
     state.epoch += 1;
     state.selection = event.target.value;
     Object.assign(state, { card: null, accepted: false, analysis: null, error: '', busy: '', message: '' });
+    selectTab('order', true);
     render();
     void sync(true);
   });
@@ -589,6 +699,7 @@
         state.selection = result.card.id;
         showCard(result.card);
       } else if (result.action === 'choose_order') {
+        selectTab('history');
         get('order').focus({ preventScroll: true });
       }
       if (automatic && stillHere(epoch, frame) && offerAllowed()) {
