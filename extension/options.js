@@ -21,7 +21,8 @@ let accountRevision = 0;
 let profile;
 let knowledgeRevision = 0;
 let knowledgeBusy = false;
-let uploadBatch;
+const uploadBatches = new Map();
+let uploadingBatch;
 let closingSettings;
 let demoEnabled = false;
 let oauthEnabled = false;
@@ -53,6 +54,15 @@ function sameKnowledgeScope(scope) {
   return !!current && current.actor === scope.actor && current.org === scope.org && current.shopId === scope.shopId;
 }
 
+function uploadScopeKey({ actor, org, shopId }) {
+  return JSON.stringify([actor, org, shopId]);
+}
+
+function currentUploadBatch() {
+  const selected = knowledgeScope();
+  return selected && uploadBatches.get(uploadScopeKey(selected));
+}
+
 function demoAccount() {
   return account?.profile?.provider === 'demo';
 }
@@ -75,6 +85,7 @@ function showAccount(data) {
   const previous = selectedShop();
   const previousActor = account?.id;
   account = data;
+  if (data?.id !== previousActor) uploadBatches.clear();
   const shop = selectedShop();
   const demo = demoAccount();
   el('login').hidden = !!data;
@@ -99,7 +110,7 @@ function showAccount(data) {
     el('result').hidden = true;
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
-    clearUploadReport();
+    restoreUploadReport();
     selectKnowledgeTab('files');
     el('upload-hint').textContent = demo ? demoUploadHint : uploadHint;
     void loadKnowledge();
@@ -404,8 +415,9 @@ function updateUploadMode() {
   const fileInput = el('facts-files');
   if (fileInput.multiple === replacing) fileInput.multiple = !replacing;
   el('file-picker').textContent = replacing ? 'Загрузить новую версию' : 'Добавить файлы';
-  const retry = !!uploadBatch?.items.some(({ state }) => state === 'error');
-  el('upload-button').hidden = el('upload-button').disabled = !retry;
+  const retry = !!currentUploadBatch()?.items.some(({ state }) => state === 'error');
+  el('upload-button').hidden = !retry;
+  el('upload-button').disabled = !retry || knowledgeBusy || !!closingSettings;
   el('upload-hint').textContent = (demoAccount() ? demoUploadHint : uploadHint) +
     (replacing ? ' Выберите один файл для новой версии.' : ' Выбранные файлы загружаются сразу.');
 }
@@ -483,8 +495,12 @@ function showContext(context) {
     : 'Загрузите файл с читаемым текстом. Контекст появится автоматически.';
 }
 
-function clearUploadReport() {
-  uploadBatch = undefined;
+function restoreUploadReport() {
+  const batch = currentUploadBatch();
+  if (batch) {
+    showUploadReport(batch);
+    return;
+  }
   el('upload-summary').textContent = '';
   el('upload-results').replaceChildren();
   el('upload-report').hidden = true;
@@ -492,12 +508,14 @@ function clearUploadReport() {
 }
 
 function showUploadReport(batch) {
-  if (!sameKnowledgeScope(batch.scope) || uploadBatch !== batch) return;
-  const saved = batch.items.filter(({ state }) => state === 'saved').length;
-  const failed = batch.items.filter(({ state }) => state === 'error').length;
+  if (currentUploadBatch() !== batch) return;
+  const saved = batch.items.filter(({ offset, file, state }) => state !== 'skipped' && offset === file.size).length;
+  const failed = batch.items.filter(({ state, offset, file }) => state === 'error' && offset !== file.size).length;
+  const notIndexed = batch.items.filter(({ state, offset, file }) => state === 'error' && offset === file.size).length;
   const skipped = batch.items.filter(({ state }) => state === 'skipped').length;
   el('upload-summary').textContent = 'Сохранено ' + saved + ' из ' + batch.items.length +
-    (failed ? ' · Не загружено: ' + failed : '') + (skipped ? ' · Пропущено: ' + skipped : '');
+    (failed ? ' · Не загружено: ' + failed : '') + (notIndexed ? ' · Не обработано: ' + notIndexed : '') +
+    (skipped ? ' · Пропущено: ' + skipped : '');
   el('upload-results').replaceChildren(...batch.items.map(({ file, message }) => {
     const row = document.createElement('li');
     row.textContent = file.name + ' · ' + message;
@@ -543,7 +561,6 @@ function showKnowledge(data) {
   select.value = replaceable.some(({ id }) => id === current) ? current : '';
   if (current && !select.value) {
     el('facts-files').value = '';
-    uploadBatch = undefined;
   }
   updateUploadMode();
 }
@@ -559,7 +576,10 @@ async function loadKnowledge() {
   el('knowledge-status').textContent = 'Загружаем базу магазина…';
   try {
     const result = await knowledge('', {}, org);
-    if (revision === knowledgeRevision) showKnowledge(result);
+    if (revision === knowledgeRevision) {
+      showKnowledge(result);
+      uploadFiles();
+    }
   } catch (error) {
     if (revision === knowledgeRevision) el('knowledge-status').textContent = error.message;
   }
@@ -604,7 +624,7 @@ el('facts-files').addEventListener('change', (event) => {
 });
 const dropZone = el('file-drop');
 dropZone.addEventListener('dragover', (event) => {
-  if (!knowledgeBusy && event.dataTransfer?.types.includes('Files')) {
+  if (!closingSettings && event.dataTransfer?.types.includes('Files')) {
     event.preventDefault();
     dropZone.dataset.dragging = '';
   }
@@ -619,14 +639,22 @@ dropZone.addEventListener('drop', (event) => {
   addFiles(Array.from(event.dataTransfer.files));
 });
 
-async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
+function setKnowledgeBusy(busy) {
+  knowledgeBusy = busy;
+  if (busy) el('knowledge-controls').setAttribute('aria-busy', 'true');
+  else el('knowledge-controls').removeAttribute('aria-busy');
+  el('register-button').disabled = busy;
+  el('knowledge-files').inert = busy;
+  el('automation').inert = busy;
+  updateUploadMode();
+}
+
+async function runKnowledge(message, run, { focusSource, completeMessage, upload = false } = {}) {
   const scope = knowledgeScope();
-  if (knowledgeBusy || closingSettings || !scope) return;
+  if (knowledgeBusy || (closingSettings && !upload) || !scope) return;
   const { org } = scope;
-  knowledgeBusy = true;
   const fieldset = el('knowledge-controls');
-  fieldset.disabled = true;
-  fieldset.setAttribute('aria-busy', 'true');
+  setKnowledgeBusy(true);
   el('knowledge-status').textContent = message;
   const isCurrent = () => sameKnowledgeScope(scope) && !el('knowledge-settings').hidden;
   const progress = (text) => { if (isCurrent()) el('knowledge-status').textContent = text; };
@@ -637,17 +665,18 @@ async function runKnowledge(message, run, { focusSource, completeMessage } = {})
   } catch (error) {
     progress(error.message);
   } finally {
-    knowledgeBusy = false;
-    fieldset.disabled = false;
-    fieldset.removeAttribute('aria-busy');
-    if (focusSource && isCurrent() && document.activeElement === document.body) {
-      const source = fieldset.querySelector('[data-source="' + CSS.escape(focusSource) + '"] details');
-      if (source) {
-        source.open = true;
-        source.querySelector('select').focus();
+    uploadingBatch = undefined;
+    setKnowledgeBusy(false);
+    if (!uploadFiles()) {
+      if (focusSource && isCurrent() && document.activeElement === document.body) {
+        const source = fieldset.querySelector('[data-source="' + CSS.escape(focusSource) + '"] details');
+        if (source) {
+          source.open = true;
+          source.querySelector('select').focus();
+        }
       }
+      finishSettingsClose();
     }
-    finishSettingsClose();
   }
 }
 
@@ -732,7 +761,7 @@ async function saveUploadChunk(batch, params, progress, isCurrent) {
 
 function addFiles(files) {
   const scope = knowledgeScope();
-  if (!profile?.registered || knowledgeBusy || !scope?.shopId || !files.length) return;
+  if (!profile?.registered || closingSettings || !scope?.shopId || !files.length) return;
   const select = el('replace-source');
   const replace = select.value;
   if (replace && files.length !== 1) {
@@ -743,24 +772,45 @@ function addFiles(files) {
     select.value = '';
     el('replace-options').open = false;
   }
-  uploadBatch = makeUploadBatch(scope, files, replace, demoAccount() ? demoFileBytes : maxFileBytes);
-  uploadFiles(uploadBatch);
+  const selection = makeUploadBatch(scope, files, replace, demoAccount() ? demoFileBytes : maxFileBytes);
+  const previous = currentUploadBatch();
+  const kept = previous && (previous === uploadingBatch || previous.items.some(({ state }) => ['queued', 'error'].includes(state)));
+  const batch = kept ? previous : selection;
+  if (kept) batch.items.push(...selection.items);
+  else uploadBatches.set(uploadScopeKey(scope), batch);
+  showUploadReport(batch);
+  uploadFiles();
 }
 
 el('upload-facts').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!knowledgeBusy && uploadBatch?.items.some(({ state }) => state === 'error') && sameKnowledgeScope(uploadBatch.scope)) {
-    uploadFiles(uploadBatch);
+  const batch = currentUploadBatch();
+  if (!batch || knowledgeBusy || closingSettings) return;
+  for (const item of batch.items) if (item.state === 'error') {
+    item.state = 'queued';
+    item.message = 'Ожидает повторной загрузки.';
   }
+  uploadFiles();
 });
 
-function uploadFiles(batch) {
+function uploadError(item, error) {
+  item.state = 'error';
+  const prefix = item.offset === item.file.size ? 'Файл сохранён. ' : item.offset ?
+    'Загрузка прервана на ' + Math.floor(100 * item.offset / item.file.size) + '%. ' : 'Не загружен. ';
+  item.message = prefix + error.message;
+}
+
+function uploadFiles() {
+  const batch = currentUploadBatch();
+  if (!batch || knowledgeBusy || !profile?.registered || el('knowledge-settings').hidden) return false;
+  const items = batch.items.filter(({ state }) => state === 'queued');
+  if (!items.length) return false;
+  uploadingBatch = batch;
   batch.waitedForRateLimit = false;
   showUploadReport(batch);
   void runKnowledge('Загружаем файлы…', async (org, progress, isCurrent) => {
-    for (const item of batch.items) {
+    for (const item of items) {
       if (!isCurrent()) return;
-      if (item.state === 'saved' || item.state === 'skipped') continue;
       const { file, meta } = item;
       item.state = 'queued';
       item.message = 'Загружается.';
@@ -780,19 +830,24 @@ function uploadFiles(batch) {
         item.state = 'saved';
         item.message = 'Сохранён.';
       } catch (error) {
-        item.state = 'error';
-        item.message = (item.offset ? 'Загрузка прервана на ' + Math.floor(100 * item.offset / file.size) + '%. '
-          : 'Не загружен. ') + error.message;
+        if (!isCurrent()) return;
+        uploadError(item, error);
       }
       showUploadReport(batch);
     }
     if (!isCurrent()) return;
-    const uploaded = await knowledge('', {}, org);
+    let uploaded;
+    try { uploaded = await knowledge('', {}, org); }
+    catch (error) {
+      for (const item of items) if (item.state === 'saved') uploadError(item, error);
+      showUploadReport(batch);
+      throw error;
+    }
     if (!isCurrent()) return;
     showKnowledge(uploaded);
     const versions = uploaded.sources?.flatMap(({ versions }) => versions) || uploaded.files || [];
     const byId = new Map(versions.map(({ id, indexed }) => [id, indexed]));
-    for (const item of batch.items) {
+    for (const item of items) {
       if (item.state !== 'saved') continue;
       if (!isCurrent()) return;
       let indexed = byId.get(item.meta.id);
@@ -800,7 +855,7 @@ function uploadFiles(batch) {
         progress('Читаем ' + item.file.name + '…');
         try { indexed = await indexVisualFile(item.file, item.meta.id, org, isCurrent); }
         catch (error) {
-          item.message = 'Сохранён. ' + error.message;
+          uploadError(item, error);
           continue;
         }
       }
@@ -808,7 +863,8 @@ function uploadFiles(batch) {
     }
     showUploadReport(batch);
     if (isCurrent()) return knowledge('', {}, org);
-  });
+  }, { upload: true });
+  return true;
 }
 
 const telegramOrigin = 'https://web.telegram.org';
@@ -816,9 +872,12 @@ const tellParent = (kind) => window.parent.postMessage({ kind: 'watson:settings:
 
 function finishSettingsClose() {
   if (!closingSettings || knowledgeBusy) return;
-  const interruptedUpload = closingSettings.waited && uploadBatch?.items.some(({ state }) => state === 'error');
+  const interruptedUpload = closingSettings.waited && currentUploadBatch()?.items.some(({ state }) => ['error', 'queued'].includes(state));
   closingSettings = undefined;
-  if (interruptedUpload) el('settings-view').inert = false;
+  if (interruptedUpload) {
+    el('settings-view').inert = false;
+    updateUploadMode();
+  }
   tellParent(interruptedUpload ? 'close-blocked' : 'close-ready');
 }
 
@@ -833,9 +892,10 @@ if (embedded) {
     if (!event.isTrusted || event.source !== window.parent || event.origin !== telegramOrigin || !await authorized) return;
     if (event.data?.kind === 'watson:settings:prepare-close' && event.data.embedToken === embedToken) {
       if (!closingSettings) {
-        closingSettings = { waited: knowledgeBusy };
+        const queued = currentUploadBatch()?.items.some(({ state }) => state === 'queued');
+        closingSettings = { waited: knowledgeBusy || queued };
         el('settings-view').inert = true;
-        finishSettingsClose();
+        if (!uploadFiles()) finishSettingsClose();
       }
       return;
     }

@@ -164,7 +164,6 @@ body.ot-root[data-scheme=dark] {
 .ot-root .upload-selection { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-start: 4px; min-inline-size: 0; }
 .ot-root .file-picker { cursor: pointer; }
 .ot-root #facts-files:focus-visible + .file-picker { outline: 2px solid var(--settings-blue); outline-offset: 2px; }
-.ot-root fieldset:disabled .file-picker { color: var(--settings-muted); opacity: .6; cursor: default; }
 .ot-root #file-selection { flex: 1 1 100%; }
 .ot-root #file-selection:empty { display: none; }
 .ot-root #upload-button { order: 1; }
