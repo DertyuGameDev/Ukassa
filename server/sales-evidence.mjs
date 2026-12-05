@@ -1,5 +1,7 @@
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
+const contentsTitle = /^(?:оглавление|содержание|table of contents)\s*:?$/iu;
+const contentsEntry = /(?:[.…]{2,}|[-–—]|\t|\s(?:стр\.?|страница|page))\s*\d+(?:\s*[-–—]\s*\d+)?$/iu;
 const scenarioHeader = /(?:^|[^\p{L}])(?:сценари[ийяев]+|тест[-_ ]?кейс[ыаов]*|пример[ыа]?|ожидаемый результат|шаги теста|scenario|test case|case description|expected result|fixture)(?=$|[^\p{L}])/iu;
 const placeholder = /\{\{|\$\{|\[\s*(?:укажите|вставьте|заполните|ваш\s|placeholder)|<(?:название|товар|укажите|значение|placeholder)[^>]*>|^(?:todo|tbd|placeholder|заполнить|указать|вставить|описать|пример|сценарий)(?=$|[\s:])/iu;
 const contact = /(?:https?:\/\/|www\.|mailto:|tel:)|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/iu;
@@ -117,6 +119,7 @@ function proseFacts(excerpt, name) {
   const sections = [];
   let context = name;
   let skippedLevel = 0;
+  let inPlainContents = false;
   let fence;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
@@ -130,6 +133,7 @@ function proseFacts(excerpt, name) {
     const heading = /^(#{1,6})\s+(.+?)\s*#*$/u.exec(line);
     const underline = /^(?:={3,}|-{3,})\s*$/u.exec(lines[index + 1] || '');
     if (heading || underline) {
+      inPlainContents = false;
       const level = heading ? heading[1].length : underline[0].startsWith('=') ? 1 : 2;
       const title = clean(heading?.[2] || line);
       if (underline && !heading) index++;
@@ -140,6 +144,12 @@ function proseFacts(excerpt, name) {
       context = sections.at(-1)?.title || name;
       continue;
     }
+    if (contentsTitle.test(clean(line))) {
+      inPlainContents = true;
+      continue;
+    }
+    if (inPlainContents && contentsEntry.test(line)) continue;
+    inPlainContents = false;
     if (skippedLevel || /^[-*]\s+\[[ xX]\]/u.test(line) || /^[{\[}<]/u.test(line) ||
         /^"(?:[^"\\]|\\.)+"\s*[:,\]}]/u.test(line) || /^\w[\w.-]*\s*[,;\t][^,;\t]+[,;\t]/u.test(line)) continue;
 

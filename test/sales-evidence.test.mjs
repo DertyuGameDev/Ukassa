@@ -23,6 +23,24 @@ test('sales evidence ignores indexes, tests and scenario rows and retains prose 
   ]);
 });
 
+test('plain-text contents entries are excluded and the first policy rule is retained', () => {
+  const coverage = 'Полис Маяк покрывает повреждение учебного оборудования.';
+  const quote = 'Страховая премия за полис составляет 1 490 ₽.';
+  for (const heading of ['Оглавление', 'Содержание:']) {
+    const excerpt = [
+      heading,
+      'Условия полиса ............ 2',
+      'Кража и возмещение по полису Маяк — 4',
+      'Исключения \t8',
+      '',
+      coverage,
+      quote
+    ].join('\n');
+    const facts = salesEvidence([{ name: 'Правила полиса Маяк.txt', excerpt }]);
+    assert.deepEqual(facts.map((fact) => fact.quote), [coverage, quote]);
+  }
+});
+
 test('recognizable CSV and Markdown table cells become readable facts with verbatim citations', () => {
   const sources = [
     { name: 'Прайс.csv', excerpt: [
