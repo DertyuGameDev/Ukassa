@@ -2,8 +2,9 @@ importScripts('runtime-config.js');
 
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
-  '/api/attachment', '/api/recommendations', '/api/outreach', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
+  '/api/attachment', '/api/conversation', '/api/outreach', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
   '/api/knowledge/settings', '/api/knowledge/index', '/api/knowledge/guide', '/api/knowledge/manage', '/api/knowledge/download']);
+const chatModels = new Set(['/api/conversation', '/api/analyze', '/api/attachment', '/api/outreach']);
 const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link',
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
 let celebrationQueue = Promise.resolve();
@@ -56,8 +57,8 @@ async function api(path, body, suppliedKey) {
       cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { authorization: 'Bearer ' + key, ...(!get && { 'content-type': 'application/json' }),
         ...(replayable && { 'Idempotency-Key': autoKey || crypto.randomUUID() }) },
-      signal: AbortSignal.timeout(['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach', '/api/knowledge/guide',
-        '/api/knowledge/index', '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
+      signal: AbortSignal.timeout(chatModels.has(path) || ['/api/knowledge/guide', '/api/knowledge/index',
+        '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
       ...(!get && { body: JSON.stringify(body) })
     });
     const data = await response.json();
@@ -214,6 +215,11 @@ function updateAccount(task) {
   return next;
 }
 
+async function activePage(sender, href) {
+  const tab = await chrome.tabs.get(sender.tab.id);
+  return tab.active && (typeof tab.url !== 'string' || tab.url === href);
+}
+
 async function handle(message, sender) {
   if (sender.id !== chrome.runtime.id || (!pageAllowed(sender) && !optionsAllowed(sender))) return { code: 'sender' };
   const options = optionsAllowed(sender);
@@ -222,7 +228,12 @@ async function handle(message, sender) {
     if (options && !['/api/session', '/api/setup'].includes(message.path) &&
       !(typeof message.path === 'string' && message.path.startsWith('/api/knowledge'))) return { code: 'route' };
     if (!options && typeof message.path === 'string' && message.path.startsWith('/api/knowledge')) return { code: 'route' };
-    const result = await api(message.path, message.body);
+    let body = message.body;
+    if (!options && chatModels.has(message.path)) {
+      if (!await activePage(sender, message.href)) return { code: 'inactive', message: 'Откройте нужный диалог.' };
+      if (message.path === '/api/analyze' || message.path === '/api/attachment') body = { ...body, knowledgeRequired: true };
+    }
+    const result = await api(message.path, body);
     if (options && result.data && (['/api/knowledge/settings', '/api/knowledge/register', '/api/knowledge/manage',
       '/api/knowledge/index'].includes(message.path) || (message.path === '/api/knowledge/file' && result.data.complete))) {
       void sessionChanged();
@@ -276,9 +287,7 @@ async function handle(message, sender) {
     return { data: true };
   }
   if (!options && ['active', 'celebrate'].includes(message.kind)) {
-    const tab = await chrome.tabs.get(sender.tab.id);
-    if (!tab.active) return { data: false };
-    if (typeof tab.url === 'string' && message.href !== tab.url) return { data: false };
+    if (!await activePage(sender, message.href)) return { data: false };
     if (message.kind === 'active') return { data: true };
     if (!/^[a-f0-9-]{36}$/.test(message.id)) return { data: false };
     const claim = celebrationQueue.then(async () => {

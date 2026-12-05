@@ -133,14 +133,6 @@
 .ot-root .launcher .mark { border-radius: 50%; }
 .ot-root .launcher:hover { background-color: var(--bg); }
 .ot-root .launcher:active { transform: translateY(1px); }
-.ot-root .launcher-contact {
-  padding: 2px 6px;
-  border-radius: 20px;
-  background: var(--accent-wash);
-  color: var(--link);
-  font-size: 11px;
-}
-
 .ot-root .panel {
   display: flex;
   flex-direction: column;
@@ -164,7 +156,7 @@
 @starting-style {
   .ot-root .panel:not([hidden]) { opacity: 0; transform: translateY(-4px) scale(.975); }
 }
-.ot-root .panel > :is(header, footer, .context, .panel-tabs, .notice) { flex-shrink: 0; }
+.ot-root .panel > :is(header, footer, .context, .notice) { flex-shrink: 0; }
 .ot-root .bar { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 11px; }
 .ot-root .brand { display: grid; flex: 1; min-inline-size: 0; font-size: 14px; font-weight: 680; letter-spacing: -.015em; }
 .ot-root .brand small { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -211,66 +203,34 @@
   font-size: 11px;
   white-space: nowrap;
 }
-.ot-root .panel-tabs {
-  --tab-inset: 2px;
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0 9px;
-  padding: var(--tab-inset);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-.ot-root .panel-tabs::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: var(--tab-inset) auto var(--tab-inset) var(--tab-inset);
-  inline-size: calc((100% - 2 * var(--tab-inset)) / 3);
-  border-radius: 7px;
-  background: var(--bg);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
-  transition: transform 165ms var(--arrival);
-}
-.ot-root .panel-tabs[data-tab=history]::before { transform: translateX(100%); }
-.ot-root .panel-tabs[data-tab=draft]::before { transform: translateX(200%); }
-.ot-root .panel-tabs button {
-  padding: 3px;
-  min-block-size: 29px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-}
-.ot-root .panel-tabs button:hover, .ot-root .panel-tabs button[aria-selected=true] { color: var(--text); }
-.ot-root .panel-tabs button[aria-selected=true] { font-weight: 650; }
-
 .ot-root .scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 8px 9px 10px; }
-.ot-root .tab-view { display: grid; gap: 8px; min-inline-size: 0; }
-.ot-root .tab-view:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; border-radius: 8px; }
-.ot-root .section, .ot-root .stack, .ot-root .examples-body { display: grid; gap: 6px; min-inline-size: 0; }
-.ot-root :is(.message-preview, .knowledge-gate, .contact-proposal, #deal, .assistant-result, .draft, .error, .conflict) {
+.ot-root .panel-content { display: grid; gap: 8px; min-inline-size: 0; }
+.ot-root :is(.section, .order-choice) { display: grid; gap: 6px; min-inline-size: 0; }
+.ot-root :is(.knowledge-gate, #suggestion, #deal, .draft, .error, .conflict) {
   padding: 8px 9px;
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
-.ot-root :is(.message-preview, .knowledge-gate, .contact-proposal, #deal, .assistant-result, .draft) { background: var(--tile); }
-.ot-root .message-preview h2 { color: var(--muted); font-size: 11px; font-weight: 630; }
-.ot-root .message-preview { gap: 3px; }
-.ot-root .input-fragment { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 5.8em; overflow-y: auto; }
+.ot-root :is(.knowledge-gate, #suggestion, #deal, .draft) { background: var(--tile); }
+.ot-root .suggestion-draft {
+  padding: 8px 9px;
+  border-inline-start: 2px solid var(--accent);
+  border-radius: 4px 8px 8px 4px;
+  background: var(--accent-wash);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ot-root .suggestion-draft:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .ot-root .knowledge-gate { display: flex; align-items: center; gap: 10px; }
 .ot-root .knowledge-gate-copy { flex: 1; min-inline-size: 0; }
 .ot-root .knowledge-gate p { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .ot-root #knowledge-action { flex: none; }
-.ot-root .contact-proposal .draft { padding: 0; background: none; max-block-size: none; }
-.ot-root .contact-proposal details .draft { margin: 4px; }
 .ot-root .error, .ot-root .conflict { border-inline-start: 2px solid var(--danger); background: var(--surface); }
 .ot-root .error { margin-block-end: 7px; }
 .ot-root .conflict p + p { margin-top: 4px; }
 .ot-root .draft { white-space: pre-wrap; max-block-size: 11em; overflow-y: auto; }
-.ot-root .assistant-result textarea { resize: vertical; }
 
 .ot-root .field {
   inline-size: 100%;
@@ -309,7 +269,6 @@
 .ot-root .checkrow strong { color: var(--text); }
 .ot-root .row { display: flex; flex-wrap: wrap; gap: 5px; }
 .ot-root .row > * { flex: 1; min-inline-size: 0; }
-.ot-root .source-actions .attach { flex: 0 0 auto; }
 .ot-root .row-between { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 5px; }
 
 .ot-root .facts { margin: 0; padding: 0; list-style: none; }
@@ -329,21 +288,17 @@
 }
 .ot-root .payment-line[data-status=succeeded] { color: var(--good); background: color-mix(in srgb, var(--good) 12%, var(--bg)); }
 .ot-root .payment-line:is([data-status=canceled], [data-status=review]) { color: var(--danger); }
-.ot-root .trace, .ot-root .order-tools { color: var(--muted); font-size: 12px; }
-.ot-root :is(.trace, .order-tools) > summary {
+.ot-root .trace { color: var(--muted); font-size: 12px; }
+.ot-root .trace > summary {
   min-block-size: 26px;
   padding: 4px;
   border-radius: 6px;
   color: var(--link);
   overflow-wrap: anywhere;
 }
-.ot-root :is(.trace, .order-tools) > summary:hover { background: var(--tile); }
-.ot-root .order-tools[data-compact=false] > summary { display: none; }
+.ot-root .trace > summary:hover { background: var(--tile); }
 .ot-root .trace ol { list-style: none; padding: 0; margin: 5px 0 0; }
 .ot-root .trace li { border-top: 1px solid var(--border); padding: 5px 0; overflow-wrap: anywhere; }
-.ot-root .knowledge-sources .facts { max-block-size: 105px; overflow-y: auto; }
-.ot-root .order-tools[open] > summary:not([hidden]) { margin-block-end: 3px; }
-.ot-root .examples-body { margin-block-start: 6px; }
 .ot-root .notice { padding: 6px 10px; border-top: 1px solid var(--outline); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .ot-root .confirmation { display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 7px 9px; border-top: 1px solid var(--outline); }
 .ot-root .amount { color: var(--text); font-weight: 710; font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -373,15 +328,11 @@
 }
 @media (pointer: coarse) {
   .ot-root { --action-size: 44px; --icon-size: 44px; }
-  .ot-root .panel-tabs button, .ot-root .field { min-block-size: 42px; }
+  .ot-root .field { min-block-size: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ot-root :is(.panel, .panel[hidden], .action, .launcher) { transition: none; transform: none; }
-  .ot-root .panel-tabs::before { transition: none; }
 }
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .ot-root :is(.panel, .launcher) { background: var(--bg); backdrop-filter: none; border-color: var(--outline); }
-}
-@media (forced-colors: active) {
-  .ot-root .panel-tabs button[aria-selected=true] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }

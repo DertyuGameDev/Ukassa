@@ -7,10 +7,15 @@
   const messageSelector = '.Message[data-message-id], [data-testid="message"][data-message-id], .message-list-item[data-message-id]:not(.ActionMessage)';
   const historySelector = '.Message, .ActionMessage, .message-list-item[data-message-id], .messages-container, .local-action-message';
   const textSelector = '.text-content, [data-testid="message-text"], .message-text, .message-caption, .media-caption';
-  const messageChrome = '.MessageMeta, .message-meta, .message-time, .MessageReactions, .message-reactions, .Reactions, .FactCheck, .fact-check, .Reply, .reply, .reply-wrapper, .WebPage, .web-page, .message-summary, .unsupported-plate, [aria-hidden="true"], button';
+  const messageChrome = '.MessageMeta, .message-meta, .message-time, .MessageReactions, .message-reactions, .Reactions, .FactCheck, .fact-check, .Reply, .reply, .reply-wrapper, .WebPage, .web-page, .message-summary, .unsupported-plate, [aria-hidden="true"], [hidden], [inert], [data-entity-type="MessageEntitySpoiler"], .spoiler, .spoiler-text, .spoiler-word, button';
   const nonReadable = '.is-protected, .hide-on-print, .is-deleting';
   const mediaSelector = '.media-inner :is(img, video, canvas), :is(img, video, canvas):is(.full-media, .sticker-media), :is(.sticker-media, .animated-sticker, .round-video) :is(img, video, canvas)';
   const mediaMarker = '.media-inner, .sticker-media, .animated-sticker, .round-video, .File, .Document, .Audio, .Voice, .unsupported-plate';
+  const historyIds = messageSelector + ', .ActionMessage[data-message-id]';
+  const historyScanMs = 20_000;
+  const historyIdleMs = 2_200;
+  const restoreScanMs = 8_000;
+  const scans = new WeakSet();
   const emptyLabel = /^(?:no messages(?: (?:here|in this chat))?(?: yet)?|(?:в этом чате |здесь )?(?:сообщений (?:пока |ещ[её] )?нет|(?:пока |ещ[её] )?нет сообщений))[\s.!…]*$/iu;
   let previousRoute;
   let previousList;
@@ -81,17 +86,18 @@
     return { key, title: name?.slice(0, 100) || 'Диалог Telegram', list, composer: inputs.length === 1 ? inputs[0] : null };
   }
 
-  function cleanText(copy) {
+  function cleanText(copy, limit = 800) {
     copy.querySelectorAll(messageChrome).forEach((item) => item.remove());
     copy.querySelectorAll('br').forEach((item) => item.replaceWith('\n'));
-    return copy.textContent.trim().slice(0, 800);
+    copy.querySelectorAll('img.emoji[alt]').forEach((item) => item.replaceWith(item.alt));
+    return copy.textContent.trim().slice(0, limit);
   }
 
-  function textOf(element, list) {
+  function textOf(element, list, limit) {
     for (const body of element.querySelectorAll(textSelector)) {
       if (body.closest(messageSelector) !== element || body.closest(messageChrome) ||
           !(list ? within(body, list) : visible(body))) continue;
-      const text = cleanText(body.cloneNode(true));
+      const text = cleanText(body.cloneNode(true), limit);
       if (text) return text;
     }
     return '';
@@ -169,6 +175,202 @@
       .filter((element) => !element.matches(nonReadable) && visible(element))
       .map((item) => ({ role: isOutgoing(item) ? 'staff' : 'buyer', text: textOf(item).slice(0, 500) }))
       .filter(({ text }) => text).slice(-16);
+  }
+
+  function historyRows(context) {
+    return [...listContent(context.list).querySelectorAll(historyIds)]
+      .filter((element) => !element.matches(nonReadable) && visible(element) && /^[A-Za-z0-9:_.-]{1,80}$/u.test(element.dataset.messageId));
+  }
+
+  function historyMarker(context) {
+    if (!activeContext(context) || context.list.matches(nonReadable)) return null;
+    return historyRows(context).at(-1)?.dataset.messageId ?? null;
+  }
+
+  function historyMedia(root) {
+    const kinds = [
+      ['sticker', '.sticker-media, .animated-sticker, .sticker, [data-media-type="sticker"]'],
+      ['voice', '.voice, .Voice, [data-media-type="voice"]'],
+      ['audio', '.audio, .Audio, audio, [data-media-type="audio"]'],
+      ['file', '.document, .Document, .File, [data-media-type="document"]'],
+      ['video', '.video, .round-video, .message-media-duration, video, [data-media-type="video"]'],
+      ['photo', 'img.full-media, .media-inner img, [data-media-type="photo"]'],
+      ['other', mediaMarker + ', ' + mediaSelector]
+    ];
+    for (const [kind, selector] of kinds) {
+      if (root.matches(selector) || [...root.querySelectorAll(selector)].some((node) => !node.closest(messageChrome))) return kind;
+    }
+    return undefined;
+  }
+
+  function storeHistory(rows, messages, readNodes) {
+    for (const element of rows) {
+      if (element.matches('.ActionMessage')) continue;
+      const id = element.dataset.messageId;
+      if (readNodes.get(element) === id && messages.get(id)?.text) continue;
+      const role = isOutgoing(element) ? 'staff' : 'buyer';
+      const text = textOf(element, undefined, Infinity);
+      const media = historyMedia(element);
+      if (text || media) messages.set(id, { id, role, text, ...(media && { media }) });
+      readNodes.set(element, id);
+      for (const item of element.querySelectorAll('.album-item [id^="album-media-message"]')) {
+        const albumId = /^album-media-message-?(\d+)$/u.exec(item.id)?.[1];
+        const kind = historyMedia(item);
+        if (albumId && albumId !== id && kind && !messages.has(albumId)) {
+          messages.set(albumId, { id: albumId, role, text: '', media: kind });
+        }
+      }
+    }
+  }
+
+  function historyWait(signal, time = 80) {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, time);
+      signal?.addEventListener('abort', done, { once: true });
+    });
+  }
+
+  function scrollHistory(list, direction) {
+    const top = list.scrollTop;
+    const range = Math.max(0, list.scrollHeight - list.clientHeight);
+    const step = Math.max(1, Math.floor(list.clientHeight * 0.8));
+    const next = Math.min(range, Math.max(0, top + direction * step));
+    if (Math.abs(top - next) < 1) return false;
+    list.scrollTo({ top: next, behavior: 'instant' });
+    return true;
+  }
+
+  function historyPosition(list, rows) {
+    const bounds = list.getBoundingClientRect();
+    const top = list.scrollTop;
+    const first = rows.find((element) => {
+      const message = element.getBoundingClientRect();
+      return message.bottom > bounds.top && message.top < bounds.bottom;
+    });
+    return {
+      top, bottomGap: Math.max(0, list.scrollHeight - list.clientHeight - top),
+      id: first?.dataset.messageId, offset: first ? first.getBoundingClientRect().top - bounds.top : 0
+    };
+  }
+
+  function historyEnd(context, rows, direction) {
+    const content = listContent(context.list);
+    if (!rows.length && isEmptyDirect(context)) return true;
+    const staticDemo = fixture && !content.querySelector('.messages-container, .backwards-trigger, .forwards-trigger');
+    if (direction > 0) return !!content.querySelector('.list-bottom-marker') || staticDemo;
+    const thread = context.key.split(':').at(-1);
+    return rows.some((element) => element.dataset.messageId === '1' || element.dataset.messageId === thread) ||
+      staticDemo;
+  }
+
+  async function restoreHistoryPosition(context, position, canRestore, signal) {
+    const { list } = context;
+    const deadline = performance.now() + restoreScanMs;
+    let lastMove = performance.now();
+    while (canRestore() && performance.now() < deadline) {
+      const rows = historyRows(context);
+      const anchor = rows.find((element) => element.dataset.messageId === position.id);
+      if (anchor) {
+        const offset = anchor.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (Math.abs(offset - position.offset) < 2) return;
+        const top = Math.min(Math.max(0, list.scrollHeight - list.clientHeight),
+          Math.max(0, list.scrollTop + offset - position.offset));
+        if (Math.abs(top - list.scrollTop) < 1) return;
+        list.scrollTo({ top, behavior: 'instant' });
+      } else if (!position.id || (position.bottomGap < 3 && historyEnd(context, rows, 1))) {
+        list.scrollTo({ top: position.id ? list.scrollHeight - list.clientHeight - position.bottomGap : position.top, behavior: 'instant' });
+        return;
+      } else {
+        const firstId = rows[0]?.dataset.messageId;
+        const direction = /^\d+$/u.test(position.id) && /^\d+$/u.test(firstId || '') &&
+          BigInt(position.id) < BigInt(firstId) ? -1 : 1;
+        if (scrollHistory(list, direction)) lastMove = performance.now();
+        if (performance.now() - lastMove >= historyIdleMs) break;
+      }
+      await historyWait(signal);
+    }
+    if (canRestore()) list.scrollTo({ top: position.top, behavior: 'instant' });
+  }
+
+  async function collectHistory(context, { signal, onProgress } = {}) {
+    if (!activeContext(context) || context.list.matches(nonReadable) || signal?.aborted ||
+        document.visibilityState !== 'visible' || !document.hasFocus() || scans.has(context.list)) {
+      return { messages: [], complete: false };
+    }
+    const { list } = context;
+    const controller = new AbortController();
+    const scanSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const messages = new Map();
+    const readNodes = new WeakMap();
+    const initialRows = historyRows(context);
+    const position = historyPosition(list, initialRows);
+    const sameList = () => activeContext(context) && current()?.list === list;
+    const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
+    const canRestore = () => !controller.signal.aborted && foreground() && sameList() && !list.matches(nonReadable);
+    const canScan = () => !scanSignal.aborted && canRestore();
+    let interrupted = false;
+    const stop = (event) => {
+      if (!event.isTrusted || (event.type === 'blur' && event.target !== window) ||
+          (event.type === 'visibilitychange' && foreground())) return;
+      interrupted = true;
+      controller.abort();
+    };
+    const events = { capture: true, passive: true, signal: controller.signal };
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'blur', 'hashchange']) window.addEventListener(type, stop, events);
+    document.addEventListener('visibilitychange', stop, events);
+    scans.add(list);
+    const deadline = performance.now() + historyScanMs;
+    let reported = -1;
+    let moved = false;
+    function ingest(rows) {
+      storeHistory(rows, messages, readNodes);
+      if (reported === messages.size) return;
+      reported = messages.size;
+      try { onProgress?.({ count: reported }); } catch { /* Keep the scroll transaction intact. */ }
+    }
+    async function scan(direction) {
+      let lastChange = performance.now();
+      let previousSize = messages.size;
+      let windowIds = '';
+      while (canScan() && performance.now() < deadline) {
+        const rows = historyRows(context);
+        ingest(rows);
+        if (historyEnd(context, rows, direction)) return true;
+        const stamp = [rows[0]?.dataset.messageId, rows.at(-1)?.dataset.messageId, rows.length].join(':');
+        const wentFurther = scrollHistory(list, direction);
+        if (wentFurther || stamp !== windowIds || previousSize !== messages.size) lastChange = performance.now();
+        moved ||= wentFurther;
+        if (performance.now() - lastChange >= historyIdleMs) return false;
+        windowIds = stamp;
+        previousSize = messages.size;
+        await historyWait(scanSignal);
+      }
+      return false;
+    }
+    let complete = false;
+    try {
+      ingest(initialRows);
+      const newest = await scan(1);
+      const oldest = await scan(-1);
+      complete = newest && oldest && canScan();
+    } finally {
+      try {
+        if (moved && canRestore()) await restoreHistoryPosition(context, position, canRestore, controller.signal);
+      } finally {
+        controller.abort();
+        scans.delete(list);
+      }
+    }
+    const ordered = [...messages.values()];
+    if (ordered.every(({ id }) => /^\d+$/u.test(id))) ordered.sort((first, second) =>
+      BigInt(first.id) < BigInt(second.id) ? -1 : BigInt(first.id) > BigInt(second.id) ? 1 : 0);
+    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && foreground() && sameList() };
   }
 
   function hasChatHistory(context) {
@@ -283,6 +485,6 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, hasChatHistory, isEmptyDirect,
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, collectHistory, historyMarker, hasChatHistory, isEmptyDirect,
     preview, attachment, latestIncoming, insert, theme, chatHash };
 })();
