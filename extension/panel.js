@@ -693,7 +693,7 @@
   }
 
   async function enrichMedia(run, messages, buyer, complete) {
-    if (!run.current() || buyer.text || !buyer.media || !state.session.assistant) return;
+    if (!run.current() || !state.session.assistant) return;
     const element = adapter.attachment(run.frame);
     if (!element || element.closest('[data-message-id]')?.dataset.messageId !== buyer.id) return;
     const controller = new AbortController();
@@ -709,9 +709,12 @@
       const parsed = await until(signal, () => api('/api/attachment', { org: run.org, chat: run.chat, attachment }));
       const text = parsed.text || parsed.summary;
       if (!current() || !text) return;
-      const enriched = messages.map((message) => message.id === buyer.id ? { ...message, text } : message);
+      const enriched = messages.map((message) => message.id === buyer.id
+        ? { ...message, text: [message.text, text].filter(Boolean).join('\n') } : message);
       const result = await until(signal, () => conversation(run, conversationInput(enriched, complete)));
       if (!current()) return;
+      const { draft, evidence } = run.record;
+      if ((draft && !result.draft) || (evidence?.length && !result.evidence?.length)) return;
       Object.assign(run.record, result, { orderRequested: false });
       insertAutomatic(run);
     } catch {
@@ -792,10 +795,10 @@
     }
     if (record.phase === 'ready' && run.current()) {
       if (record.orderRequested) void completeOrder(run, messages);
-      else if (buyer?.media && !buyer.text) void enrichMedia(run, messages, buyer, complete);
       else {
         insertAutomatic(run);
         render();
+        if (buyer?.media && messages.at(-1)?.id === buyer.id) void enrichMedia(run, messages, buyer, complete);
       }
     }
     if (run.current()) void preloadHistory(frame, history);

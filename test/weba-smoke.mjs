@@ -100,6 +100,8 @@ try {
   const timeoutBuyer = { id: 34, role: 'buyer', text: 'Запрос с задержкой' };
   const mediaBuyer = { id: 35, role: 'buyer', text: '', media: 'photo' };
   const reopenBuyer = { id: 36, role: 'buyer', text: 'Повторный вопрос после открытия панели' };
+  const withCaption = { id: 37, role: 'buyer', text: 'Можно сверить условия на фото?', media: 'photo' };
+  const readImage = 'Подпись, прочитанная из изображения';
   async function setWindow(messages, atEnd) {
     return list.evaluate((element, { messages, atEnd }) => {
       element.style.height = '180px';
@@ -157,6 +159,9 @@ try {
   const releaseTimeoutReply = Promise.withResolvers();
   const attachmentStarted = Promise.withResolvers();
   const releaseAttachment = Promise.withResolvers();
+  const captionAttachmentStarted = Promise.withResolvers();
+  const releaseCaptionAttachment = Promise.withResolvers();
+  let attachments = 0;
   const reopenStarted = Promise.withResolvers();
   const releaseClosedReply = Promise.withResolvers();
   let reopenRequests = 0;
@@ -193,16 +198,23 @@ try {
       }
       return;
     }
-    if (text === 'Подпись, прочитанная из изображения') {
-      await route.fulfill({ json: { summary: '', recommendation: '', draft: 'Ответ после чтения изображения', orderRequested: true } });
+    if (text === readImage || text === withCaption.text || text === withCaption.text + '\n' + readImage) {
+      const draft = text === readImage ? 'Ответ после чтения изображения'
+        : text === withCaption.text ? 'Ответ по подписи' : 'Ответ по подписи и изображению';
+      await route.fulfill({ json: { summary: '', recommendation: '', draft, orderRequested: text !== withCaption.text } });
       return;
     }
     await route.continue();
   });
   await context.route(origin + '/api/v1/attachment', async (route) => {
-    attachmentStarted.resolve();
-    await releaseAttachment.promise;
-    await route.fulfill({ json: { text: 'Подпись, прочитанная из изображения', summary: '' } });
+    if (++attachments === 1) {
+      attachmentStarted.resolve();
+      await releaseAttachment.promise;
+    } else {
+      captionAttachmentStarted.resolve();
+      await releaseCaptionAttachment.promise;
+    }
+    await route.fulfill({ json: { text: readImage, summary: '' } });
   });
   await context.route(origin + '/api/v1/context', async (route) => {
     const response = await route.fetch();
@@ -325,6 +337,13 @@ try {
   await reopenedDraft.waitFor();
   assert.equal(await reopenedDraft.textContent(), 'Ответ после открытия панели');
   assert.equal(reopenRequests, 2);
+
+  await setWindow([...history, pending, latest, overdue, photo, { ...withCaption, id: withCaption.id + 120 }], true);
+  await observed(captionAttachmentStarted.promise, 'caption attachment');
+  const captionDraft = panel.locator('#suggestion-draft').filter({ hasText: 'Ответ по подписи' });
+  assert.equal(await captionDraft.textContent(), 'Ответ по подписи');
+  releaseCaptionAttachment.resolve();
+  await panel.locator('#suggestion-draft').filter({ hasText: 'Ответ по подписи и изображению' }).waitFor();
 
   assert(requests.every(({ latency, phase, summaries }) => latency === 'fast' && phase === 'reply' && !summaries.length));
   assert.deepEqual(orders, []);
