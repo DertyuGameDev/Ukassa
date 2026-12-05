@@ -1,0 +1,139 @@
+{
+  "checkedAt": "2026-12-05T09:45:15.324Z",
+  "model": "codex",
+  "platform": "isolated Chromium and MCP fixture",
+  "study": "five-matched-repetitions",
+  "operator": "Playwright",
+  "rows": [
+    {
+      "id": "P01",
+      "text": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "sku": "standard",
+      "quantity": 2,
+      "expectedMinor": 398000,
+      "first": "manual",
+      "manual": {
+        "activeMs": 204,
+        "actions": 9,
+        "toLinkMs": 195,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 47,
+        "amountError": false,
+        "statusError": false
+      },
+      "extension": {
+        "activeMs": 123,
+        "actions": 4,
+        "toLinkMs": 7035,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 5317,
+        "amountError": false,
+        "statusError": false
+      }
+    },
+    {
+      "id": "P02",
+      "text": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "sku": "standard",
+      "quantity": 2,
+      "expectedMinor": 398000,
+      "first": "extension",
+      "manual": {
+        "activeMs": 202,
+        "actions": 9,
+        "toLinkMs": 180,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 46,
+        "amountError": false,
+        "statusError": false
+      },
+      "extension": {
+        "activeMs": 108,
+        "actions": 4,
+        "toLinkMs": 5952,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 9341,
+        "amountError": false,
+        "statusError": false
+      }
+    },
+    {
+      "id": "P03",
+      "text": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "sku": "standard",
+      "quantity": 2,
+      "expectedMinor": 398000,
+      "first": "manual",
+      "manual": {
+        "activeMs": 202,
+        "actions": 9,
+        "toLinkMs": 181,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 46,
+        "amountError": false,
+        "statusError": false
+      },
+      "extension": {
+        "activeMs": 122,
+        "actions": 4,
+        "toLinkMs": 7484,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 6819,
+        "amountError": false,
+        "statusError": false
+      }
+    },
+    {
+      "id": "P04",
+      "text": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "sku": "standard",
+      "quantity": 2,
+      "expectedMinor": 398000,
+      "first": "extension",
+      "manual": {
+        "activeMs": 194,
+        "actions": 9,
+        "toLinkMs": 173,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 47,
+        "amountError": false,
+        "statusError": false
+      },
+      "extension": {
+        "activeMs": 109,
+        "actions": 4,
+        "toLinkMs": 6450,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 7333,
+        "amountError": false,
+        "statusError": false
+      }
+    },
+    {
+      "id": "P05",
+      "text": "Берём «Стандарт» на двоих, пришлите ссылку.",
+      "sku": "standard",
+      "quantity": 2,
+      "expectedMinor": 398000,
+      "first": "manual",
+      "manual": {
+        "activeMs": 202,
+        "actions": 9,
+        "toLinkMs": 181,
+        "simulatedBuyerMs": 1,
+        "paidToVerifiedMs": 47,
+        "amountError": false,
+        "statusError": false
+      },
+      "extension": {
+        "activeMs": 108,
+        "actions": 4,
+        "toLinkMs": 5952,
+        "simulatedBuyerMs": 0,
+        "paidToVerifiedMs": 6821,
+        "amountError": false,
+        "statusError": false
+      }
+    }
+  ]
+}

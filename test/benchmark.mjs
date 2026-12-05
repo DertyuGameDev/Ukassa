@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { moneyValue, parseMoney } from '../server/catalog.mjs';
 import { evidence, launchFixture, signIn } from './fixture-browser.mjs';
 
-const cases = [
+const sampleCases = [
   { id: 'B01', text: 'Берём «Стандарт» на двоих, пришлите ссылку.', sku: 'standard', quantity: 2 },
   { id: 'B02', text: 'Готов оплатить три места по тарифу «Плюс».', sku: 'plus', quantity: 3 },
   { id: 'B03', text: 'Пришлите ссылку на одно место на тариф «Стандарт».', sku: 'standard', quantity: 1 },
@@ -13,6 +13,10 @@ const cases = [
   { id: 'B05', text: 'Берём три места на тариф «Стандарт». Пришлите ссылку.', sku: 'standard', quantity: 3 },
   { id: 'B06', text: 'Хочу купить одно место на «Плюс», пришлите ссылку.', sku: 'plus', quantity: 1 }
 ];
+const fiveMatched = process.argv.includes('--five-matched');
+const cases = fiveMatched
+  ? Array.from({ length: 5 }, (_, index) => ({ ...sampleCases[0], id: 'P0' + (index + 1) }))
+  : sampleCases;
 
 const model = process.env.BROWSER_MODEL || 'fixture';
 const env = await launchFixture({ model, reducedMotion: 'reduce' });
@@ -168,6 +172,8 @@ try {
     console.log(fixture.id, without.actions, withExtension.actions, without.toLinkMs, withExtension.toLinkMs);
   }
   const output = { checkedAt: new Date().toISOString(), model, platform: 'isolated Chromium and MCP fixture',
+    ...(fiveMatched && { study: 'five-matched-repetitions' }),
     operator: 'Playwright', rows };
-  await writeFile(join(evidence, 'benchmark-' + model + '.json'), JSON.stringify(output, null, 2) + '\n');
+  const filename = 'benchmark-' + (fiveMatched ? 'five-matched-' : '') + model + '.json';
+  await writeFile(join(evidence, filename), JSON.stringify(output, null, 2) + '\n');
 } finally { await env.close(); }

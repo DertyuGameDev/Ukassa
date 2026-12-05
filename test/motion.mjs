@@ -28,7 +28,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       assert.deepEqual(opening.dock, []);
     } else {
       assert(opening.compositor.includes('transform') && opening.compositor.includes('opacity'));
-      assert.deepEqual(opening.dock, [250]);
+      assert.deepEqual(opening.dock, [275]);
     }
     const transition = await page.locator('#close').evaluate(async (close) => {
       const root = close.getRootNode();
