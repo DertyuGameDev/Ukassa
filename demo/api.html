@@ -51,6 +51,7 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
         <tr><td><code>GET /api/v1/session</code></td><td>Организации и права ключа.</td></tr>
         <tr><td><code>POST /api/v1/context</code></td><td>Заказы и сохранённая карточка в данном диалоге.</td></tr>
         <tr><td><code>POST /api/v1/analyze</code></td><td>Намерение, факты каталога, предложение и черновик ответа.</td></tr>
+        <tr><td><code>POST /api/v1/outreach</code></td><td>Черновик первого сообщения, начало звонка и использованные источники.</td></tr>
         <tr><td><code>POST /api/v1/recommendations</code></td><td>Следующий шаг на основе истории одного диалога и источников магазина.</td></tr>
         <tr><td><code>POST /api/v1/attachment</code></td><td>Распознанный текст и краткое содержание фото, кадров видео или документа.</td></tr>
         <tr><td><code>POST /api/v1/confirm</code></td><td>Подтвердить версию заказа или вернуть уже созданный платёж.</td></tr>
@@ -72,6 +73,11 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
       <p>Администратор входит через ЮKassa, выбирает подключённый тестовый магазин и загружает файлы компании. В рекомендациях учитываются действующие версии включённых источников этого магазина. Цены для оплаты проверяются по каталогу магазина.</p>
       <p>ЮKassa подтверждает доступ к одному магазину за вход. Для подключения второго магазина повторно выдайте доступ в кабинете. Выбор сохраняется в расширении при возвращении в Telegram.</p>
       <p>После включения автоматизации Watson.ai готовит черновик на новое сообщение открытого диалога. Отдельная настройка разрешает создать ссылку на тестовую оплату при явном согласии покупателя. Факт оплаты берётся из ЮKassa MCP.</p>
+    </section>
+    <section aria-labelledby="outreach"><h2 id="outreach">Первое сообщение</h2>
+      <p>В пустом личном диалоге Telegram Watson.ai предлагает начать разговор. Ему нужен хотя бы один включённый читаемый источник выбранного магазина. В черновике он кратко представляет компанию, выбирает подтверждённые преимущества и задаёт один вопрос. Сценарий звонка начинается с причины обращения и просьбы уделить немного времени.</p>
+      <p>Передайте <code>org</code> и <code>chat</code> в <code>POST /api/v1/outreach</code>. Ответ содержит <code>draft</code>, <code>callOpening</code> и <code>sources</code> с названиями файлов. Без подходящего источника вернётся <code>409 knowledge_missing</code>. Менеджер решает, когда вставить текст в Telegram.</p>
+      <p>Для первого касания использованы короткое знакомство, конкретное преимущество и вопрос об интересе. При возражении Watson.ai учитывает позицию клиента и опирается на факты магазина. <a href="https://github.com/microsoft/cat-agent-skills/blob/main/submissions/b2b-outreach-suite/SKILL.md">B2B Outreach Suite</a> · <a href="https://github.com/coreyhaines31/marketingskills/blob/main/skills/cold-email/SKILL.md">Cold Email</a> · <a href="https://github.com/TheCraigHewitt/skills/blob/main/sales/cold-call/SKILL.md">Cold Call</a></p>
     </section>
     <section aria-labelledby="errors"><h2 id="errors">Повторы и ошибки</h2>
       <p>Отправляйте один и тот же <code>Idempotency-Key</code> при повторе <code>analyze</code> или <code>confirm</code>. При <code>409</code> проверьте поле <code>code</code>: уточните актуальную версию заказа или дождитесь первого запроса. При <code>429</code> учитывайте <code>Retry-After</code>.</p>

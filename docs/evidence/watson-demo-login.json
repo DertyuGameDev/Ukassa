@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-05",
+  "origin": "https://ukassa-otmetka.vercel.app",
+  "extensionVersion": "0.1.5",
+  "client": "Chrome for Testing, Telegram WebA",
+  "profile": "demo",
+  "business": "Линия курса",
+  "steps": [
+    "Вход одной кнопкой из настроек расширения",
+    "Магазин открыт с пустой демо-базой",
+    "Пробное занятие разобрано по учебному каталогу",
+    "После подтверждения суммы открыта страница симулятора",
+    "Кнопка симулятора завершила платёж",
+    "Панель Telegram показала «Сделка завершена»"
+  ],
+  "amountMinor": 1990,
+  "currency": "RUB",
+  "payment": "simulated",
+  "status": "succeeded"
+}
