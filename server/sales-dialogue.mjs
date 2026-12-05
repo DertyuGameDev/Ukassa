@@ -311,7 +311,7 @@ function weekendFacts(dialogue, candidates) {
   const { buyer } = dialogue;
   if (!weekend.test(buyer) || !/групп|занят|урок|курс|расписани/iu.test(buyer)) return;
   if (liveAvailability.test(buyer) || scheduleRestriction.test(buyer)) return [];
-  const { target } = stageContext.get(dialogue) || scopeOf(buyer, []);
+  const { target, namedProduct } = stageContext.get(dialogue) || scopeOf(buyer, []);
   const topic = generalTopics(buyer.replace(scheduleWords, ' '));
   const days = weekendDays.filter((day) => day.test(buyer));
   const requestedGroup = namedGroup.exec(buyer)?.[1].toLocaleLowerCase('ru');
@@ -324,10 +324,12 @@ function weekendFacts(dialogue, candidates) {
   const matches = [];
   for (const section of sections.values()) {
     const title = terms(section[0].context || '');
-    if (target.size && common(target, title) !== target.size) continue;
+    if (namedProduct.size && common(namedProduct, title) !== namedProduct.size) continue;
     const subject = new Set([...title, ...section.flatMap(({ text }) => [...terms(text)])]);
-    const score = common(topic, subject) + common(topic, title) * 2;
-    if (!requestedGroup && !target.size && topic.size && !score) continue;
+    const topicScore = common(topic, subject) * 3 + common(topic, title) * 2;
+    const earlierSubject = target.size > 0 && common(target, title) === target.size;
+    const score = topicScore + Number(earlierSubject);
+    if (!requestedGroup && !namedProduct.size && topic.size && !score) continue;
     for (const [index, fact] of section.entries()) {
       if (!weekend.test(fact.text) || !startSchedule.test(fact.text) || !days.every((day) => day.test(fact.text)) ||
           /не\s+(?:проход|провод|занима|работа)\p{L}*/iu.test(fact.text)) continue;

@@ -188,9 +188,9 @@ test('school inquiries stay grounded when the hosted Codex bridge rejects the re
     await once(bridge.listen(0, '127.0.0.1'), 'listening');
     const model = { provider: 'codex', key: 'local-fixture', timeout: 5000,
       codexUrl: 'http://127.0.0.1:' + bridge.address().port };
-    async function reply(text, settings = model) {
+    async function reply(text, settings = model, earlier = []) {
       const input = { business: 'Школа', sources, contextMarkdown: markdown, summaries: [], complete: true,
-        messages: [{ role: 'buyer', text }] };
+        messages: [...earlier, { role: 'buyer', text }] };
       const result = await assistantTask(settings, 'conversationReply', input);
       const evidence = conversationEvidence(sources, result.evidence);
       return { ...result, evidence, checks: conversationChecks(sources, input, evidence) };
@@ -202,13 +202,16 @@ test('school inquiries stay grounded when the hosted Codex bridge rejects the re
     assert.deepEqual(weekend.evidence.map(({ quote }) => quote), ['Группа М2 начинает 16 января 2027 года.',
       'Занятия проходят по субботам и воскресеньям в 11:00.']);
     assert(weekend.checks.every(({ status }) => status === 'confirmed'));
+    const afterGreeting = await reply('Сын в пятом классе, с дробями тяжело. По будням никак. Есть группа на выходных?', model,
+      [{ role: 'staff', text: 'Здравствуйте! Могу помочь подобрать тариф на новый поток.' }]);
+    assert.equal(afterGreeting.draft, weekend.draft);
 
     const access = await reply('А сколько записи и методички хранятся после курса?');
     assert.match(access.draft, /запись.*30 календарных дней со дня урока.*материалы.*60 календарных дней/iu);
     assert.doesNotMatch(access.draft, /90|вводных/u);
     assert.equal(access.evidence.length, 2);
     assert.deepEqual(requests.map(({ task, input }) => [task, input.contextMarkdown]),
-      [['conversationReply', markdown], ['conversationReply', markdown]]);
+      Array.from({ length: 3 }, () => ['conversationReply', markdown]));
 
     const fixture = { provider: 'fixture' };
     assert.match((await reply('Есть занятия по Python в субботу?', fixture)).draft, /П1.*12:30/u);
