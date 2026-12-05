@@ -93,6 +93,7 @@ const insuranceTopics = [
   ['travel', /(?<!\p{L})(?:путеше|поездк|турист|багаж|авиарейс|авиабилет|рейс)\p{L}*/iu],
   ['home', /(?<!\p{L})(?:квартир|недвижимост|жиль|жил\p{L}*\s+помещен)\p{L}*/iu]
 ];
+const policySubject = /(?<!\p{L})(?:страховани|страховк|полис)\p{L}*\s+(?:для\s+)?(\p{L}{3,})(?!\p{L})/giu;
 const riskAliases = [
   ['handset', /(?<!\p{L})(?:телефон|смартфон|мобильник|гаджет)\p{L}*/giu],
   ['screen', /(?<!\p{L})(?:экран|диспле)\p{L}*/giu],
@@ -107,6 +108,10 @@ const riskAliases = [
 function insuranceTopic(text) {
   const found = insuranceTopics.filter(([, pattern]) => pattern.test(text || ''));
   return found.length === 1 ? found[0][0] : '';
+}
+
+function withoutPolicySubject(text, topic) {
+  return topic ? text.replace(policySubject, (subject, word) => insuranceTopic(word) === topic ? ' ' : subject) : text;
 }
 
 function terms(text) {
@@ -222,7 +227,7 @@ function scopeOf(buyer, earlier, prior = {}) {
   const covered = buyer.split(questionBreak).find((part) => part.match(questions.coverage.pattern));
   const explicitRisk = covered?.match(compensationRisk)?.[1];
   const riskTerms = terms(explicitRisk || '');
-  const coveredTopic = riskTerms.size ? riskTerms : terms(covered || '');
+  const coveredTopic = riskTerms.size ? riskTerms : terms(withoutPolicySubject(covered || '', topic));
   for (const word of target) coveredTopic.delete(word);
   return { target, namedProduct, focus: chosen, category, topic, coveredTopic, selection };
 }
@@ -348,6 +353,11 @@ export function salesFactTarget(dialogue) {
 
 export function salesFactTopic(dialogue) {
   return stageContext.get(dialogue)?.topic || '';
+}
+
+export function mentionsUnsupportedInsuranceTopic(text, topic, citedText) {
+  return Boolean(topic && insuranceTopics.some(([other, pattern]) =>
+    other !== topic && pattern.test(text) && !pattern.test(citedText)));
 }
 
 const exclusion = /исключ(?:ени|а(?:ют|ет)ся|[её]н[аыо])|ограничени[ея]|не\s+(?:покрыва(?:[её]т(?:е|ся)?|ются)|распространяется|вход[яи]т|включен[оы]|подлежит\s+(?:страховани|возмещени)|выплачивается|относится)/iu;

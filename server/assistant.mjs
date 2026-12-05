@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { AppError } from './errors.mjs';
-import { asksToPay, buyerProductChoice, factsForSalesProduct, factsForSalesTopic,
+import { asksToPay, buyerProductChoice, factsForSalesProduct, factsForSalesTopic, mentionsUnsupportedInsuranceTopic,
   salesDialogue, salesFactTarget, salesFactTopic, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { portableDocumentText } from './document-text.mjs';
@@ -134,6 +134,7 @@ const tasks = {
       'Подготовь резюме, следующее действие для менеджера и редактируемый черновик ответа от указанного бизнеса.',
       'Сводки summaries идут от ранних к поздним. Следом идут более свежие сообщения messages от ранних к поздним. Отвечай прежде всего на последнюю просьбу покупателя, используя более ранний контекст.',
       'selectedProduct передаёт явный выбор покупателя для вопроса без нового названия продукта. Более позднее предложение менеджера само по себе выбор не меняет.',
+      'activeInsuranceTopic задаёт тему последнего запроса. При смене темы отвечай по текущему полису. Цитата прежнего ответа в сообщении клиента сама по себе не запрашивает повторного разбора старого полиса.',
       'contextMarkdown — краткий обзор активных источников. Учитывай его для понимания темы. Условия и цены из таблиц передаются как подтверждённые выдержки. При противоречии укажи менеджеру, что нужно проверить.',
       'Если передан refundCalculation, сумма рассчитана по правилам в evidence и данным клиента. Назови её как расчёт по его данным, а не как подтверждённую выплату. Перенеси все его подтверждающие цитаты в evidence. Другие денежные суммы не вычисляй.',
       'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если данных мало, прямо скажи клиенту, какие условия пока не можешь подтвердить, и назови пробел менеджеру. Отрицай покрытие только при явном исключении в источнике. При неполной истории не додумывай договорённости.',
@@ -203,14 +204,19 @@ function safeSalesEvidence(sources) {
 function prepareConversation(data) {
   const dialogue = salesDialogue(data);
   const target = salesFactTarget(dialogue);
+  const topic = salesFactTopic(dialogue);
   const parsed = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
-  const all = factsForSalesTopic(salesFactTopic(dialogue), parsed, target);
+  const all = factsForSalesTopic(topic, parsed, target);
   const insurance = /страхов|полис/iu.test(dialogue.buyer);
   const facts = dialogue.stage === 'cold'
     ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
     : selectSalesFacts(dialogue, all);
-  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target };
+  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target, topic };
 }
+
+const insuranceTopicNames = {
+  device: 'страхование гаджета', sport: 'страхование для спорта', travel: 'страхование поездки', home: 'страхование квартиры'
+};
 
 function relevantConversationFacts(data, dialogue, calculation) {
   const recent = data.messages.slice(-4).map(({ text }) => text).join(' ');
@@ -537,7 +543,7 @@ export async function assistantTask(settings, name, input) {
       if (data.type === 'document' && !text) return skipped;
       const payload = conversationReply ? { business: data.business, messages: data.messages, summaries: data.summaries,
         complete: data.complete, stage: dialogue.stage, fields: dialogue.fields, facts: dialogue.facts,
-        selectedProduct: dialogue.selection?.text, contextMarkdown: data.contextMarkdown,
+        selectedProduct: dialogue.selection?.text, activeInsuranceTopic: insuranceTopicNames[dialogue.topic], contextMarkdown: data.contextMarkdown,
         ...(modelContext && { sourceFacts }), ...(refundCalculation && { refundCalculation }) }
         : name === 'attachment' ? { text: text || '', frames: data.images?.length || 0 } : data;
       const instructions = [task.instructions, salesTasks.has(name) && marketingSales,
@@ -590,7 +596,7 @@ export async function assistantTask(settings, name, input) {
       (kind === 'exclusions' || denial.test(quote)) && supported.some((item) => item.sourceIndex === sourceIndex && item.quote === quote));
     const unsafe = [draft, callOpening].some((text) => contact.test(text) || pressure.test(text) || rawSource.test(text) ||
       numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !supported.length) ||
-      (denial.test(text) && !citedExclusion) ||
+      (denial.test(text) && !citedExclusion) || mentionsUnsupportedInsuranceTopic(text, dialogue.topic, citedText) ||
       (text.match(names) || []).some((name) => !citedText.includes(name.toLowerCase())));
     const needsEvidence = dialogue.facts.length || (modelContext && dialogue.stage === 'warm' && asksQuestion.test(dialogue.buyer));
     const incompleteRefund = refundCalculation && (!verifiedRefund || !numberedValues(draft).includes(String(refundCalculation.refundRubles)));

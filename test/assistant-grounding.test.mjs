@@ -60,31 +60,37 @@ test('a buyer draft names unknown conditions and keeps the supported facts', asy
   assert.deepEqual(absent.evidence, []);
 });
 
-test('a price citation cannot support an exclusion or a ruble amount stated in kopecks', async () => {
-  const sources = [{ name: 'Тарифы.csv', excerpt: 'Полис;premium_kopecks;currency\nМаяк;99000;RUB' }];
-  const modelDrafts = ['Полис стоит 99 000 ₽.', 'Полис стоит 990 ₽. Кража не предусмотрена.', 'Полис стоит 990 ₽.'];
+test('a price citation cannot support an exclusion, another policy, or a ruble amount stated in kopecks', async () => {
+  const sources = [{ name: 'Тарифы.csv', excerpt: 'Полис;premium_kopecks;currency\nСтрахование гаджета;129000;RUB\nСтрахование поездки;99000;RUB' }];
+  const modelDrafts = ['Полис стоит 129 000 ₽.', 'Полис стоит 1 290 ₽. Кража не предусмотрена.',
+    'Полис стоит 1 290 ₽. Для «Страхования поездки» условия пока не могу подтвердить.', 'Полис стоит 1 290 ₽.'];
   const relay = createServer((request, response) => {
     request.resume();
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-      draft: modelDrafts.shift(), summary: 'Вопрос о полисе «Маяк».', recommendation: 'Сверьте условия.',
-      orderRequested: false, callOpening: '', evidence: [{ sourceIndex: 0, quote: '99000' }]
+      draft: modelDrafts.shift(), summary: 'Вопрос о страховании гаджета.', recommendation: 'Сверьте условия.',
+      orderRequested: false, callOpening: '', evidence: [{ sourceIndex: 0, quote: '129000' }]
     }));
   });
   try {
     await once(relay.listen(0, '127.0.0.1'), 'listening');
     const model = { provider: 'codex', key: 'local-fixture', timeout: 5000,
       codexUrl: 'http://127.0.0.1:' + relay.address().port };
-    const answer = (text) => assistantTask(model, 'conversationReply', { business:'Учебный магазин',
-      messages: [{ role: 'buyer', text }], sources, contextMarkdown: '# Тарифы', complete: true, summaries: [] });
-    const price = await answer('Сколько стоит полис «Маяк»?');
-    assert.match(price.draft, /990\s*₽/u);
-    assert.doesNotMatch(price.draft, /99\s*000/u);
-    const coverage = await answer('Что входит в покрытие полиса «Маяк» и сколько он стоит?');
-    assert.match(coverage.draft, /990\s*₽/u);
+    const answer = (text) => assistantTask(model, 'conversationReply', { business: 'Учебный магазин',
+      messages: [{ role: 'buyer', text: 'Выбираю «Страхование поездки».' }, { role: 'buyer', text }],
+      sources, contextMarkdown: '# Тарифы', complete: true, summaries: [] });
+    const question = 'Сколько стоит страхование гаджета?';
+    const price = await answer(question);
+    assert.match(price.draft, /1\s*290\s*₽/u);
+    assert.doesNotMatch(price.draft, /129\s*000/u);
+    const coverage = await answer('Что входит в покрытие страхования гаджета и сколько оно стоит?');
+    assert.match(coverage.draft, /1\s*290\s*₽/u);
     assert.match(coverage.draft, /пока не могу подтвердить покрытие/iu);
     assert.doesNotMatch(coverage.draft, /не предусмотрена/iu);
-    const valid = await answer('Сколько стоит полис «Маяк»?');
-    assert.equal(valid.draft, 'Полис стоит 990 ₽.');
+    const stale = await answer(question);
+    assert.match(stale.draft, /1\s*290\s*₽/u);
+    assert.doesNotMatch(stale.draft, /поездк/iu);
+    const valid = await answer(question);
+    assert.equal(valid.draft, 'Полис стоит 1 290 ₽.');
     assert.equal(modelDrafts.length, 0);
   } finally { await new Promise((resolve) => relay.close(resolve)); }
 });

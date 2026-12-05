@@ -92,6 +92,12 @@ test('a late insurance topic change keeps each requested risk and converts only 
     const home = [device, buyer('А как насчёт страхования квартиры?'), staff('Какие риски вас интересуют?'), buyer('Какие есть?')];
     const homeReply = await reply(home, [summary]);
     assert.deepEqual(homeReply.evidence, [{ source: coverage, quote: 'Пожар и залив квартиры' }]);
+    const asteroid = await reply([...home, staff(homeReply.draft), buyer('Покрывает ли страховка квартиры падение метеорита?')], [summary]);
+    assert.deepEqual(asteroid.checks, [{ label: 'Покрытие', status: 'missing' }]);
+    assert.match(asteroid.draft, /пока не могу подтвердить покрытие/iu);
+    assert.deepEqual(asteroid.evidence, []);
+    const fire = await reply([...home, staff(homeReply.draft), buyer('Покрывает ли страховка квартиры пожар?')], [summary]);
+    assert.deepEqual(fire.evidence, homeReply.evidence);
     const unsure = await reply([...home, staff(homeReply.draft), buyer('Хз')], [summary]);
     assert.equal(unsure.draft, '');
     assert.deepEqual(unsure.checks, []);
