@@ -7,11 +7,12 @@ import { Payments } from './payments.mjs';
 import { Agent } from './agent.mjs';
 import { Fixture } from './fixture.mjs';
 import { readCatalog } from './catalog.mjs';
-import { browserOriginKey, root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
+import { browserOriginKey, isSafariExtensionOrigin, root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
+import { buyerRequest } from './sales-dialogue.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
 import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
@@ -270,7 +271,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   function allowOrigin(req, res, external) {
     const origin = req.headers.origin;
     if (!origin) return;
-    if (!(external ? settings.publicOrigins.has(browserOriginKey(origin)) : /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
+    const localSafari = !external && settings.mode === 'fixture' && settings.localSafari === true && isSafariExtensionOrigin(origin);
+    if (!(external ? settings.publicOrigins.has(browserOriginKey(origin)) : localSafari || /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
       throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -380,7 +382,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
     const bodyLimit = ['/api/attachment', '/api/knowledge/index'].includes(path) ? attachmentBodyLimit
-      : path === '/api/recommendations' ? historyBodyLimit : path === '/api/conversation' ? conversationBodyLimit
+      : path === '/api/recommendations' ? historyBodyLimit : ['/api/conversation', '/api/analyze'].includes(path) ? conversationBodyLimit
         : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
@@ -400,7 +402,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { revision } = knowledge.status(org);
       const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
       const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
-      const question = messages[currentBuyer]?.text || summaries.at(-1) || '';
+      const question = buyerRequest(messages, currentBuyer) || summaries.at(-1) || '';
       const priorSeller = previous.findLast(({ role }) => role === 'staff')?.text;
       const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
@@ -416,7 +418,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { evidence, callOpening, ...reply } = result;
       if (!input.includeEvidence) return json(res, reply);
       const verifiedEvidence = conversationEvidence(sources, evidence);
-      return json(res, { ...reply, callOpening, evidence: verifiedEvidence, checks: conversationChecks(sources, batch, verifiedEvidence) });
+      const correctedText = currentBuyer >= 0 && question !== messages[currentBuyer].text ? question : undefined;
+      return json(res, { ...reply, callOpening, correctedText, evidence: verifiedEvidence, checks: conversationChecks(sources, batch, verifiedEvidence) });
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);

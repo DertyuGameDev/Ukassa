@@ -59,12 +59,71 @@ export interface ContextInput extends ChatContext {
 export interface Message {
   id: string;
   text: string;
+  role?: 'buyer' | 'staff';
 }
 
 export type AnalyzeInput = ChatContext & {
   messages: readonly Message[];
   targetId: string;
+  summaries?: readonly string[];
 } & ({ orderId: string; separate?: false } | { orderId?: never; separate?: boolean });
+
+export interface ConversationInput extends ChatContext {
+  messages: readonly { role: 'buyer' | 'staff'; text: string }[];
+  summaries: readonly string[];
+  complete: boolean;
+}
+
+export interface ConversationDigest { summary: string }
+
+export interface ConversationReply extends ConversationDigest {
+  recommendation: string;
+  draft: string;
+  orderRequested: boolean;
+  correctedText?: string;
+  callOpening?: string;
+  evidence?: { source: string; quote: string }[];
+  checks?: { label: string; status: 'confirmed' | 'missing'; source?: string; quote?: string }[];
+}
+
+export interface KnowledgeInput { org: string }
+
+export interface RegisterKnowledgeInput extends KnowledgeInput { shopId: string }
+
+export interface UploadKnowledgeChunk extends KnowledgeInput {
+  shopId?: string;
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  replace?: string;
+  offset: number;
+  /** Base64-encoded bytes. Send at most 640,000 bytes before encoding. */
+  data: string;
+}
+
+export interface KnowledgeVersion {
+  id: string;
+  name: string;
+  size: number;
+  received: number;
+  indexed: 0 | 1;
+  updated: number;
+}
+
+export interface Knowledge {
+  ready: boolean;
+  registered: boolean;
+  autoDraft: boolean;
+  autoPay: boolean;
+  sourceNames: string[];
+  shopId?: string;
+  revision?: string;
+  guide: string;
+  context: { markdown: string; revision: string; sourceCount: number; truncated: boolean } | null;
+  files: (KnowledgeVersion & { mime: string })[];
+  sources: { id: string; name: string; enabled: boolean; deleted: boolean; activeId: string | null; versions: KnowledgeVersion[] }[];
+}
 
 export interface CheckInput extends ChatContext {
   orderId: string;
@@ -204,6 +263,11 @@ export class OtmetkaClient {
   openapi(options?: RequestOptions): Promise<OpenApiDocument>;
   session(options?: RequestOptions): Promise<Session>;
   context(payload: ContextInput, options?: RequestOptions): Promise<Context>;
+  conversation(payload: ConversationInput & { phase: 'digest' }, options?: RequestOptions): Promise<ConversationDigest>;
+  conversation(payload: ConversationInput & { phase: 'reply'; includeEvidence?: boolean }, options?: RequestOptions): Promise<ConversationReply>;
+  knowledge(payload: KnowledgeInput, options?: RequestOptions): Promise<Knowledge>;
+  registerKnowledge(payload: RegisterKnowledgeInput, options?: RequestOptions): Promise<Knowledge>;
+  uploadKnowledgeChunk(payload: UploadKnowledgeChunk, options?: RequestOptions): Promise<{ received: number; complete: boolean }>;
   getOrder(payload: CheckInput, options?: RequestOptions): Promise<Card>;
   analyze(payload: AnalyzeInput, options?: RequestOptions): Promise<Analysis>;
   confirm(payload: ConfirmInput, options?: RequestOptions): Promise<Card>;

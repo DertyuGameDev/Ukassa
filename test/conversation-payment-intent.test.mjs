@@ -37,3 +37,21 @@ test('a short request to resend a link uses the last staff message to resolve th
     assert.equal(reply.orderRequested, orderRequested, text);
   }
 });
+
+test('a buyer’s typo correction continues the previous payment request', async () => {
+  const context = {
+    business: 'Школа «Бурмалды»', complete: true, summaries: [],
+    sources: [{ name: 'Школа.txt', excerpt: 'Полный курс «Математика без пробелов» стоит 9 600 ₽.' }]
+  };
+  const messages = [
+    { role: 'buyer', text: 'Сын в пятом классе, есть группа на выходных?' },
+    { role: 'staff', text: 'Да, группа М2.' },
+    { role: 'staff', text: 'Полный курс стоит 9 600 ₽.' },
+    { role: 'buyer', text: 'Окей давайте поалту' },
+    { role: 'buyer', text: 'оплату*' }
+  ];
+  const reply = (rows) => assistantTask({ provider: 'fixture' }, 'conversationReply', { ...context, messages: rows });
+  assert.equal((await reply(messages)).orderRequested, true);
+  assert.equal((await reply([messages.at(-1)])).orderRequested, false);
+  assert.equal((await reply([...messages.slice(0, -2), { role: 'buyer', text: 'Не давайте поалту' }, messages.at(-1)])).orderRequested, false);
+});

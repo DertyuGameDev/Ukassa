@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,24 @@ test('SDK completes a fixture checkout and exposes structured HTTP errors', asyn
     await assert.rejects(publicClient.session(), (error) =>
       error instanceof OtmetkaApiError && error.status === 401 && error.code === 'access_key');
     assert.deepEqual((await client.session()).organizations[0].permissions, ['read', 'analyze', 'confirm']);
+
+    const admin = new OtmetkaClient({ baseUrl, apiKey: fixtureKeys.lead });
+    const org = 'kurs';
+    const shopId = 'fixture-kurs';
+    await assert.rejects(client.knowledge({ org }), (error) => error.status === 403 && error.code === 'admin_only');
+    assert.equal((await admin.registerKnowledge({ org, shopId })).registered, true);
+    const quote = 'Пробное занятие «Акварель» длится 47 минут.';
+    const bytes = Buffer.from('# Занятия\n\n' + quote);
+    assert.deepEqual(await admin.uploadKnowledgeChunk({ org, shopId, id: randomUUID(), name: 'Занятия.md',
+      mime: 'text/markdown', size: bytes.length, offset: 0, data: bytes.toString('base64') }),
+    { complete: true, received: bytes.length });
+    assert.match((await admin.knowledge({ org })).context.markdown, /### Занятия[\s\S]*47 минут/u);
+    const externalConversation = { org, chat: createChatId('max', 'sdk-regression'), complete: true, summaries: [],
+      messages: [{ role: 'buyer', text: 'Сколько длится занятие «Акварель»?' }] };
+    assert.match((await client.conversation({ ...externalConversation, phase: 'digest' })).summary, /Акварель/u);
+    const reply = await client.conversation({ ...externalConversation, phase: 'reply', includeEvidence: true });
+    assert.match(reply.draft, /47 минут/u);
+    assert.deepEqual(reply.evidence, [{ source: 'Занятия.md', quote }]);
 
     const chat = await createChatId('crm', 'sdk-regression');
     assert.equal(chat, digest('crm:sdk-regression'));

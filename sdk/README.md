@@ -47,6 +47,26 @@ if (analysis.action === 'approve' && offer?.approval) {
 
 При `price_conflict` покажите обе цены и передавайте `accepted: true` только после согласования актуальной суммы. Для фактической сверки вызовите `client.check({ ...context, orderId })`. `getOrder()` возвращает сохранённое состояние без обращения к ЮKassa. Он работает на сборках API, где `GET /api/v1/orders/{orderId}` присутствует в OpenAPI.
 
+## Ответить по истории диалога
+
+Из интеграции передайте реплики в хронологическом порядке с ролями `buyer` и `staff`. Используйте постоянный `chat` для каждого диалога и указывайте фактическое имя канала. Код ниже подходит для входящих из CRM, бота или собственного интерфейса.
+
+```js
+const chat = createChatId('max', 'external-chat-42');
+const reply = await client.conversation({
+  org: 'kurs', chat, phase: 'reply', complete: true, summaries: [], includeEvidence: true,
+  messages: [
+    { role: 'staff', text: 'Могу рассказать о пробном занятии по акварели.' },
+    { role: 'buyer', text: 'Сколько оно длится?' },
+  ],
+});
+console.log(reply.draft, reply.evidence);
+```
+
+Для длинной истории `phase: 'digest'` возвращает `summary`. Передайте сводки ранних блоков в `summaries` следующего запроса. Для неполной истории установите `complete: false`.
+
+Ключ администратора даёт доступ к `knowledge({ org })`, `registerKnowledge({ org, shopId })` и `uploadKnowledgeChunk()`. Загружайте части файла по 640 000 байт до кодирования в Base64 с одним UUID, исходным размером `size` и соответствующим `offset`. Сохраняйте ответ `received` для продолжения, а `complete: true` означает, что весь файл получен. Собранный Markdown доступен в `knowledge({ org }).context` после обработки читаемого источника.
+
 ## Повторы и ошибки
 
 - Сохраняйте один `idempotencyKey` для повторов того же запроса `analyze` или `confirm` с тем же телом. SDK выполняет одну попытку вызова.

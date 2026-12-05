@@ -1,7 +1,16 @@
 import { digest } from './config.mjs';
 
 export const knowledgeContextLimit = 72_000;
-const clipped = '\n    [Фрагмент сокращён]';
+const clipped = '\n\n_Фрагмент сокращён._';
+
+export function formatKnowledgeText(excerpt, level = 3) {
+  const text = excerpt.trim().replace(/^([^\n]+)\n(={3,}|[-—]{3,})[ \t]*$/gmu,
+    (_, title, underline) => (underline.startsWith('=') ? '# ' : '## ') + title.trim());
+  const headings = /^(#{1,6})[ \t]+/gmu;
+  const top = [...text.matchAll(headings)].reduce((min, [, heading]) => Math.min(min, heading.length), level);
+  return text.replace(headings, (_, heading) => '#'.repeat(Math.min(6, heading.length + level - top)) + ' ')
+    .replace(/</gu, '&lt;');
+}
 
 export function knowledgeRevision(sources) {
   return digest(JSON.stringify(sources.map(({ id, updated }) => [id, updated])));
@@ -12,7 +21,7 @@ export function buildKnowledgeContext(sources) {
   const heading = '# Контекст компании\n\nТекст из активных источников. Условия и цены сверяйте по оригиналам.';
   const documents = sources.map(({ name, excerpt, truncated }) => ({
     title: '\n\n## ' + name.replace(/\s+/gu, ' ').replace(/[\\`*_{}\[\]<>#!|]/gu, '\\$&') + '\n\n',
-    body: excerpt.split('\n').map((line) => '    ' + line).join('\n'), truncated: !!truncated
+    body: formatKnowledgeText(excerpt), truncated: !!truncated
   }));
   let available = knowledgeContextLimit - heading.length - 1 -
     documents.reduce((length, { title }) => length + title.length + clipped.length, 0);

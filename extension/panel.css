@@ -324,7 +324,19 @@
 .ot-root .dock-resize:focus-visible { outline-offset: -2px; }
 
 .ot-root .context { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px 8px; }
-.ot-root .business { flex: 1; min-inline-size: 0; }
+.ot-root .business { position: relative; flex: 1; min-inline-size: 0; }
+.ot-root .business:has(select:not([hidden]))::after {
+  position: absolute;
+  inset: calc(50% - 6px) 14px auto auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+  content: '';
+}
+.ot-root .active-business { display: block; padding-block: 8px; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .ot-root .mode-badge {
   flex: none;
   padding: 3px 8px;
@@ -378,7 +390,8 @@
   font-variant-numeric: tabular-nums;
 }
 .ot-root .tab-count:empty { display: none; }
-.ot-root .scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 16px; }
+.ot-root .scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 16px; }
+.ot-root .scroll::-webkit-scrollbar { display: none; }
 .ot-root :is(.workspace-view, #suggestion, #factcheck, #deal, .order-choice) { display: grid; gap: 12px; min-inline-size: 0; }
 .ot-root :is(.draft, .error, .conflict) {
   padding: 12px;
@@ -469,8 +482,8 @@
   color: var(--text);
   background: var(--bg);
 }
-.ot-root .panel .business .field { min-block-size: 26px; padding-inline: 0; border-color: transparent; background: transparent; font-size: 13px; font-weight: 620; text-overflow: ellipsis; }
-.ot-root .panel .business .field:disabled { appearance: none; opacity: 1; }
+.ot-root .panel .business .field { appearance: none; min-block-size: 44px; padding-inline: 12px 32px; background: var(--bg); font-size: 13px; font-weight: 650; text-overflow: ellipsis; cursor: pointer; }
+.ot-root .panel .business .field:hover { border-color: var(--workspace-blue); }
 .ot-root .action {
   display: inline-flex;
   align-items: center;

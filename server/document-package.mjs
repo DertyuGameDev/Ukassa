@@ -1,6 +1,7 @@
 import { crc32, inflateRawSync } from 'node:zlib';
 
 const archiveLimit = 8_000_000;
+export const zipUploadLimit = archiveLimit;
 const entryLimit = 256;
 const partLimit = 1_000_000;
 const localSignature = 0x04034b50;
@@ -57,26 +58,26 @@ function xmlText(bytes) {
   return parts.join('');
 }
 
-function packageParts(bytes, directory) {
-  let remaining = 3 * partLimit;
+function packageParts(bytes, directory, maxSize = partLimit, budget = 3 * partLimit) {
+  let remaining = budget;
   return (name) => {
     const part = directory.entries.get(name);
-    if (!part || !part.size || part.size > partLimit || part.size > remaining || (part.flags & 0x2041) ||
+    if (!part || !part.size || part.size > maxSize || part.size > remaining || (part.flags & 0x2041) ||
         ![0, 8].includes(part.method) || part.offset + 30 > directory.start ||
         bytes.readUInt32LE(part.offset) !== localSignature || bytes.readUInt16LE(part.offset + 6) !== part.flags ||
-        bytes.readUInt16LE(part.offset + 8) !== part.method) return '';
+        bytes.readUInt16LE(part.offset + 8) !== part.method) return null;
     const nameStart = part.offset + 30;
     const nameEnd = nameStart + bytes.readUInt16LE(part.offset + 26);
     const begin = nameEnd + bytes.readUInt16LE(part.offset + 28);
-    if (begin + part.compressed > directory.start || bytes.toString('utf8', nameStart, nameEnd) !== name) return '';
-    if (part.method === 0 && part.compressed !== part.size) return '';
+    if (begin + part.compressed > directory.start || bytes.toString('utf8', nameStart, nameEnd) !== name) return null;
+    if (part.method === 0 && part.compressed !== part.size) return null;
     remaining -= part.size;
     try {
       const compressed = bytes.subarray(begin, begin + part.compressed);
       const data = part.method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: part.size });
-      return data.length === part.size && crc32(data) === part.checksum ? xmlText(data) : '';
+      return data.length === part.size && crc32(data) === part.checksum ? data : null;
     } catch {
-      return '';
+      return null;
     }
   };
 }
@@ -95,5 +96,19 @@ export function decodeXmlText(text) {
 export function documentPackage(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length > archiveLimit) return null;
   const directory = zipDirectory(bytes);
-  return directory && { names: [...directory.entries.keys()], read: packageParts(bytes, directory) };
+  if (!directory) return null;
+  const read = packageParts(bytes, directory);
+  return { names: [...directory.entries.keys()], read(name) {
+    const data = read(name);
+    try { return data ? xmlText(data) : ''; } catch { return ''; }
+  } };
+}
+
+export function zipFiles(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > zipUploadLimit) return null;
+  const directory = zipDirectory(bytes);
+  if (!directory) return null;
+  const names = [...directory.entries.keys()].filter((name) => name.split('/').every((part) =>
+    part && !part.startsWith('.') && part !== '__MACOSX' && !/[\\:\p{Cc}]/u.test(part)));
+  return { names, read: packageParts(bytes, directory, zipUploadLimit, 16_000_000) };
 }

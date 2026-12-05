@@ -10,7 +10,7 @@ const call = async (message) => await authorized ? send(message) : denied;
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
 const demoFileBytes = 8_000_000;
-const formats = 'TXT, Markdown, PDF с текстом, таблицы и офисные документы.';
+const formats = 'Перетащите сюда TXT, Markdown, PDF, таблицы, офисные документы или ZIP до 8 МБ.';
 const uploadHint = formats + ' До 48 МБ на файл.';
 const demoUploadHint = formats + ' До 8 МБ на файл и 24 МБ на демо-базу вместе со старыми версиями.';
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -84,6 +84,9 @@ function showAccount(data) {
     shopId && data.mode === 'live' ? name + ' · Shop ID ' + shopId : name, id)) || [];
   el('org').replaceChildren(...choices);
   el('org').value = shop?.id || '';
+  el('business-select').hidden = choices.length <= 1;
+  el('business-name').hidden = choices.length !== 1;
+  el('business-name').textContent = choices.length === 1 ? choices[0].text : '';
   el('setup').hidden = demo || shop?.role !== 'admin';
   el('knowledge-settings').hidden = shop?.role !== 'admin' || (data?.mode !== 'live' && !demo && !OT_CONFIG.telegramDemo);
   el('options-title').textContent = el('knowledge-settings').hidden ? (data ? 'Подключение магазина' : 'Подключение') : 'База магазина';
@@ -426,10 +429,49 @@ el('knowledge-tabs').addEventListener('keydown', (event) => {
   el(selected + '-tab').focus();
 });
 
+function renderMarkdown(markdown) {
+  const fragment = document.createDocumentFragment();
+  let paragraph;
+  let list;
+  const plain = (value) => value.replace(/\\([\\`*_{}\[\]<>#!|])/gu, '$1').replaceAll('&lt;', '<');
+  for (const line of markdown.split('\n')) {
+    const heading = line.match(/^(#{1,6})\s+(.+)$/u);
+    const item = line.match(/^\s*(?:([-+*])|\d+[.)])\s+(.+)$/u);
+    if (heading) {
+      const element = document.createElement('h' + Math.min(6, heading[1].length + 1));
+      element.textContent = plain(heading[2]);
+      fragment.append(element);
+    } else if (item) {
+      const tag = item[1] ? 'ul' : 'ol';
+      if (list?.localName !== tag) {
+        list = document.createElement(tag);
+        fragment.append(list);
+      }
+      const element = document.createElement('li');
+      element.textContent = plain(item[2]);
+      list.append(element);
+      paragraph = null;
+      continue;
+    } else if (line.trim()) {
+      if (!paragraph) {
+        paragraph = document.createElement('p');
+        fragment.append(paragraph);
+      } else {
+        paragraph.append(' ');
+      }
+      paragraph.append(plain(line.trim()));
+      list = null;
+      continue;
+    }
+    list = paragraph = null;
+  }
+  return fragment;
+}
+
 function showContext(context) {
   const markdown = context?.markdown || '';
   const preview = el('context-markdown');
-  preview.textContent = markdown;
+  preview.replaceChildren(renderMarkdown(markdown));
   preview.hidden = !markdown;
   el('download-context').disabled = !markdown;
   const fileLabel = { one: 'файл', few: 'файла', many: 'файлов' }[sourcePlural.select(context?.sourceCount || 0)];
@@ -491,9 +533,8 @@ function showKnowledge(data) {
   const select = el('replace-source');
   const current = select.value;
   const replaceable = sources.filter(({ deleted }) => !deleted);
-  el('replace-label').hidden = select.hidden = !replaceable.length;
-  select.replaceChildren(new Option('Новый источник', ''), ...replaceable.map(({ name, id }) =>
-    new Option('Новая версия · ' + name, id)));
+  el('replace-options').hidden = !replaceable.length;
+  select.replaceChildren(new Option('Выберите источник', ''), ...replaceable.map(({ name, id }) => new Option(name, id)));
   select.value = replaceable.some(({ id }) => id === current) ? current : '';
   if (current && !select.value) {
     el('facts-files').value = '';
@@ -539,6 +580,14 @@ el('automation').addEventListener('submit', (event) => {
 el('download-context').addEventListener('click', () => {
   const markdown = profile?.context?.markdown;
   if (markdown) downloadFile(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), 'context.md');
+});
+el('replace-options').addEventListener('toggle', () => {
+  const select = el('replace-source');
+  if (!el('replace-options').open && select.value) {
+    select.value = '';
+    el('facts-files').value = '';
+    clearUploadReport();
+  }
 });
 el('replace-source').addEventListener('change', () => {
   el('facts-files').value = '';
@@ -633,8 +682,9 @@ function makeUploadBatch(scope, files, replace, sizeLimit) {
   return {
     scope, waitedForRateLimit: false,
     items: files.map((file) => {
-      const reason = !file.size ? 'Пустой файл.' : file.size > sizeLimit
-        ? 'Размер больше ' + sizeLimit / 1_000_000 + ' МБ.' : '';
+      const limit = /\.zip$/iu.test(file.name) ? Math.min(sizeLimit, demoFileBytes) : sizeLimit;
+      const reason = !file.size ? 'Пустой файл.' : file.size > limit
+        ? 'Размер больше ' + limit / 1_000_000 + ' МБ.' : '';
       return {
         file, offset: 0, state: reason ? 'skipped' : 'queued', message: reason ? 'Пропущен. ' + reason : 'Ожидает загрузки.',
         meta: { shopId: scope.shopId, id: crypto.randomUUID(), name: file.name.trim().slice(0, 190) || 'Файл',

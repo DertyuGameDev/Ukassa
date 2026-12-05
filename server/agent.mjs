@@ -1,5 +1,5 @@
 import { formatMoney, readCatalog, reportedPrices, normalized } from './catalog.mjs';
-import { LanguageModel, evidencePresent, includesName } from './model.mjs';
+import { LanguageModel, evidencePresent, includesName, singleStudent } from './model.mjs';
 
 const statusText = {
   draft: ['Условия проверены', 'Проверьте расчёт и подтвердите создание ссылки.'],
@@ -37,11 +37,18 @@ function explicitQuantity(messages, targetId) {
   return { ambiguous: candidates.size > 1, value: candidates.size === 1 ? [...candidates][0] : null };
 }
 
-function quantitySupported(line, messages) {
+function quantitySupported(line, messages, itemCount, terms) {
   const part = line.quantityEvidence;
   if (!line.quantity || !evidencePresent(messages, part)) return false;
   const tokens = normalized(part).match(/[\p{L}\d]+/gu) || [];
   const values = tokens.map(quantityValue).filter(Boolean);
+  if (line.quantity === 1 && itemCount === 1 && /(?:курс|ученик|заняти)/iu.test(terms) && singleStudent.test(part)) {
+    const buyers = messages.filter(({ role }) => role === 'buyer');
+    return buyers.some(({ text }) => {
+      const student = text.match(singleStudent);
+      return student && normalized(text).includes(normalized(part));
+    }) && !buyers.some(({ text }) => /(?:дво[еи]|тро[еи]|дет[ией]+|сын\p{L}*\s+и\s+доч\p{L}*|двух\s+ученик)/iu.test(text));
+  }
   return values.length === 1 && values[0] === line.quantity;
 }
 
@@ -58,7 +65,7 @@ function checkLines(output, catalog, messages, targetId, purchase) {
     const entry = catalog.byId.get(found.id);
     if (!entry || ![entry.name, ...entry.aliases].some((name) => messages.some(({ text }) => includesName(text, name))) ||
         lines.some((line) => line.id === found.id)) return null;
-    const quantity = counts.value ?? (quantitySupported(found, messages) ? found.quantity : null);
+    const quantity = counts.value ?? (quantitySupported(found, messages, output.items.length, entry.terms) ? found.quantity : null);
     if (purchase && (quantity === null || (output.items.length > 1 && qtyEvidence.has(found.quantityEvidence)))) return null;
     qtyEvidence.add(found.quantityEvidence);
     lines.push({ id: entry.id, name: entry.name, quantity, unitMinor: entry.unitMinor, currency: entry.currency,
@@ -119,7 +126,7 @@ export class Agent {
     const base = names + ' на сумму ' + amount;
     let draft = '';
     if (status === 'succeeded') draft = 'Оплату получили. ' + base + '. Спасибо!';
-    else if (status === 'pending' && attempt.url && !attempt.reason) draft = 'Подготовили заказ: ' + base + '. Ссылка на оплату:\n' + attempt.url;
+    else if (status === 'pending' && attempt.url && !attempt.reason) draft = 'Вот ссылка на оплату. Сумма ' + amount + '.\n' + attempt.url;
     else if (status === 'pending') draft = 'Платёж пока ожидается. Я сообщу, когда получу подтверждение.';
     else if (status === 'canceled') draft = 'Предыдущий платёж отменён. Подскажите, прислать новую ссылку?';
     else if (status === 'draft' && snapshot.conflicts.length) {
@@ -140,12 +147,12 @@ export class Agent {
     };
   }
 
-  async analyze({ org, chat, actor, messages, targetId, orderId, separate }) {
+  async analyze({ org, chat, actor, messages, targetId, orderId, separate, summaries }) {
     const catalog = await readCatalog(org);
     const orders = this.store.byContext(org.id, chat);
     const explicit = orderId ? this.store.scopedOrder(orderId, org.id, chat) : null;
     const current = separate ? null : (explicit || (orders.length === 1 ? orders[0] : null));
-    const output = await this.model.extract({ catalog, messages, targetId, order: current });
+    const output = await this.model.extract({ catalog, messages, targetId, order: current, summaries });
     const { intent } = output;
 
     if (intent === 'handoff') return clarification('Передайте вопрос о возврате или списании администратору.', intent);

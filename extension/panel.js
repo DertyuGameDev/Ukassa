@@ -30,6 +30,7 @@
       <div class="context" id="session-context" hidden>
         <div class="business">
           <label for="org" class="sr">Бизнес</label><select class="field" id="org"></select>
+          <span class="active-business" id="active-business" hidden></span>
         </div>
         <span class="mode-badge" id="mode"></span>
       </div>
@@ -38,7 +39,7 @@
         <button type="button" class="workspace-tab" role="tab" id="tab-sources" aria-controls="sources-view" aria-selected="false" tabindex="-1">Источники<span class="tab-count" id="verification-count"></span></button>
         <button type="button" class="workspace-tab" role="tab" id="tab-payment" aria-controls="payment-view" aria-selected="false" tabindex="-1" hidden>Оплата</button>
       </div>
-      <div class="scroll">
+      <div class="scroll" tabindex="0" aria-label="Содержимое панели Watson.ai">
         <p class="error" id="error" role="alert" hidden></p>
         <div class="panel-content">
           <div id="knowledge-gate" class="knowledge-gate" hidden>
@@ -229,7 +230,7 @@
   function baseDraft() {
     const suggestion = state.suggestion;
     if (suggestion?.phase !== 'ready') return '';
-    if (suggestion.orderRequested && state.card?.payment?.url && checkoutAllowed()) return state.card.draft;
+    if (suggestion.orderId === state.card?.id && state.card?.payment?.url && checkoutAllowed()) return state.card.draft;
     return suggestion.draft || '';
   }
 
@@ -301,7 +302,7 @@
     visible('deal', !!card);
     const mayConfirm = eligible(state.knowledge) && !!card?.approval && Number(card.approval.split('.')[0]) >= Date.now() && checkoutAllowed();
     visible('confirmation', mayConfirm && state.view === 'payment');
-    visible('payment-nudge', mayConfirm && !!state.suggestion?.orderRequested);
+    visible('payment-nudge', mayConfirm && state.suggestion?.orderId === card?.id);
     if (!card) return;
     const { payment, snapshot } = card;
     write('total', rub(snapshot.amountMinor));
@@ -368,6 +369,9 @@
     replaceOptions(get('org'), orgs.map(({ id, name, shopId }) =>
       [id, shopId && session.mode === 'live' ? name + ' · ' + shopId : name]), state.org);
     get('org').disabled = selecting || orgs.length <= 1;
+    get('org').hidden = orgs.length <= 1;
+    visible('active-business', orgs.length === 1);
+    write('active-business', orgs.length === 1 ? orgs[0].name : '');
     write('mode', session?.mode === 'fixture' ? 'Демо' : 'Тест ЮKassa');
     visible('knowledge-gate', gate);
     const gateTitle = !connected ? 'Подключите магазин' : !frame ? 'Откройте диалог' : 'База магазина';
@@ -679,18 +683,26 @@
     }
     const reply = await send('reply', rows.slice(-retainedRows), summaries);
     if (run.current()) run.history.digests = digests;
-    return reply;
+    return { ...reply, orderSummaries: summaries };
   }
 
-  async function prepareOrder(run, messages) {
+  async function prepareOrder(run, messages, result) {
     const target = messages.findLast(({ role, text }) => role === 'buyer' && text);
     if (!target || !run.current()) return;
-    const included = messages.slice(Math.max(0, messages.indexOf(target) - 3), messages.indexOf(target) + 1)
-      .filter(({ text }) => !!text).map(({ id, text }) => ({ id, text: text.slice(0, 800) }));
-    const result = await api('/api/analyze', { org: run.org, chat: run.chat, messages: included, targetId: target.id,
+    const included = messages.slice(0, messages.indexOf(target) + 1).filter(({ text }) => !!text)
+      .slice(result.orderSummaries.length ? -36 : -100)
+      .map(({ id, text, role }) => ({ id, role, text: (id === target.id && result.correctedText || text).slice(0, 800) }));
+    const order = await api('/api/analyze', { org: run.org, chat: run.chat, messages: included, targetId: target.id,
+      ...(result.orderSummaries.length && { summaries: result.orderSummaries }),
       ...(state.knowledge.autoDraft && { auto: true }), ...(state.selection && { orderId: state.selection }) });
-    if (!run.current() || !result.card) return;
-    const card = result.card;
+    if (!run.current()) return;
+    if (!order.card) {
+      Object.assign(state.suggestion, { recommendation: order.reason || 'Проверьте, для какого заказа нужна ссылка.',
+        draft: order.draft || '' });
+      return;
+    }
+    const card = order.card;
+    state.suggestion.orderId = card.id;
     if (!state.orders.some(({ id }) => id === card.id)) state.orders.push({ id: card.id, number: card.number,
       title: card.snapshot.items.map(({ name }) => name).join(', '), status: card.status });
     state.selection = card.id;
@@ -856,10 +868,10 @@
         if (!run.current() || superseded()) return;
         const result = await conversation(run, contextMessages, complete);
         if (!run.current() || superseded() || !result) return;
-        Object.assign(record, result, { phase: 'ready' });
+        Object.assign(record, result, { phase: 'ready', ...(result.correctedText && { question: questionPreview(result.correctedText) }) });
         Object.assign(history, { cursor: buyer.id, failed: null, retry: null, suggestion: record });
         render();
-        if (result.orderRequested) await prepareOrder(run, contextMessages);
+        if (result.orderRequested) await prepareOrder(run, contextMessages, result);
         if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
           state.message = adapter.insert(frame, draftText()) || 'Ответ готов в поле ввода.';
         }

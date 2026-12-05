@@ -48,7 +48,8 @@
       </div>
       <div id="shop-choice" hidden>
         <label for="org">Подключённый бизнес</label>
-        <select class="field" id="org"></select>
+        <div class="select-control" id="business-select"><select class="field" id="org"></select></div>
+        <p class="business-name" id="business-name" hidden></p>
       </div>
     </div>
     <section class="knowledge-settings" id="knowledge-settings" aria-labelledby="knowledge-title" hidden>
@@ -75,8 +76,10 @@
                   <button type="submit" class="action primary" id="upload-button" disabled>Загрузить файлы</button>
                 </div>
               </div>
-              <label for="replace-source" id="replace-label" hidden>Версия источника</label>
-              <select id="replace-source" class="field" hidden></select>
+              <details class="replace-options" id="replace-options" hidden>
+                <summary>Заменить существующий источник</summary>
+                <div class="select-control"><select id="replace-source" class="field" aria-label="Источник для замены"></select></div>
+              </details>
               <section id="upload-report" aria-label="Результаты загрузки" hidden>
                 <p class="muted" id="upload-summary" role="status" aria-live="polite"></p>
                 <ul class="facts" id="upload-results"></ul>
@@ -89,7 +92,7 @@
               <div><h3>context.md</h3><p class="muted" id="context-status"></p></div>
               <button type="button" class="action" id="download-context" disabled>Скачать .md</button>
             </div>
-            <pre id="context-markdown" aria-label="Текст контекста" tabindex="0" hidden></pre>
+            <article id="context-markdown" aria-label="Текст контекста" tabindex="0" hidden></article>
           </div>
           <details class="automation-settings" id="automation-details" hidden>
             <summary>Автоматизация</summary>

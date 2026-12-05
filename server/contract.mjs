@@ -18,7 +18,9 @@ export const routes = {
   '/api/analyze': z.strictObject({
     ...context, orderId: uuid.optional(), separate: z.boolean().optional(),
     knowledgeRequired: z.boolean().optional(),
-    auto: z.boolean().optional(), messages: z.array(z.strictObject({ id: messageId, text: z.string().trim().min(1).max(800) })).min(1).max(4),
+    auto: z.boolean().optional(), messages: z.array(z.strictObject({ id: messageId, text: z.string().trim().min(1).max(800),
+      role: z.enum(['buyer', 'staff']).optional() })).min(1).max(100),
+    summaries: z.array(z.string().trim().min(1).max(1000)).max(8).optional(),
     targetId: messageId
   }),
   '/api/confirm': z.strictObject({
@@ -169,7 +171,7 @@ export function openApiDocument(origin) {
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
         Conversation: { oneOf: [object({ summary: { ...string, minLength: 1, maxLength: 1000 } }),
           object({ summary: string, recommendation: string, draft: string, orderRequested: bool },
-            { callOpening: string, evidence: array(object({ source: string, quote: string })),
+            { callOpening: string, correctedText: string, evidence: array(object({ source: string, quote: string })),
               checks: array(object({ label: string, status: choices('confirmed', 'missing') }, { source: string, quote: string })) })] },
         TelegramHistory: z.toJSONSchema(telegramHistoryResult, { target: 'draft-2020-12' }),
         Outreach: object({ draft: string, callOpening: string, sources: { ...array(string), maxItems: 3 } },

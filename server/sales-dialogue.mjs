@@ -9,10 +9,23 @@ const coldOffer = /холодн[\p{L}]*\s+(?:предложени[\p{L}]*|соо
 const coldIntent = /(?<!\p{L})(?:тест[\p{L}]*|проверь(?:те)?|покажи(?:те)?|сделай(?:те)?|напиши(?:те)?|пришли(?:те)?|скинь(?:те)?|подготовь(?:те)?|отправь(?:те)?|попробуй(?:те)?)(?!\p{L})/iu;
 const order = /(?<!\p{L})(?:беру|бер[её]м|куплю|хочу купить|готов[аы]?\s+(?:оплатить|оформить|купить)|давайте оформим|оформляем|оформите(?:\s+мне)?\s+заказ|оформляйте|выставьте сч[её]т|(?:пришлите|продублируйте|повторите)\s+ссылку(?:\s+(?:на|для)\s+оплат[уы]|(?=[\s,.!?]*$))|проверьте (?:оплату|плат[её]ж)|прошла ли оплата)(?!\p{L})/iu;
 const conditional = /(?<!\p{L})(?:если|при условии|при наличии|в случае|только при)(?!\p{L})/iu;
-const notOrdering = /(?<!\p{L})не\s+(?:готов[аы]?|хочу|буду|смогу)\s+(?:покупать|купить|оформлять|оформить|оплачивать|оплатить)(?!\p{L})/iu;
+const notOrdering = /(?<!\p{L})не\s+(?:(?:готов[аы]?|хочу|буду|смогу)\s+(?:покупать|купить|оформлять|оформить|оплачивать|оплатить)|давай(?:те)?\s+оплат(?:у|им|ить))(?!\p{L})/iu;
 const repeatedLink = /^\s*(?:(?:а|и)\s+)?(?:скиньте|пришлите|отправьте|дайте|продублируйте|повторите)\s+(?:ещ[её]\s+раз\s+)?ссылку(?:\s+ещ[её]\s+раз)?(?:[,\s]+пожалуйста)?[\s.!?…]*$/iu;
 const priorPaymentLink = /ссылк\p{L}*\s+(?:на|для)\s+оплат\p{L}*|оплат(?:ите|ить)\s+по\s+ссылке|https:\/\/(?:yookassa\.ru|yoomoney\.ru)\/checkout\b/iu;
 const emptyReply = /^(?:\[(?:Фото|Видео|Видеосообщение|Стикер|Голосовое сообщение|Аудио|Файл|Вложение)\]|(?:ок(?:ей)?|okay|ok|понятно|ясно|спасибо)[\s\p{P}\p{S}\p{M}\u200d]*)$/iu;
+export const asksToPay = /(?<![\p{L}\p{N}])давай(?:те)?\s+оплат(?:у|им|ить)(?![\p{L}\p{N}])/iu;
+
+export function buyerRequest(messages, index) {
+  const text = messages[index]?.text.trim() || '';
+  const replacement = text.match(/^\*?([а-яё]{3,30})\*?$/iu)?.[1];
+  const previous = messages[index - 1];
+  if (!replacement || !text.includes('*') || previous?.role !== 'buyer') return text;
+  const original = previous.text.match(/\p{L}+(?=[\s.!?…]*$)/u);
+  if (!original?.index) return text;
+  const letters = (word) => [...word.toLowerCase()].sort().join('');
+  if (letters(original[0]) !== letters(replacement)) return text;
+  return previous.text.slice(0, original.index) + replacement + previous.text.slice(original.index + original[0].length);
+}
 
 const questions = {
   product: { label: 'Что за продукт', pattern: /(?<!\p{L})(?:что\s+(?:(?:это\s+)?за|такое)\s+(?:так(?:ая|ой|ое)\s+)?(?:страхов\p{L}*|полис\p{L}*|курс\p{L}*|услуг\p{L}*|тариф\p{L}*|программ\p{L}*)|кака[яю]\s+(?:именно\s+)?страховк[ау]|какой\s+(?:именно\s+)?полис)(?!\p{L})/giu },
@@ -176,7 +189,7 @@ function requestedFields(buyer, scope) {
 export function salesDialogue({ messages = [], summaries = [] }) {
   const substantive = ({ text }) => /[\p{L}\p{N}]/u.test(text) && !emptyReply.test(text.trim());
   const index = messages.findLastIndex((message) => message.role === 'buyer' && substantive(message));
-  const buyer = index < 0 ? '' : messages[index].text.trim();
+  const buyer = buyerRequest(messages, index);
   const earlier = messages.slice(0, index).reverse().map(({ text }) => text).concat([...summaries].reverse());
   const last = messages.findLast(substantive);
   const priorStaff = messages.slice(0, index).findLast(({ role }) => role === 'staff')?.text ||
@@ -187,9 +200,11 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   if (buyer && (stopContact.test(buyer) || decline.test(buyer) || refusedOffer)) stage = 'closed';
   else if (last?.role === 'staff' || (!buyer && (summaries.length || messages.length))) stage = 'waiting';
   else if (!buyer || startCommand.test(buyer) || (coldOffer.test(buyer) && coldIntent.test(buyer))) stage = 'cold';
-  else if (paymentFollowup || buyer.split(/[.!?;\n]+/u).some((part) => order.test(part) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
+  else if (paymentFollowup || buyer.split(/[.!?;\n]+/u).some((part) =>
+    (order.test(part) || asksToPay.test(part)) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
   else stage = 'warm';
   const scope = scopeOf(buyer, earlier);
+  scope.previousBuyer = messages.slice(0, index).findLast((message) => message.role === 'buyer' && substantive(message))?.text || '';
   const result = { stage, buyer, fields: ['warm', 'hot'].includes(stage) ? requestedFields(buyer, scope) : [], paymentFollowup };
   stageContext.set(result, scope);
   return result;
@@ -346,6 +361,43 @@ function weekendFacts(dialogue, candidates) {
   return first && first.score !== second?.score ? first.facts : [];
 }
 
+const courseStart = /когда\s+(?:(?:у\s+вас\s+)?старт|начина\p{L}*|начн[её]т\p{L}*|перв(?:ый\s+урок|ое\s+занятие))/iu;
+const courseTeacher = /кто\s+(?:вед[её]т|препода[её]т|будет\s+вести)|како[йя]\s+преподаватель/iu;
+const courseLessons = /сколько\s+(?:всего\s+)?(?:занятий|уроков)/iu;
+
+function courseFollowupFacts(dialogue, candidates) {
+  const { buyer, fields } = dialogue;
+  const previous = stageContext.get(dialogue)?.previousBuyer;
+  const starts = courseStart.test(buyer);
+  const teacher = courseTeacher.test(buyer);
+  const lessons = courseLessons.test(buyer);
+  const cost = fields.some(({ id }) => id === 'price');
+  if (!previous || !weekend.test(previous) || weekend.test(buyer) || liveAvailability.test(buyer) ||
+      !(starts || teacher || lessons || cost) || fields.some(({ id }) => id !== 'price')) return;
+  const schedule = weekendFacts({ buyer: previous }, candidates);
+  const group = schedule?.find(({ text }) => studyGroup.test(text));
+  if (!group) return;
+  const subject = terms(group.context || '');
+  const explicit = scopeOf(buyer, []).target;
+  if (!subject.size || (explicit.size && common(explicit, subject) !== explicit.size)) return;
+
+  const section = candidates.filter(({ sourceIndex, context }) => sourceIndex === group.sourceIndex && context === group.context);
+  const facts = [];
+  if (starts) facts.push(group);
+  for (const [needed, pattern, field] of [
+    [teacher, /^(?:[Пп]реподаватель|[Вв]ед[её]т)\s+(?:[—–:-]\s*)?\p{Lu}\p{Ll}/u],
+    [lessons, /(?:в\s+курсе|курс\s+включа\p{L}*)\s+\d+\s+(?:заняти\p{L}*|урок\p{L}*)/iu],
+    [cost, /^(?:полный|весь)\s+(?:групповой\s+)?(?:курс|цикл)(?!\p{L}).*(?:стоит|стоимость)/iu, 'price']
+  ]) {
+    if (!needed) continue;
+    const matches = [...new Map(section.filter(({ text }) => pattern.test(text) && (!field || supportsField(field, text)))
+      .map((fact) => [fact.quote, fact])).values()];
+    if (matches.length !== 1) return;
+    facts.push(field ? { ...matches[0], field } : matches[0]);
+  }
+  return facts;
+}
+
 const recording = /(?<!\p{L})(?:запис(?:ь|и|ей|ью|ям|ями|ях)|видеозапис\p{L}*)(?!\p{L})/iu;
 const learningMaterials = /(?<!\p{L})(?:материал\p{L}*|методич\p{L}*)(?!\p{L})/iu;
 const courseCompletion = /после\s+(?:(?:окончани\p{L}*|завершени\p{L}*)\s+)?(?:группов\p{L}*\s+)?курс\p{L}*/iu;
@@ -410,6 +462,8 @@ function generalFacts(dialogue, candidates) {
 
 export function selectSalesFacts(dialogue, candidates) {
   if (!['warm', 'hot'].includes(dialogue.stage)) return [];
+  const followup = courseFollowupFacts(dialogue, candidates);
+  if (followup?.length) return followup;
   const access = accessPeriodFacts(dialogue, candidates);
   if (!dialogue.fields.length) return access ?? weekendFacts(dialogue, candidates) ?? generalFacts(dialogue, candidates);
   return dialogue.fields.flatMap(({ id, risk }) => {

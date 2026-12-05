@@ -7,7 +7,8 @@ import { salesEvidence } from './sales-evidence.mjs';
 import { AppError } from './errors.mjs';
 import { xlsxDocumentSource, xlsxSource } from './xlsx-source.mjs';
 import { decodeText, documentByteLimit, documentKind, portableDocumentText } from './document-text.mjs';
-import { buildKnowledgeContext, knowledgeRevision } from './knowledge-context.mjs';
+import { buildKnowledgeContext, formatKnowledgeText, knowledgeRevision } from './knowledge-context.mjs';
+import { zipFiles, zipUploadLimit } from './document-package.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
@@ -23,6 +24,7 @@ const chunkOffset = z.number().int().min(0).max(KB_MAX_FILE);
 const inlineDemoFileBytes = 128 * 1024;
 const inlineDemoVersions = 6;
 const emptyIndex = { text: '', truncated: false };
+const zipName = /\.zip$/iu;
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -349,7 +351,7 @@ export class Knowledge {
   }
 
   async indexFile(shopId, { id, name, mime, size }, finalChunk) {
-    const format = documentKind(name, mime);
+    const format = zipName.test(name) ? 'zip' : documentKind(name, mime);
     const limit = this.settings.demoProfile ? 12_000 : 24_000;
     if (!format) return emptyIndex;
     const read = (offset) => finalChunk?.offset === offset ? finalChunk.bytes : this.readChunk(shopId, id, offset);
@@ -363,6 +365,36 @@ export class Knowledge {
     const chunks = await Promise.all(offsets.map(read));
     const bytes = Buffer.concat(chunks);
     if (bytes.length !== size) throw new AppError(503, 'file_storage', 'Размер сохранённого файла изменился. Повторите запрос.');
+    if (format === 'zip') return this.indexArchive(bytes, limit);
+    return this.indexDocument(format, bytes, limit);
+  }
+
+  async indexArchive(bytes, limit) {
+    const archive = zipFiles(bytes);
+    if (!archive) return emptyIndex;
+    const files = archive.names.map((name) => ({ name, format: documentKind(name, '') })).filter(({ format }) => format);
+    const selected = files.slice(0, 32);
+    if (!selected.length) return emptyIndex;
+    const allowance = Math.floor(limit / selected.length);
+    let truncated = files.length > selected.length;
+    const sections = [];
+    for (const { name, format } of selected) {
+      const title = '### ' + name.slice(0, 190).replace(/[\\`*_{}\[\]<>#!|]/gu, '\\$&') + '\n\n';
+      const data = archive.read(name);
+      if (!data) {
+        truncated = true;
+        continue;
+      }
+      const budget = allowance - title.length - 2;
+      const indexed = format === 'text' ? decodeText(data, budget, false) : await this.indexDocument(format, data, budget);
+      const body = formatKnowledgeText(indexed.text, 4);
+      if (body) sections.push(title + body.slice(0, budget).replace(/[\uD800-\uDBFF]$/u, '').trimEnd());
+      truncated ||= indexed.truncated || !body || body.length > budget;
+    }
+    return { text: sections.join('\n\n'), truncated };
+  }
+
+  async indexDocument(format, bytes, limit) {
     if (format === 'xlsx') return xlsxDocumentSource(bytes, limit);
     const portable = await portableDocumentText(format, bytes, limit);
     if (portable.text || !['doc', 'rtf'].includes(format)) return portable;
@@ -381,6 +413,9 @@ export class Knowledge {
       throw new AppError(403, 'shop_scope', 'Загрузка предназначена для другого магазина. Выберите его в настройках.');
     }
     this.requireShop(org);
+    if (zipName.test(input.name) && input.size > zipUploadLimit) {
+      throw new AppError(413, 'file_size', 'ZIP-архив должен быть не больше 8 МБ.');
+    }
     const { id, size, offset, data } = input;
     const bytes = Buffer.from(data, 'base64');
     if (data.length % 4 || data !== bytes.toString('base64') || offset % KB_CHUNK_BYTES ||

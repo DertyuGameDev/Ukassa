@@ -1,4 +1,4 @@
-importScripts('runtime-config.js');
+﻿if (typeof importScripts === "function") importScripts('runtime-config.js');
 
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
@@ -9,8 +9,10 @@ const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'borde
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
 let celebrationQueue = Promise.resolve();
 let accountQueue = Promise.resolve();
+const safariExtension = chrome.runtime.getURL('').startsWith('safari-web-extension:');
 const trustedStorage = Promise.all([chrome.storage.local, chrome.storage.session].map((area) =>
-  area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })));
+  safariExtension && typeof area?.setAccessLevel !== 'function' ? undefined
+    : area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })));
 const offline = () => ({ code: 'offline', message: OT_CONFIG.remote
   ? 'Нет связи с HTTPS-стендом. Проверьте его доступность и повторите.'
   : 'Нет связи с приложением. Проверьте локальный сервер и повторите.' });

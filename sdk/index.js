@@ -64,6 +64,10 @@ export class OtmetkaClient {
   openapi(options) { return this.#request('/openapi.json', options); }
   session(options) { return this.#request('/api/v1/session', options); }
   context(body, options) { return this.#post('/api/v1/context', body, options); }
+  conversation(body, options) { return this.#post('/api/v1/conversation', body, options); }
+  knowledge(body, options) { return this.#post('/api/v1/knowledge', body, options); }
+  registerKnowledge(body, options) { return this.#post('/api/v1/knowledge/register', body, options); }
+  uploadKnowledgeChunk(body, options) { return this.#post('/api/v1/knowledge/file', body, options); }
   analyze(body, options) { return this.#post('/api/v1/analyze', body, options, true); }
   confirm(body, options) { return this.#post('/api/v1/confirm', body, options, true); }
   check(body, options) { return this.#post('/api/v1/check', body, options); }

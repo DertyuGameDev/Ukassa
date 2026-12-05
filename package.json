@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env.local server/main.mjs",
+    "start:school-demo": "node tools/school-demo.mjs",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",
     "test:model": "node --env-file-if-exists=.env.local tools/model-check.mjs",

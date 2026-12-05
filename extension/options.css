@@ -83,6 +83,28 @@ body.ot-root[data-scheme=dark] {
 .ot-root #identity { font-size: 14px; }
 .ot-root #shop-choice { min-inline-size: min(230px, 100%); }
 .ot-root #shop-choice label { color: var(--settings-muted); font-size: 12px; }
+.ot-root .business-name { margin-block-start: 5px; font-size: 15px; font-weight: 650; }
+.ot-root .select-control { position: relative; margin-block-start: 5px; }
+.ot-root .select-control select {
+  appearance: none;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 12px 36px;
+  background: var(--settings-fill);
+  cursor: pointer;
+}
+.ot-root .select-control::after {
+  position: absolute;
+  inset: calc(50% - 5px) 15px auto auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border: solid var(--settings-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+  content: '';
+}
+.ot-root .select-control select:hover { border-color: var(--settings-blue); }
 .ot-root #setup { justify-items: start; }
 .ot-root .settings-layout pre { max-inline-size: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ot-root #result { inline-size: 100%; max-block-size: 260px; overflow: auto; padding: 12px; border-radius: 10px; background: var(--settings-card); }
@@ -122,7 +144,23 @@ body.ot-root[data-scheme=dark] {
   background: var(--settings-fill);
 }
 .ot-root .file-drop[data-dragging] { border-color: var(--settings-blue); background: var(--settings-wash); }
-.ot-root .file-drop p, .ot-root #replace-label { font-size: 13px; }
+.ot-root .file-drop p { font-size: 13px; }
+.ot-root .replace-options summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  padding-inline: 10px;
+  border-radius: 10px;
+  color: var(--settings-blue);
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+}
+.ot-root .replace-options summary:hover { background: var(--settings-fill); }
+.ot-root .replace-options summary::-webkit-details-marker { display: none; }
+.ot-root .replace-options summary::before { content: '›'; font-size: 19px; }
+.ot-root .replace-options[open] summary::before { transform: rotate(90deg); }
 .ot-root .upload-selection { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-start: 4px; min-inline-size: 0; }
 .ot-root .file-picker { cursor: pointer; }
 .ot-root #facts-files:focus-visible + .file-picker { outline: 2px solid var(--settings-blue); outline-offset: 2px; }
@@ -162,7 +200,14 @@ body.ot-root[data-scheme=dark] {
 .ot-root .source-actions .action { min-block-size: 34px; font-size: 12px; }
 .ot-root .context-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px 15px; flex-wrap: wrap; }
 .ot-root #context-status { max-inline-size: 42ch; margin-block-start: 3px; font-size: 13px; }
-.ot-root #context-markdown { max-block-size: min(410px, 52dvh); padding: 12px 14px; overflow: auto; border-radius: 12px; background: var(--settings-fill); font: 13px/1.6 ui-monospace, monospace; }
+.ot-root #context-markdown { max-block-size: min(460px, 56dvh); padding: 16px 18px; overflow: auto; scrollbar-width: thin; border-radius: 12px; background: var(--settings-fill); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.ot-root #context-markdown :is(h2,h3,h4,h5,h6) { margin: 1.15em 0 .4em; line-height: 1.3; font-weight: 680; }
+.ot-root #context-markdown h2 { font-size: 20px; }
+.ot-root #context-markdown h3 { font-size: 17px; }
+.ot-root #context-markdown :is(h4,h5,h6) { font-size: 14px; }
+.ot-root #context-markdown > :first-child { margin-block-start: 0; }
+.ot-root #context-markdown p { margin-block: .7em; }
+.ot-root #context-markdown :is(ul,ol) { padding-inline-start: 20px; }
 .ot-root .automation-settings { margin-block-start: 18px; padding-block-start: 12px; border-block-start: 1px solid var(--settings-line); }
 .ot-root .automation-settings summary { color: var(--settings-muted); font-weight: 600; }
 .ot-root .automation-settings form { justify-items: start; margin-block-start: 8px; }
