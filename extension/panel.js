@@ -444,13 +444,15 @@
     showCard(card);
   }
 
-  async function telegramHistory(run, peer, progress) {
+  async function telegramHistory(run, peer, progress, signal) {
     const pages = [];
     const seen = new Set();
     let beforeId;
     do {
+      signal.throwIfAborted();
       if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
       const page = await api('/api/telegram/history', { org: run.org, chat: run.chat, peer, ...(beforeId && { beforeId }) });
+      signal.throwIfAborted();
       const pageMessages = [];
       for (const message of page.messages) {
         const id = String(message.id);
@@ -471,11 +473,22 @@
 
   async function collectChatHistory(run, frame, peer, onProgress) {
     if (peer) {
+      const waiting = new AbortController();
+      const signal = AbortSignal.any([run.controller.signal, waiting.signal]);
+      const newestBeforeRead = adapter.historyMarker(frame, { atNewest: true });
+      const interruption = new Promise((resolve) => {
+        adapter.watchHistoryInterruption(signal, (interrupted) => {
+          resolve({ messages: [], complete: false, interrupted, newestBeforeRead });
+          waiting.abort();
+        });
+      });
       try {
-        return await telegramHistory(run, peer, onProgress);
+        return await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
       } catch (error) {
         if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
         onProgress({ count: 0 });
+      } finally {
+        waiting.abort();
       }
     }
     const newestBeforeRead = adapter.historyMarker(frame, { atNewest: true });

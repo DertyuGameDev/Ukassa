@@ -301,9 +301,25 @@
     if (canRestore()) list.scrollTo({ top: position.top, behavior: 'instant' });
   }
 
+  function historyForeground() {
+    return document.visibilityState === 'visible' && document.hasFocus();
+  }
+
+  function watchHistoryInterruption(signal, onInterrupt) {
+    const userEvents = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
+    const stop = (event) => {
+      if (!event.isTrusted || (event.type === 'blur' && event.target !== window) ||
+          (event.type === 'visibilitychange' && historyForeground())) return;
+      onInterrupt(userEvents.includes(event.type) ? 'user' : 'context');
+    };
+    const events = { capture: true, passive: true, signal };
+    for (const type of [...userEvents, 'blur', 'hashchange']) window.addEventListener(type, stop, events);
+    document.addEventListener('visibilitychange', stop, events);
+  }
+
   async function collectHistory(context, { signal, onProgress } = {}) {
     if (!activeContext(context) || context.list.matches(nonReadable) || signal?.aborted ||
-        document.visibilityState !== 'visible' || !document.hasFocus() || scans.has(context.list)) {
+        !historyForeground() || scans.has(context.list)) {
       return { messages: [], complete: false };
     }
     const { list } = context;
@@ -314,20 +330,13 @@
     const initialRows = historyRows(context);
     const position = historyPosition(list, initialRows);
     const sameList = () => activeContext(context) && current()?.list === list;
-    const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
-    const canRestore = () => !controller.signal.aborted && foreground() && sameList() && !list.matches(nonReadable);
+    const canRestore = () => !controller.signal.aborted && historyForeground() && sameList() && !list.matches(nonReadable);
     const canScan = () => !scanSignal.aborted && canRestore();
     let interrupted;
-    const userEvents = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
-    const stop = (event) => {
-      if (!event.isTrusted || (event.type === 'blur' && event.target !== window) ||
-          (event.type === 'visibilitychange' && foreground())) return;
-      interrupted = userEvents.includes(event.type) ? 'user' : 'context';
+    watchHistoryInterruption(controller.signal, (reason) => {
+      interrupted = reason;
       controller.abort();
-    };
-    const events = { capture: true, passive: true, signal: controller.signal };
-    for (const type of [...userEvents, 'blur', 'hashchange']) window.addEventListener(type, stop, events);
-    document.addEventListener('visibilitychange', stop, events);
+    });
     scans.add(list);
     const deadline = performance.now() + historyScanMs;
     let reported = -1;
@@ -374,7 +383,7 @@
     const ordered = [...messages.values()];
     if (ordered.every(({ id }) => /^\d+$/u.test(id))) ordered.sort((first, second) =>
       BigInt(first.id) < BigInt(second.id) ? -1 : BigInt(first.id) > BigInt(second.id) ? 1 : 0);
-    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && foreground() && sameList(),
+    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && historyForeground() && sameList(),
       ...(interrupted && { interrupted }) };
   }
 
@@ -490,6 +499,6 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, collectHistory, historyMarker, hasChatHistory, isEmptyDirect,
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, collectHistory, watchHistoryInterruption, historyMarker, hasChatHistory, isEmptyDirect,
     preview, attachment, latestIncoming, insert, theme, chatHash };
 })();
