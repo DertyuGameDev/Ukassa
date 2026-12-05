@@ -65,6 +65,22 @@ console.log(reply.draft, reply.evidence);
 
 Для длинной истории `phase: 'digest'` возвращает `summary`. Передайте сводки ранних блоков в `summaries` следующего запроса. Для неполной истории установите `complete: false`.
 
+## Right Like Me
+
+Передайте один текст или несколько сообщений автора. Интегратор возвращает профиль стиля в JSON. Сохраните его в своём приложении, чтобы применять к новым текстам. Для двух вызовов достаточно ключа с доступом на анализ в выбранной организации.
+
+```js
+const org = 'kurs';
+const samples = ['Привет! Ты уже выбрал время?', 'Если удобно, напиши сегодня. Дальше всё просто.'];
+const { writingStyle } = await client.createWritingStyle({ org, samples });
+const { text } = await client.rewriteInStyle({
+  org, writingStyle, text: 'Вы можете забрать заказ после 15:00.',
+});
+console.log(text);
+```
+
+Администратор может сохранить профиль для будущих черновиков магазина через `updateWritingStyle({ org, action: 'generate', samples })`. Чтобы вернуться к стандартному стилю, вызовите `updateWritingStyle({ org, action: 'reset' })`. Текущее значение находится в `knowledge({ org }).writingStyle`.
+
 Ключ администратора даёт доступ к `knowledge({ org })`, `registerKnowledge({ org, shopId })` и `uploadKnowledgeChunk()`. Загружайте части файла по 640 000 байт до кодирования в Base64 с одним UUID, исходным размером `size` и соответствующим `offset`. Сохраняйте ответ `received` для продолжения, а `complete: true` означает, что весь файл получен. Собранный Markdown доступен в `knowledge({ org }).context` после обработки читаемого источника.
 
 ## Повторы и ошибки

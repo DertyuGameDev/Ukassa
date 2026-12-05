@@ -65,7 +65,10 @@ export class OtmetkaClient {
   session(options) { return this.#request('/api/v1/session', options); }
   context(body, options) { return this.#post('/api/v1/context', body, options); }
   conversation(body, options) { return this.#post('/api/v1/conversation', body, options); }
+  createWritingStyle(body, options) { return this.#post('/api/v1/style/profile', body, options); }
+  rewriteInStyle(body, options) { return this.#post('/api/v1/style/rewrite', body, options); }
   knowledge(body, options) { return this.#post('/api/v1/knowledge', body, options); }
+  updateWritingStyle(body, options) { return this.#post('/api/v1/knowledge/style', body, options); }
   registerKnowledge(body, options) { return this.#post('/api/v1/knowledge/register', body, options); }
   uploadKnowledgeChunk(body, options) { return this.#post('/api/v1/knowledge/file', body, options); }
   analyze(body, options) { return this.#post('/api/v1/analyze', body, options, true); }

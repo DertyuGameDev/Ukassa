@@ -86,9 +86,18 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
       <p>Без ключа возвращается <code>401</code>. При пустой базе или отключении всех источников возвращается <code>409 knowledge_missing</code>. Если в активных источниках нет подтверждения, статус <code>missing</code> обозначает, что нужно уточнить. Черновик по такому вопросу может быть пустым. При явном отказе клиента <code>draft</code> и <code>callOpening</code> пустые. Для технической проверки можно использовать изолированный демо-профиль.</p>
     </section>
     <section aria-labelledby="outreach"><h2 id="outreach">Первое сообщение</h2>
-      <p>В пустом личном диалоге Telegram Watson.ai предлагает начать разговор. Ему нужен хотя бы один включённый читаемый источник выбранного магазина. В черновике он кратко представляет компанию, выбирает подтверждённые преимущества и задаёт один вопрос. Сценарий звонка начинается с причины обращения и просьбы уделить немного времени.</p>
-      <p>Передайте <code>org</code> и <code>chat</code> в <code>POST /api/v1/outreach</code>. Ответ содержит <code>draft</code>, <code>callOpening</code> и <code>sources</code> с названиями файлов. Добавьте <code>includeEvidence: true</code>, чтобы также получить дословные цитаты. Без читаемой базы вернётся <code>409 knowledge_missing</code>. Менеджер решает, когда вставить текст в Telegram.</p>
+      <p>Для нового диалога в CRM, мессенджере или другом клиенте Watson.ai предлагает начать разговор. Ему нужен хотя бы один включённый читаемый источник выбранного магазина. В черновике он кратко представляет компанию, выбирает подтверждённые преимущества и задаёт один вопрос. Сценарий звонка начинается с причины обращения и просьбы уделить немного времени.</p>
+      <p>Передайте <code>org</code> и <code>chat</code> в <code>POST /api/v1/outreach</code>. Ответ содержит <code>draft</code>, <code>callOpening</code> и <code>sources</code> с названиями файлов. Добавьте <code>includeEvidence: true</code>, чтобы также получить дословные цитаты. Без читаемой базы вернётся <code>409 knowledge_missing</code>. Приложение может показать черновик менеджеру перед отправкой.</p>
       <p>Интегратор выбирает инструкции для знакомства, разбора возражения или оформления по текущей переписке. <a href="https://github.com/anthropics/knowledge-work-plugins/tree/93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6/sales/skills">Навыки продаж</a></p>
+    </section>
+    <section aria-labelledby="writing-style"><h2 id="writing-style">Right Like Me</h2>
+      <ol>
+        <li>Вызовите <code>POST /api/v1/style/profile</code> с <code>org</code> и <code>samples</code>. Примеры можно передать одной строкой или массивом сообщений. В ответе <code>writingStyle</code> содержит признаки речи автора.</li>
+        <li>Вызовите <code>POST /api/v1/style/rewrite</code> с <code>org</code>, исходным <code>text</code> и полученным <code>writingStyle</code>. В ответе <code>text</code> содержит черновик в выбранной манере.</li>
+      </ol>
+      <p>Оба вызова принимают обычный ключ API с правом анализа или ключ из демо-входа. Достаточно текста и доступа к указанной организации. Примеры и черновик обрабатываются в рамках запроса.</p>
+      <p>Для самостоятельной проверки вызовите <code>POST /api/v1/demo/login</code> с пустым JSON-объектом. Передайте полученный <code>token</code> как Bearer в <code>GET /api/v1/session</code> и возьмите <code>org</code> из поля <code>organizations[].id</code>.</p>
+      <p>Для магазина администратор вызывает <code>POST /api/v1/knowledge/style</code> с <code>org</code>, <code>action: "generate"</code> и <code>samples</code>. Интегратор сохраняет профиль для черновиков по этому магазину. Действие <code>"reset"</code> возвращает стандартный стиль. В Telegram эта настройка находится в разделе Watson.ai.</p>
     </section>
     <section aria-labelledby="errors"><h2 id="errors">Повторы и ошибки</h2>
       <p>Отправляйте один и тот же <code>Idempotency-Key</code> при повторе <code>analyze</code> или <code>confirm</code>. При <code>409</code> проверьте поле <code>code</code>: уточните актуальную версию заказа или дождитесь первого запроса. При <code>429</code> учитывайте <code>Retry-After</code>.</p>

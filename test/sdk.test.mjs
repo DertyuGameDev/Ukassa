@@ -20,6 +20,7 @@ test('SDK completes a fixture checkout and exposes structured HTTP errors', asyn
     const schema = await publicClient.openapi();
     assert.equal(schema.openapi, '3.1.1');
     assert(schema.paths['/api/v1/orders/{orderId}'].get);
+    assert(schema.paths['/api/v1/style/profile'].post);
     await assert.rejects(publicClient.session(), (error) =>
       error instanceof OtmetkaApiError && error.status === 401 && error.code === 'access_key');
     assert.deepEqual((await client.session()).organizations[0].permissions, ['read', 'analyze', 'confirm']);
@@ -27,6 +28,12 @@ test('SDK completes a fixture checkout and exposes structured HTTP errors', asyn
     const admin = new OtmetkaClient({ baseUrl, apiKey: fixtureKeys.lead });
     const org = 'kurs';
     const shopId = 'fixture-kurs';
+    const samples = ['Привет! Ты выбрал время?', 'Если удобно, напиши. Я пришлю тебе расписание.'];
+    const { writingStyle } = await client.createWritingStyle({ org, samples });
+    assert.equal(writingStyle.address, 'informal');
+    assert.deepEqual(await client.rewriteInStyle({ org, writingStyle, text: 'Здравствуйте! Заказ будет готов в 15:00.' }), {
+      text: 'Привет! Заказ будет готов в 15:00.'
+    });
     await assert.rejects(client.knowledge({ org }), (error) => error.status === 403 && error.code === 'admin_only');
     assert.equal((await admin.registerKnowledge({ org, shopId })).registered, true);
     const quote = 'Пробное занятие «Акварель» длится 47 минут.';

@@ -54,6 +54,7 @@ export interface ChatContext {
 
 export interface ContextInput extends ChatContext {
   orderId?: string;
+  refreshKnowledge?: boolean;
 }
 
 export interface Message {
@@ -88,6 +89,28 @@ export interface ConversationReply extends ConversationDigest {
 
 export interface KnowledgeInput { org: string }
 
+export interface WritingStyleProfile {
+  tone: 'neutral' | 'warm' | 'formal' | 'direct';
+  address: 'neutral' | 'formal' | 'informal';
+  length: 'short' | 'medium' | 'detailed';
+  rhythm: 'short-sentences' | 'mixed' | 'extended';
+  format: 'plain' | 'paragraphs' | 'bullets';
+  emoji: 'none' | 'light';
+  phrases: readonly ('Понял' | 'Хорошо' | 'Давайте уточним' | 'Если удобно' | 'Подскажите')[];
+}
+
+export interface WritingStyleInput extends KnowledgeInput {
+  samples: string | readonly string[];
+}
+
+export interface StyleRewriteInput extends KnowledgeInput {
+  text: string;
+  writingStyle: WritingStyleProfile;
+}
+
+export type UpdateWritingStyleInput = (WritingStyleInput & { action: 'generate' })
+  | (KnowledgeInput & { action: 'reset' });
+
 export interface RegisterKnowledgeInput extends KnowledgeInput { shopId: string }
 
 export interface UploadKnowledgeChunk extends KnowledgeInput {
@@ -120,6 +143,7 @@ export interface Knowledge {
   shopId?: string;
   revision?: string;
   guide: string;
+  writingStyle?: WritingStyleProfile | null;
   context: { markdown: string; revision: string; sourceCount: number; truncated: boolean } | null;
   files: (KnowledgeVersion & { mime: string })[];
   sources: { id: string; name: string; enabled: boolean; deleted: boolean; activeId: string | null; versions: KnowledgeVersion[] }[];
@@ -213,6 +237,7 @@ export interface Card {
   approval: string | null;
   payment: Payment | null;
   journal: JournalEntry[];
+  addOn?: { itemId: string; forItemId: string; name: string; unitMinor: number; currency: Currency; benefit: string; source: string };
 }
 
 export interface OrderBrief {
@@ -265,7 +290,10 @@ export class OtmetkaClient {
   context(payload: ContextInput, options?: RequestOptions): Promise<Context>;
   conversation(payload: ConversationInput & { phase: 'digest' }, options?: RequestOptions): Promise<ConversationDigest>;
   conversation(payload: ConversationInput & { phase: 'reply'; includeEvidence?: boolean }, options?: RequestOptions): Promise<ConversationReply>;
+  createWritingStyle(payload: WritingStyleInput, options?: RequestOptions): Promise<{ writingStyle: WritingStyleProfile }>;
+  rewriteInStyle(payload: StyleRewriteInput, options?: RequestOptions): Promise<{ text: string }>;
   knowledge(payload: KnowledgeInput, options?: RequestOptions): Promise<Knowledge>;
+  updateWritingStyle(payload: UpdateWritingStyleInput, options?: RequestOptions): Promise<Knowledge>;
   registerKnowledge(payload: RegisterKnowledgeInput, options?: RequestOptions): Promise<Knowledge>;
   uploadKnowledgeChunk(payload: UploadKnowledgeChunk, options?: RequestOptions): Promise<{ received: number; complete: boolean }>;
   getOrder(payload: CheckInput, options?: RequestOptions): Promise<Card>;
