@@ -220,12 +220,14 @@ function preparedConversationReply(data, conversation = prepareConversation(data
       evidence: fact ? [{ sourceIndex: fact.sourceIndex, quote: fact.quote }] : [] };
   }
   const orderRequested = fromBuyer(conversation);
-  const missing = fields.filter(({ id }) => !facts.some(({ field }) => field === id));
+  const missing = fields.filter(({ id, risk }) => !facts.some((fact) => fact.field === id && fact.risk === risk));
   const reply = salesStatements(facts, fields);
   if (orderRequested) reply.push('Сверю заказ и пришлю ссылку на оплату.');
   let recommendation;
-  if (missing.length) recommendation = 'Проверьте по актуальному источнику ' + listedConditions.format(missing.map(({ id }) => conditionNames[id])) + '.';
-  else if (facts.length) recommendation = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
+  if (missing.length) {
+    const conditions = missing.map(({ id, risk }) => risk ? 'покрытие по запросу «' + risk + '»' : conditionNames[id]);
+    recommendation = ('Проверьте по актуальному источнику ' + listedConditions.format(conditions) + '.').slice(0, 420);
+  } else if (facts.length) recommendation = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
   else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
   else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
     recommendation = 'Уточните бюджет клиента.';
@@ -263,8 +265,8 @@ export function conversationChecks(sources, input) {
     if (facts.length) return facts.map((fact) => confirmed('Ответ по базе', fact));
     return asksQuestion.test(buyer) && !fromBuyer(dialogue) ? [{ label: 'Ответ на вопрос', status: 'missing' }] : [];
   }
-  return fields.flatMap(({ id, label }) => {
-    const matches = facts.filter(({ field }) => field === id);
+  return fields.flatMap(({ id, label, risk }) => {
+    const matches = facts.filter((fact) => fact.field === id && fact.risk === risk);
     return matches.length ? matches.map((fact) => confirmed(id === 'options' && fact.product ? fact.product : label, fact))
       : [{ label, status: 'missing' }];
   });

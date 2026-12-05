@@ -86,7 +86,8 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
     const orgs = new Map([[demoOrg, { id: demoOrg, name: 'Линия курса', catalogPath,
       storeRef: 'fixture-' + sid, environment: 'test' }]]);
     const settings = { mode: 'fixture', publicOrigin, publicOrigins, mcpTimeout, pollInterval, pollMax, retention,
-      orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' }, conversationModel };
+      orgs, credentials, demoProfile: true, demoMessage, oauth: null, model: { provider: 'fixture' }, conversationModel,
+      loadKnowledgeChunk: state.loadKnowledgeChunk, saveKnowledgeChunk: state.saveKnowledgeChunk };
     await createHostedHandler(settings, state, { budgets })(request, response);
     return true;
   }

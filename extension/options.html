@@ -65,6 +65,10 @@
             <input id="facts-files" class="field" type="file" multiple required aria-describedby="upload-hint">
             <p class="tiny" id="upload-hint">До 48 МБ на файл. Читаемые документы попадут в поиск по базе.</p>
             <button type="submit" class="action primary" id="upload-button">Загрузить файлы</button>
+            <section id="upload-report" aria-label="Результаты загрузки" hidden>
+              <p class="muted" id="upload-summary" role="status" aria-live="polite"></p>
+              <ul class="facts" id="upload-results"></ul>
+            </section>
           </form>
           <ul class="facts knowledge-files" id="knowledge-files" aria-label="Источники базы магазина"></ul>
           <details class="trace" id="knowledge-index">
