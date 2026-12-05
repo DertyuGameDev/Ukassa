@@ -11,7 +11,12 @@ const demoMessage = 'Хочу купить одно пробное заняти�
 const catalogPath = join(root, 'config', 'catalog-kurs-official-test.json');
 const checkoutCss = '/demo/demo.css';
 const checkoutPath = /^\/demo\/pay\/fixture-([a-f0-9]{32})\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const entryMethods = new Map([['/api/demo/config', 'GET'], ['/api/demo/login', 'POST']]);
+const entryMethods = new Map([
+  ['/api/demo/config', 'GET'],
+  ['/api/v1/demo/config', 'GET'],
+  ['/api/demo/login', 'POST'],
+  ['/api/v1/demo/login', 'POST']
+]);
 const bearerPrefix = 'wd1.';
 const demoBearer = /^wd1\.([a-f0-9]{32})\.([1-9]\d{12})\.([A-Za-z0-9_-]{43})$/;
 const lifetime = 7 * 24 * 60 * 60_000;
