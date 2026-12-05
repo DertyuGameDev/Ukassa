@@ -68,7 +68,7 @@ export function openApiDocument(origin) {
   }
   return {
     openapi: '3.1.1',
-    info: { title: 'Отметка API', version: '1.0.0', description: 'Интеграция тестовых платежей. chat — hex SHA-256 от строки «канал:внешний идентификатор разговора» в UTF-8. Один контекст изолирован в рамках организации.' },
+    info: { title: 'Watson.ai API', version: '1.0.0', description: 'Интеграция тестовых платежей. chat — hex SHA-256 от строки «канал:внешний идентификатор разговора» в UTF-8. Один контекст изолирован в рамках организации.' },
     servers: [{ url: origin }],
     security: [{ bearerAuth: [] }],
     paths: {

@@ -33,8 +33,8 @@ try {
     return route.fulfill({ contentType: asset.contentType, body: body.replace(/\b501\b/g, peer).replaceAll('/demo/demo.', '/a/demo.') });
   });
   await page.goto(webA);
-  const panel = page.getByRole('complementary', { name: /Отметка/u });
-  const launcher = page.getByRole('button', { name: 'Отметка', exact: true });
+  const panel = page.getByRole('complementary', { name: /Watson\.ai/u });
+  const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
   if (publicOrigin) {
     await launcher.focus();
     await page.keyboard.press('Enter');

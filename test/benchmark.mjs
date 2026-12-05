@@ -125,7 +125,7 @@ async function extensionPath(fixture, sum, index) {
     history.replaceState(null, '', '#' + chat);
     old.replaceWith(list);
   }, { text: fixture.text, chat: 601 + index });
-  await page.getByRole('button', { name: 'Отметка', exact: true }).click();
+  await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
   const analyze = page.locator('#analyze');
   await page.waitForFunction(() => !document.getElementById('otmetka-extension').shadowRoot.querySelector('#analyze').disabled);
   const t = timer();

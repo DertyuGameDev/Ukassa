@@ -9,7 +9,7 @@ const env = await launchFixture({ model, record });
 const { page, context, origin, app } = env;
 const stage = [];
 let paymentEvidence;
-const panel = page.getByRole('complementary', { name: /Отметка/u });
+const panel = page.getByRole('complementary', { name: /Watson\.ai/u });
 const ask = (name) => panel.getByRole('button', { name });
 const shot = (name) => page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' });
 const step = (text) => { stage.push(text); console.log('✓ ' + text); };
@@ -27,7 +27,7 @@ async function inspect(word) {
 
 try {
   await page.goto(origin + '/demo/');
-  const launcher = page.getByRole('button', { name: 'Отметка', exact: true });
+  const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
   await launcher.focus();
   assert(await launcher.evaluate((element) => element.matches(':focus-visible')));
   await page.keyboard.press('Enter');
@@ -93,7 +93,7 @@ try {
   await ask('Разобрать сообщение').click();
   await inspect('Сделка завершена.');
   await page.reload();
-  await page.getByRole('button', { name: 'Отметка', exact: true }).click();
+  await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
   await inspect('Сделка завершена');
   assert.equal(await page.locator('#order-number').textContent(), version);
   assert.equal(await page.locator('#otmetka-celebration').count(), 0);
