@@ -139,6 +139,8 @@ try {
   const requests = [];
   const pages = [];
   let provider = 'unavailable';
+  let paidCard;
+  let remoteAddOnHistory;
   context.on('request', (request) => {
     if (request.url() !== origin + '/api/v1/conversation') return;
     const body = request.postDataJSON();
@@ -146,12 +148,15 @@ try {
   });
   await context.route(origin + '/api/v1/context', async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), telegramHistory: true } });
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, telegramHistory: true, card: paidCard || data.card } });
   });
   await context.route(origin + '/api/v1/telegram/history', async (route) => {
     const { beforeId } = route.request().postDataJSON();
     pages.push(beforeId ?? null);
-    if (provider === 'unavailable') {
+    if (remoteAddOnHistory) {
+      await route.fulfill({ json: { messages: remoteAddOnHistory, nextBeforeId: null } });
+    } else if (provider === 'unavailable') {
       await route.fulfill({ status: 503, json: { code: 'telegram_unavailable' } });
     } else if (provider === 'initial') {
       await route.fulfill({ json: beforeId ? { messages: older, nextBeforeId: null }
@@ -213,8 +218,50 @@ try {
   assert.equal(freshBody.complete, true);
   assert.deepEqual(pages, [null, null, null, 20, null, null]);
   assert.equal(await composer.innerText(), 'Несохранённый черновик Telegram');
+  await status('Прочитано · 1');
+
+  paidCard = {
+    id: randomUUID(), status: 'succeeded', label: 'Сделка завершена',
+    snapshot: { amountMinor: 1990, items: [], conflicts: [] }, journal: [],
+    addOn: { name: 'Практический сборник', unitMinor: 990, benefit: 'Пять упражнений по теме курса.', source: 'Каталог' }
+  };
+  provider = 'unavailable';
+  await panel.getByRole('button', { name: 'Закрыть панель' }).click();
+  await page.getByRole('button', { name: 'Watson.ai', exact: true }).click();
+  await panel.getByRole('tab', { name: 'Оплата' }).click();
+  const addOn = panel.locator('#order-add-on');
+  await addOn.waitFor();
+  const sentAddOn = { id: 34, role: 'staff', text: await addOn.locator('#add-on-draft').textContent() };
+  const followUp = { id: 35, role: 'buyer', text: 'Как проходит консультация?' };
+  await panel.getByRole('tab', { name: 'Ответ', exact: true }).click();
+  await setWindow([afterClear, sentAddOn, followUp], true);
+  await status('Прочитано · 3');
+  assert.notEqual(await addOn.getAttribute('hidden'), null, 'Отправленное предложение скрыто');
+
+  await setWindow([followUp, { id: 36, role: 'buyer', text: 'Можно уточнить время занятия?' }], true);
+  await status('Прочитано · 4');
+  assert.equal(await list.locator('[data-message-id="34"]').count(), 0);
+  assert.notEqual(await addOn.getAttribute('hidden'), null, 'Предложение не возвращается после выгрузки исходящей реплики');
+
+  await page.evaluate(() => {
+    document.querySelector('.MessageList').dataset.listKey = '503_0_thread';
+    document.querySelector('.ChatInfo .Avatar').dataset.peerId = '503';
+    location.hash = '#503';
+  });
+  const otherBuyer = { id: 40, role: 'buyer', text: 'Что входит в «Практический сборник»?' };
+  await setWindow([otherBuyer], true);
+  await status('Доступная часть · 1');
+  assert.equal(await addOn.getAttribute('hidden'), null, 'Предложение доступно в другом диалоге');
+
+  const otherFollowUp = { id: 41, role: 'buyer', text: 'Как проходит консультация?' };
+  remoteAddOnHistory = [sentAddOn, otherFollowUp];
+  await setWindow([otherBuyer, otherFollowUp], true);
+  await status('Прочитано · 2');
+  assert.equal(await list.locator('[data-message-id="34"]').count(), 0);
+  assert.notEqual(await addOn.getAttribute('hidden'), null, 'Учтено исходящее предложение из Bratan');
   console.log(JSON.stringify({ kind: 'weba_fixture', capture: 'passed', reusedHistoryNode: true, explicitSelection: true,
-    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true, clearedHistory: true }));
+    passiveHistory: true, outgoingIgnored: true, bratanFallback: true, bratanIncremental: true, clearedHistory: true,
+    addOnHiddenAfterWindowChange: true }));
 } finally {
   await preview.close();
 }

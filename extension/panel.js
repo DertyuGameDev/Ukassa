@@ -314,7 +314,13 @@
     const lastBuyer = visibleMessages.findLast(({ role }) => role === 'buyer')?.text?.trim() || '';
     const declined = /^(?:нет[,\s]+спасибо|не\s+(?:надо|нужно|интересно))[\s.!]*$|(?<!\p{L})(?:не пишите|без дополнений)(?!\p{L})/iu;
     const name = '«' + addOn.name + '»';
-    if (declined.test(lastBuyer) || visibleMessages.some(({ role, text }) => role === 'staff' && text?.includes(name))) return '';
+    const alreadySent = (messages) => {
+      for (const { role, text } of messages?.values() || []) {
+        if (role === 'staff' && text?.includes(name)) return true;
+      }
+      return false;
+    };
+    if (declined.test(lastBuyer) || alreadySent(history?.messages) || alreadySent(history?.remote?.messages)) return '';
     const benefit = addOn.benefit.replace(/[.!?…]+$/u, '') + '.';
     return 'К заказу можем предложить ' + name + ' за ' + rub(addOn.unitMinor) + '. ' + benefit + ' Хотите добавить?';
   }
