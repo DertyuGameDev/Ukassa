@@ -2,7 +2,8 @@ importScripts('runtime-config.js');
 
 const demoKey = OT_CONFIG.telegramDemo ? 'otmetka-fixture-lead-2026' : null;
 const apiRoutes = new Set(['/api/session', '/api/context', '/api/analyze', '/api/confirm', '/api/check', '/api/setup',
-  '/api/attachment', '/api/recommendations']);
+  '/api/attachment', '/api/recommendations', '/api/knowledge', '/api/knowledge/register', '/api/knowledge/file',
+  '/api/knowledge/settings', '/api/knowledge/guide']);
 const themeNames = new Set(['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link',
   'ink', 'shade', 'press', 'good', 'danger', 'font', 'radius', 'scheme']);
 let celebrationQueue = Promise.resolve();
@@ -30,12 +31,14 @@ async function api(path, body, suppliedKey) {
   try {
     const get = path === '/api/session';
     const replayable = path === '/api/analyze' || path === '/api/confirm';
+    const autoKey = replayable && body?.auto && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(body.chat + ':' + body.targetId))), (byte) => byte.toString(16).padStart(2, '0')).join('');
     const response = await fetch(OT_CONFIG.origin + '/api/v1/' + path.slice(5), {
       method: get ? 'GET' : 'POST',
       cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { authorization: 'Bearer ' + key, ...(!get && { 'content-type': 'application/json' }),
-        ...(replayable && { 'Idempotency-Key': crypto.randomUUID() }) },
-      signal: AbortSignal.timeout(['/api/analyze', '/api/attachment', '/api/recommendations'].includes(path) ? 100_000 : 35_000),
+        ...(replayable && { 'Idempotency-Key': autoKey || crypto.randomUUID() }) },
+      signal: AbortSignal.timeout(['/api/analyze', '/api/attachment', '/api/recommendations', '/api/knowledge/guide', '/api/knowledge/file'].includes(path) ? 100_000 : 35_000),
       ...(!get && { body: JSON.stringify(body) })
     });
     const data = await response.json();
@@ -57,8 +60,12 @@ async function handle(message, sender) {
   if (sender.id !== chrome.runtime.id || (!pageAllowed(sender) && !optionsAllowed(sender))) return { code: 'sender' };
   const options = optionsAllowed(sender);
   if (message.kind === 'api') {
-    if (options && !['/api/session', '/api/setup'].includes(message.path)) return { code: 'route' };
-    return api(message.path, message.body);
+    if (options && !['/api/session', '/api/setup'].includes(message.path) &&
+      !(typeof message.path === 'string' && message.path.startsWith('/api/knowledge'))) return { code: 'route' };
+    if (!options && typeof message.path === 'string' && message.path.startsWith('/api/knowledge')) return { code: 'route' };
+    const result = await api(message.path, message.body);
+    if (options && result.data && ['/api/knowledge/settings', '/api/knowledge/register'].includes(message.path)) void sessionChanged();
+    return result;
   }
   if (options && (message.kind === 'login' || (demoKey && message.kind === 'demoLogin'))) {
     const key = message.kind === 'demoLogin' ? demoKey : (typeof message.key === 'string' ? message.key.trim() : '');

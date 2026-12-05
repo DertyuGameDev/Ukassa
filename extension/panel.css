@@ -279,6 +279,9 @@
 .ot-root .assistant-result { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
 .ot-root .assistant-result p { overflow-wrap: anywhere; }
 .ot-root .assistant-result textarea { font: inherit; resize: vertical; }
+.ot-root .knowledge-gate { margin: 12px 14px 0; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--surface); }
+.ot-root .knowledge-gate p { margin-top: 3px; color: var(--muted); font-size: 12px; }
 .ot-root .draft {
   padding: 8px 10px;
   border-radius: var(--radius);
