@@ -14,7 +14,8 @@ import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistan
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
-import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH } from './state-relay.mjs';
+import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH,
+  STATE_DEMO_REQUEST_BYTES, STATE_DEMO_PATH } from './state-relay.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -43,7 +44,7 @@ async function readBytes(req, sizeLimit, accepted) {
   return Buffer.concat(chunks);
 }
 
-async function readBody(req, format = 'json', sizeLimit = 12_000) {
+export async function readBody(req, format = 'json', sizeLimit = 12_000) {
   const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
   const raw = (await readBytes(req, sizeLimit, accepted)).toString('utf8');
   if (format === 'form') return new URLSearchParams(raw);
@@ -210,6 +211,15 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const state = await readBody(req, 'json', STATE_SNAPSHOT_REQUEST_BYTES);
       return json(res, await stateRelay.write(state));
     }
+    const demo = STATE_DEMO_PATH.exec(path);
+    if (demo && req.method === 'GET') {
+      const state = await stateRelay.readDemo(demo[1]);
+      return state ? json(res, state) : respond(res, 404, { code:'snapshot_missing' });
+    }
+    if (demo && req.method === 'PUT') {
+      const state = await readBody(req, 'json', STATE_DEMO_REQUEST_BYTES);
+      return json(res, await stateRelay.writeDemo(demo[1], state));
+    }
     const chunk = STATE_CHUNK_PATH.exec(path);
     if (chunk) {
       const [, shop, file, offset] = chunk;
@@ -306,9 +316,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
         ...(settings.hostedCheckout && { checkout: 'hosted' }),
         ...(settings.demoMessage && { testExample: settings.demoMessage }),
         ...(actor.oauthSession && { profile: { provider: 'yookassa', name: actor.name } }),
+        ...(settings.demoProfile && { profile: { provider: 'demo', name: actor.name } }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
           id, name: settings.orgs.get(id).name, role: member.role,
-          ...(settings.mode === 'live' && { shopId: settings.orgs.get(id).storeRef }),
+          ...((settings.mode === 'live' || settings.demoProfile) && { shopId: settings.orgs.get(id).storeRef }),
           ...(actor.permissions && { permissions: actor.permissions })
         }))
       });

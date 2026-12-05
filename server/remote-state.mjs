@@ -2,7 +2,6 @@ import { tokenPattern } from './config.mjs';
 import { AppError } from './errors.mjs';
 import { snapshotState } from './snapshot-state.mjs';
 
-const snapshotPath = '/private/state/snapshot';
 const octets = 'application/octet-stream';
 const timeout = 8_000;
 
@@ -23,14 +22,18 @@ async function decode(response) {
   catch { throw remoteError('REMOTE_STATE_INVALID_RESPONSE'); }
 }
 
-export function remoteState(base, key, mode) {
+export function remoteState(base, key, mode, { demo } = {}) {
   const url = URL.parse(base);
   const loopback = url?.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (!url || (url.protocol !== 'https:' && !loopback) || url.username || url.password || url.search || url.hash ||
       typeof key !== 'string' || key.length < 32 || !tokenPattern.test(key)) {
     throw new Error('Remote snapshot storage requires an authenticated HTTPS endpoint');
   }
+  if (demo !== undefined && (mode !== 'fixture' || typeof demo !== 'string' || !/^[a-f0-9]{32}$/.test(demo))) {
+    throw remoteError('REMOTE_STATE_DEMO_PATH');
+  }
   const endpoint = url.href.replace(/\/+$/, '');
+  const snapshotPath = demo === undefined ? '/private/state/snapshot' : '/private/state/demo/' + demo;
 
   async function send(path, method, alternate, body, type) {
     let response;
@@ -90,5 +93,6 @@ export function remoteState(base, key, mode) {
     }
   }
 
-  return { ...snapshotState(mode, read, write), loadKnowledgeChunk, saveKnowledgeChunk };
+  const state = snapshotState(mode, read, write);
+  return demo === undefined ? { ...state, loadKnowledgeChunk, saveKnowledgeChunk } : state;
 }

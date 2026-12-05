@@ -3,6 +3,7 @@ import { get, put } from '@vercel/blob';
 import { readSettings } from '../server/config.mjs';
 import { createHostedHandler } from '../server/hosted.mjs';
 import { blobState } from '../server/blob-state.mjs';
+import { createDemoHandler } from '../server/demo-hosted.mjs';
 import { remoteState } from '../server/remote-state.mjs';
 
 let application;
@@ -36,7 +37,14 @@ export default async function handle(request, response) {
         : blobState(settings.mode);
       settings.saveKnowledgeChunk = state.saveKnowledgeChunk || saveKnowledgeChunk;
       settings.loadKnowledgeChunk = state.loadKnowledgeChunk || loadKnowledgeChunk;
-      return createHostedHandler(settings, state);
+      const hosted = createHostedHandler(settings, state);
+      const demo = createDemoHandler(settings, process.env.APP_DEMO_SECRET && process.env.WATSON_STATE_URL ? {
+        secret: process.env.APP_DEMO_SECRET,
+        stateFor: (sid) => remoteState(process.env.WATSON_STATE_URL, process.env.WATSON_STATE_BRIDGE_KEY, 'fixture', { demo: sid })
+      } : undefined);
+      return async (req, res) => {
+        if (!await demo(req, res)) await hosted(req, res);
+      };
     })();
     const run = await application;
     await run(request, response);

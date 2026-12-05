@@ -8,9 +8,11 @@ import { AppError } from './errors.mjs';
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
 export const KB_MAX_FILE = 48_000_000;
-const shop = z.string().regex(/^[1-9]\d{0,14}$/);
+const shop = z.string().regex(/^(?:[1-9]\d{0,14}|fixture-[a-f0-9]{32})$/);
 const org = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const chunkOffset = z.number().int().min(0).max(KB_MAX_FILE);
+const demoFileLimit = 128 * 1024;
+const demoVersionLimit = 6;
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -73,6 +75,11 @@ export class Knowledge {
     this.store = store;
     this.settings = settings;
     this.store.transaction(() => this.store.db.exec(versionSchema));
+    if (settings.demoProfile) this.store.db.exec(`CREATE TABLE IF NOT EXISTS demo_files (
+      shop_ref TEXT NOT NULL, file_id TEXT NOT NULL, data BLOB NOT NULL,
+      PRIMARY KEY (shop_ref, file_id),
+      FOREIGN KEY (shop_ref, file_id) REFERENCES knowledge_files(shop_ref, id)
+    ) STRICT`);
   }
 
   current(org) {
@@ -121,7 +128,7 @@ export class Knowledge {
   }
 
   register(org, shopId) {
-    if (org.storeRef !== shopId) throw new AppError(403, 'shop_scope', 'Shop ID должен совпадать с подключённым магазином ЮKassa.');
+    if (org.storeRef !== shopId) throw new AppError(403, 'shop_scope', 'Shop ID должен совпадать с подключённым магазином.');
     this.store.run('INSERT OR IGNORE INTO knowledge_shops (shop_ref, org) VALUES (?, ?)', shopId, org.id);
     const registered = this.current(org);
     if (!registered) throw new AppError(409, 'shop_claimed', 'У этого магазина уже есть база.');
@@ -204,6 +211,11 @@ export class Knowledge {
         return row;
       }
       if (offset > 0) throw conflictingChunk();
+      if (this.settings.demoProfile) {
+        if (size > demoFileLimit) throw new AppError(413, 'demo_file_size', 'В демо можно загрузить файл до 128 КБ.');
+        const { total } = this.store.get('SELECT count(*) AS total FROM knowledge_files WHERE shop_ref = ?', shopId);
+        if (total >= demoVersionLimit) throw new AppError(409, 'demo_file_limit', 'В демо помещается до шести версий файлов.');
+      }
       if (replace) {
         if (this.getSource(shopId, replace).deleted) throw sourceDeleted();
       } else {
@@ -219,6 +231,12 @@ export class Knowledge {
   }
 
   async writeChunk(shopId, id, offset, bytes) {
+    if (this.settings.demoProfile) {
+      this.store.run('INSERT OR IGNORE INTO demo_files VALUES (?, ?, ?)', shopId, id, bytes);
+      const { data } = this.store.get('SELECT data FROM demo_files WHERE shop_ref = ? AND file_id = ?', shopId, id);
+      if (!bytes.equals(Buffer.from(data))) throw conflictingChunk();
+      return;
+    }
     if (this.settings.saveKnowledgeChunk) return this.settings.saveKnowledgeChunk(shopId, id, offset, bytes);
     const directory = join(this.settings.dataDir, 'knowledge', shopId, id);
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -289,8 +307,12 @@ export class Knowledge {
     }
     let bytes;
     try {
-      bytes = this.settings.loadKnowledgeChunk ? await this.settings.loadKnowledgeChunk(shopId, id, offset)
-        : await readFile(join(this.settings.dataDir, 'knowledge', shopId, id, String(offset)));
+      if (this.settings.demoProfile) {
+        bytes = this.store.get('SELECT data FROM demo_files WHERE shop_ref = ? AND file_id = ?', shopId, id)?.data;
+      } else {
+        bytes = this.settings.loadKnowledgeChunk ? await this.settings.loadKnowledgeChunk(shopId, id, offset)
+          : await readFile(join(this.settings.dataDir, 'knowledge', shopId, id, String(offset)));
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }

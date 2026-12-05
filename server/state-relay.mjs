@@ -11,6 +11,13 @@ const snapshotMaxBytes = 32 * 1024 * 1024;
 const snapshotBase64Max = Math.ceil(snapshotMaxBytes / 3) * 4;
 export const STATE_SNAPSHOT_REQUEST_BYTES = snapshotBase64Max + 1024;
 export const STATE_CHUNK_REQUEST_BYTES = KB_CHUNK_BYTES;
+export const STATE_DEMO_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const demoBase64Max = Math.ceil(STATE_DEMO_SNAPSHOT_BYTES / 3) * 4;
+export const STATE_DEMO_REQUEST_BYTES = demoBase64Max + 1024;
+export const STATE_DEMO_PATH = /^\/private\/state\/demo\/([a-f0-9]{32})$/;
+const demoId = /^[a-f0-9]{32}$/;
+const demoLifetime = 7 * 86400_000;
+const demoCapacity = 128;
 
 const shopPattern = '[1-9][0-9]{0,14}';
 const uuidPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
@@ -24,6 +31,10 @@ const snapshotInput = z.strictObject({
   data: z.string().max(snapshotBase64Max).nullable(),
   lease: z.strictObject({ id: z.uuid(), until: z.number().int().positive() }).nullable(),
   etag: z.string().min(1).max(128).optional()
+});
+const demoSnapshotInput = snapshotInput.extend({
+  data: z.string().max(demoBase64Max).nullable(),
+  lease: z.null()
 });
 
 function invalidState() {
@@ -56,6 +67,10 @@ export class StateRelay {
         CREATE TABLE IF NOT EXISTS snapshot (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           data BLOB, lease TEXT, etag TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS demo_snapshots (
+          sid TEXT PRIMARY KEY NOT NULL,
+          data BLOB, etag TEXT NOT NULL, updated INTEGER NOT NULL
         ) STRICT;`);
     } catch (error) {
       this.db.close();
@@ -92,6 +107,43 @@ export class StateRelay {
         .run(bytes, leaseValue, nextTag, etag);
     if (!result.changes) throw new AppError(412, 'state_conflict', 'Снимок хранилища уже изменился.');
     return { etag: nextTag };
+  }
+
+  async readDemo(sid) {
+    if (typeof sid !== 'string' || !demoId.test(sid)) throw invalidState();
+    const row = this.db.prepare('SELECT data, etag FROM demo_snapshots WHERE sid = ? AND updated > ?')
+      .get(sid, Date.now() - demoLifetime);
+    if (!row) return null;
+    return { data: row.data === null ? null : Buffer.from(row.data).toString('base64'), lease: null, etag: row.etag };
+  }
+
+  async writeDemo(sid, input) {
+    if (typeof sid !== 'string' || !demoId.test(sid)) throw invalidState();
+    const parsed = demoSnapshotInput.safeParse(input);
+    if (!parsed.success) throw invalidState();
+    const { data, etag } = parsed.data;
+    const bytes = data === null ? null : Buffer.from(data, 'base64');
+    if (bytes && (bytes.length > STATE_DEMO_SNAPSHOT_BYTES || bytes.toString('base64') !== data)) throw invalidState();
+
+    const now = Date.now();
+    const nextTag = randomUUID();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM demo_snapshots WHERE updated <= ?').run(now - demoLifetime);
+      const current = this.db.prepare('SELECT etag FROM demo_snapshots WHERE sid = ?').get(sid);
+      if (current?.etag !== etag) throw new AppError(412, 'state_conflict', 'Снимок хранилища уже изменился.');
+      if (!current && this.db.prepare('SELECT count(*) AS total FROM demo_snapshots').get().total >= demoCapacity) {
+        throw new AppError(429, 'demo_capacity', 'Достигнут лимит активных демосессий. Повторите позже.');
+      }
+      this.db.prepare(`INSERT INTO demo_snapshots (sid, data, etag, updated) VALUES (?, ?, ?, ?)
+        ON CONFLICT(sid) DO UPDATE SET data = excluded.data, etag = excluded.etag, updated = excluded.updated`)
+        .run(sid, bytes, nextTag, now);
+      this.db.exec('COMMIT');
+      return { etag: nextTag };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   chunkPath(shop, id, offset) {

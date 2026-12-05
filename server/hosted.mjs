@@ -17,7 +17,7 @@ const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/ses
 const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
   '/api/knowledge/download', '/api/v1/knowledge/download']);
 
-function requestedUrl(request) {
+export function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
   const route = url.searchParams.get('__otmetka_path');
   url.searchParams.delete('__otmetka_path');
@@ -72,10 +72,9 @@ function failure(output, error, stage) {
   }));
 }
 
-export function createHostedHandler(settings, state) {
+export function createHostedHandler(settings, state, { budgets = new Map() } = {}) {
   const official = settings.mode === 'live';
   if (!settings.publicOrigin || (official && !state.acquire)) throw new Error('Hosted store configuration is incomplete');
-  const budgets = new Map();
   return async (request, output) => {
     let stage = 'request';
     try {
