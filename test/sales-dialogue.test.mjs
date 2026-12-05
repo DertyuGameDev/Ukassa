@@ -15,6 +15,13 @@ test('sales dialogue routes refusals, objections and explicit orders separately'
     [[buyer('Мне пришло холодное предложение страхования.')], 'warm'],
     [[proposal], 'waiting'],
     [[proposal, buyer('нет.')], 'closed'],
+    [[staff('Записать вас на вводное занятие по акварели?'), buyer('Нет.')], 'closed'],
+    [[staff('Вас записать?'), buyer('Нет.')], 'closed'],
+    [[staff('Здравствуйте! Могу ли записать вас на вторник?'), buyer('Нет.')], 'closed'],
+    [[staff('Вы раньше занимались акварелью?'), buyer('Нет.')], 'warm'],
+    [[staff('Я успел записать вас на вторник?'), buyer('Нет.')], 'warm'],
+    [[staff('Записать вас? Вы раньше занимались акварелью?'), buyer('Нет.')], 'warm'],
+    [[staff('Записать вас?'), buyer('Нет, а сколько стоит?')], 'warm'],
     [[proposal, buyer('Больше не звоните.')], 'closed'],
     [[proposal, buyer('Нет, а сколько стоит?')], 'warm'],
     [[proposal, buyer('Это дорого. Если травмы включены, куплю.')], 'warm'],
@@ -33,6 +40,8 @@ test('sales dialogue routes refusals, objections and explicit orders separately'
     [{ id: 'exclusions', label: 'Исключения' }]);
   assert.equal(salesDialogue({ messages: [buyer('нет.')],
     summaries: ['Менеджер: Предложил оформить полис «Спорт».'] }).stage, 'closed');
+  assert.equal(salesDialogue({ messages: [buyer('Нет.')],
+    summaries: ['Менеджер: Записать вас на вводное занятие?'] }).stage, 'closed');
 });
 
 test('duration facts stay on the last named product, including short follow-ups', () => {

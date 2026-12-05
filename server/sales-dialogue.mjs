@@ -3,6 +3,7 @@ const stopContact = /(?<!\p{L})(?:не\s+(?:пишите|звоните|связ
 const decline = /^(?:(?:(?:нет|спасибо|благодарю)[,\s]+)*(?:мне\s+)?(?:не\s*интересно|не\s+заинтересован[аы]?|не\s+нужно)|нет[,\s]+спасибо|(?:я\s+)?отказываюсь)[\s.!…]*$/iu;
 const bareNo = /^нет[\s.!…]*$/iu;
 const offer = /предлага(?:ю|ем)|предложил[аи]?|предложени[ея]|интересн[оы] ли|вас заинтересует|вам подходит|рассмотрите|хотите\s+(?:оформить|узнать|попробовать)|могу\s+(?:подобрать|рассказать|отправить)/iu;
+const bookingOffer = /(?:^|[\n.!?])\s*(?:(?:менеджер|сотрудник):\s*)?(?:(?:(?:могу|можно)\s+(?:ли\s+)?)?записать\s+вас|вас\s+записать)(?!\p{L})[^.!?\n]*[.!?]?\s*$/iu;
 const startCommand = /^\/start(?:@[\w]+)?(?:\s+[^\r\n]*)?$/iu;
 const coldOffer = /холодн[\p{L}]*\s+(?:предложени[\p{L}]*|сообщени[\p{L}]*|контакт[\p{L}]*|оффер[\p{L}]*|письм[\p{L}]*)/iu;
 const coldIntent = /(?<!\p{L})(?:тест[\p{L}]*|проверь(?:те)?|покажи(?:те)?|сделай(?:те)?|напиши(?:те)?|пришли(?:те)?|скинь(?:те)?|подготовь(?:те)?|отправь(?:те)?|попробуй(?:те)?)(?!\p{L})/iu;
@@ -130,8 +131,9 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   const last = messages.findLast(({ text }) => text.trim());
   const priorStaff = messages.slice(0, index).findLast(({ role }) => role === 'staff')?.text ||
     summaries.findLast((summary) => /менеджер|сотрудник/iu.test(summary)) || '';
+  const refusedOffer = bareNo.test(buyer) && (offer.test(priorStaff) || bookingOffer.test(priorStaff));
   let stage;
-  if (buyer && (stopContact.test(buyer) || decline.test(buyer) || (bareNo.test(buyer) && offer.test(priorStaff)))) stage = 'closed';
+  if (buyer && (stopContact.test(buyer) || decline.test(buyer) || refusedOffer)) stage = 'closed';
   else if (last?.role === 'staff' || (!buyer && summaries.length)) stage = 'waiting';
   else if (!buyer || startCommand.test(buyer) || (coldOffer.test(buyer) && coldIntent.test(buyer))) stage = 'cold';
   else if (buyer.split(/[.!?;\n]+/u).some((part) => order.test(part) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
