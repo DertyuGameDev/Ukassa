@@ -1,0 +1,20 @@
+{
+  "kind": "official_yookassa_test",
+  "store": "1551431",
+  "paymentRef": "32a6084a",
+  "purpose": "Watson.ai — первый месяц пилота (тестовый платёж)",
+  "currency": "RUB",
+  "amountMinor": 149000,
+  "createdAt": "2026-12-05T11:24:58.983Z",
+  "verifiedAt": "2026-12-05T11:26:24.468Z",
+  "checkout": {
+    "host": "yoomoney.ru",
+    "status": "Успешно",
+    "testModeDisplayed": true,
+    "method": "ЮMoney"
+  },
+  "trail": [
+    { "tool": "create_payment", "result": "pending" },
+    { "tool": "get_payment", "result": "succeeded" }
+  ]
+}
