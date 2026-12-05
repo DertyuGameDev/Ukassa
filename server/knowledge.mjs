@@ -395,7 +395,7 @@ export class Knowledge {
     return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  sources(org, question = '', forSales = false, context = '') {
+  sources(org, question = '', forSales = false, context = '', productTerms = []) {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     const support = tokenize(context).filter((word) => !words.includes(word));
@@ -403,11 +403,21 @@ export class Knowledge {
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt}) => {
         const lower = (name + ' ' + excerpt).toLowerCase();
-        return { name, excerpt, rank: 3 * words.filter((word) => lower.includes(word)).length +
+        let productRank = 0;
+        if (productTerms.length) {
+          const normalized = lower.replace(/ё/gu, 'е');
+          if (productTerms.every((term) => normalized.includes(term))) {
+            const titleWords = name.toLowerCase().replace(/ё/gu, 'е').replace(/\.[a-z0-9]+$/u, '')
+              .match(/[\p{L}\p{N}]+/gu) || [];
+            const inTitle = productTerms.every((term) => titleWords.some((word) => word.startsWith(term)));
+            productRank = Number(inTitle) + 1 + Number(inTitle && titleWords.length === productTerms.length);
+          }
+        }
+        return { name, excerpt, productRank, rank: 3 * words.filter((word) => lower.includes(word)).length +
           support.filter((word) => lower.includes(word)).length,
           factual: forSales ? Number(salesEvidence([{ name, excerpt }]).length > 0) : 0 };
       })
-      .sort((a,b) => b.factual - a.factual || b.rank - a.rank)
+      .sort((a,b) => b.factual - a.factual || b.productRank - a.productRank || b.rank - a.rank)
       .slice(0,4)
       .map(({name, excerpt}) => ({ name, excerpt: excerpt.slice(0, forSales ? 4800 : 2200) }));
   }

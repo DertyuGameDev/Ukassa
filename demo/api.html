@@ -76,6 +76,7 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
       <p>После включения автоматизации Watson.ai готовит черновик на новое сообщение открытого диалога. Отдельная настройка разрешает создать ссылку на тестовую оплату при явном согласии покупателя. Факт оплаты берётся из ЮKassa MCP.</p>
     </section>
     <section aria-labelledby="conversation"><h2 id="conversation">Ответ с учётом переписки</h2>
+      <p>Панель Telegram использует один запрос с <code>phase: "reply"</code> и <code>latency: "fast"</code>. Передайте в нём свежие и важные ранние реплики. Интегратор выделит вопрос и выбранный клиентом продукт, сверит их с активными источниками и вернёт черновик с подтверждениями без вызова модели. Доступна и обработка в две фазы.</p>
       <ol>
         <li>Передайте <code>org</code>, <code>chat</code>, ранние реплики в <code>messages</code> и <code>phase: "digest"</code>. Интегратор возвращает <code>summary</code>.</li>
         <li>Для последнего вопроса вызовите тот же маршрут с <code>phase: "reply"</code>, <code>summaries</code> с ранними сводками и <code>messages</code> со свежими репликами. Оба массива идут от ранних данных к поздним.</li>
@@ -85,7 +86,7 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
     </section>
     <section aria-labelledby="outreach"><h2 id="outreach">Первое сообщение</h2>
       <p>В пустом личном диалоге Telegram Watson.ai предлагает начать разговор. Ему нужен хотя бы один включённый читаемый источник выбранного магазина. В черновике он кратко представляет компанию, выбирает подтверждённые преимущества и задаёт один вопрос. Сценарий звонка начинается с причины обращения и просьбы уделить немного времени.</p>
-      <p>Передайте <code>org</code> и <code>chat</code> в <code>POST /api/v1/outreach</code>. Ответ содержит <code>draft</code>, <code>callOpening</code> и <code>sources</code> с названиями файлов. Добавьте <code>includeEvidence: true</code>, чтобы также получить дословные цитаты. Без читаемой базы вернётся <code>409 knowledge_missing</code>. Менеджер решает, когда вставить текст в Telegram.</p>
+      <p>Передайте <code>org</code> и <code>chat</code> в <code>POST /api/v1/outreach</code>. Ответ содержит <code>draft</code>, <code>callOpening</code> и <code>sources</code> с названиями файлов. Добавьте <code>includeEvidence: true</code>, чтобы также получить дословные цитаты, и <code>latency: "fast"</code> для ответа по базе без вызова модели. Без читаемой базы вернётся <code>409 knowledge_missing</code>. Менеджер решает, когда вставить текст в Telegram.</p>
       <p>Интегратор выбирает инструкции для знакомства, разбора возражения или оформления по текущей переписке. <a href="https://github.com/anthropics/knowledge-work-plugins/tree/93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6/sales/skills">Навыки продаж</a></p>
     </section>
     <section aria-labelledby="errors"><h2 id="errors">Повторы и ошибки</h2>

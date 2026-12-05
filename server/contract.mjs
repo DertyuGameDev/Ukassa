@@ -10,6 +10,7 @@ const context = {
 };
 const uuid = z.uuid();
 const messageId = z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/);
+const latency = z.literal('fast').describe('Черновик и цитаты выбираются по локальным правилам и активной базе.').optional();
 export const orderReadQuery = z.strictObject(context);
 export const orderReadId = uuid;
 export const usageQuery = z.strictObject({ org: context.org, month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/).optional() });
@@ -28,9 +29,11 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput, knowledgeRequired: z.boolean().optional() }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
-  '/api/conversation': conversationInput.safeExtend({ ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional() }),
+  '/api/conversation': conversationInput.safeExtend({
+    ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional(), latency
+  }),
   '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
-  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional() }),
+  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional(), latency }),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
@@ -90,7 +93,7 @@ export function openApiDocument(origin) {
   const conversation = post('/api/conversation', 'Conversation', 'Сводка доступной переписки или черновик ответа');
   conversation.post.responses[409] = success(reference('Error'), 'В базе нет читаемых источников или база обновилась');
   conversation.post.responses[413] = success(reference('Error'), 'Тело запроса превышает 200 000 байт');
-  conversation.post.requestBody.description = 'Массивы summaries и messages перечислены от ранних к поздним. Хотя бы один массив содержит данные.';
+  conversation.post.requestBody.description = 'Массивы summaries и messages перечислены от ранних к поздним. Хотя бы один массив содержит данные. В режиме fast свежие реплики и ранняя тема обрабатываются за один вызов reply.';
   conversation.post.requestBody.content['application/json'].schema.anyOf = [
     { properties: { messages: { type: 'array', minItems: 1 } } },
     { properties: { summaries: { type: 'array', minItems: 1 } } }

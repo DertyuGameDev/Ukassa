@@ -11,6 +11,7 @@ import { browserOriginKey, root, digest, telegramBridgePath, tokenPattern, yooKa
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
+import { conversationContext } from './conversation-context.mjs';
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -25,6 +26,18 @@ function respond(res, status, data, type = 'application/json; charset=utf-8') {
 }
 const json = (res, value) => respond(res, 200, value);
 const paymentRequest = /(?<![\p{L}\p{N}])(?:беру|бер[её]м|покупаю|покупаем|готов[аы]? оплатить|пришлите ссылку|скиньте ссылку|хочу купить)(?![\p{L}\p{N}])/iu;
+
+function fullConversationContext(batch) {
+  const { messages, summaries } = batch;
+  const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
+  const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
+  const question = messages[currentBuyer]?.text || summaries.at(-1) || '';
+  const priorSeller = previous.findLast(({ role }) => role === 'staff')?.text;
+  const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
+  const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
+  return { batch, question, previousContext };
+}
+
 const oauthCompletePath = '/auth/yookassa/complete';
 const oauthCompletePage = `<!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -94,16 +107,16 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
-  function readableSources(org, question, forSales = false, previousContext) {
-    const sources = knowledge.sources(org, question, forSales, previousContext);
+  function readableSources(org, question, forSales = false, previousContext, productTerms) {
+    const sources = knowledge.sources(org, question, forSales, previousContext, productTerms);
     if (!sources.length) {
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
     return sources;
   }
 
-  async function salesReply(run) {
-    if (!settings.conversationModel) return run(settings.model);
+  async function salesReply(run, fast = false) {
+    if (fast || !settings.conversationModel) return run(settings.model);
     try {
       limit('demo-codex-conversation', 12);
       return await run(settings.conversationModel);
@@ -395,18 +408,15 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (path === '/api/conversation') {
       const { phase, messages, summaries, complete } = input;
       const isDigest = phase === 'digest';
+      const fast = input.latency === 'fast';
       limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
       const { revision } = knowledge.status(org);
-      const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
-      const previous = currentBuyer >= 0 ? messages.slice(0, currentBuyer) : messages;
-      const question = messages[currentBuyer]?.text || summaries.at(-1) || '';
-      const priorSeller = previous.findLast(({ role }) => role === 'staff')?.text;
-      const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
-      const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
-      const sources = readableSources(org, question, !isDigest, previousContext);
-      const batch = { messages, summaries, complete };
-      const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch)
-        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources }));
+      const transcript = { messages, summaries, complete };
+      const { batch, question, previousContext, productTerms } = fast && !isDigest
+        ? conversationContext(transcript) : fullConversationContext(transcript);
+      const sources = readableSources(org, question, !isDigest, previousContext, productTerms);
+      const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch, { fast })
+        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources }, { fast }), fast);
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
       }
@@ -419,7 +429,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       limit('outreach:' + actor.id, 12);
       const { revision } = knowledge.status(org);
       const activeSources = knowledge.sources(org, '', true);
-      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence));
+      const fast = input.latency === 'fast';
+      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, { fast }), fast);
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
       }

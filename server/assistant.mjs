@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { AppError } from './errors.mjs';
-import { salesDialogue, selectSalesFacts } from './sales-dialogue.mjs';
+import { salesClarification, salesDialogue, selectSalesFacts } from './sales-dialogue.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 
 export const attachmentBodyLimit = 1_450_000;
@@ -95,7 +95,8 @@ const tasks = {
     ].join('\n')
   },
   conversationReply: {
-    input: conversationInput.safeExtend({ business: z.string().trim().min(1).max(64), sources: salesSources }),
+    input: conversationInput.safeExtend({ business: z.string().trim().min(1).max(64), sources: salesSources,
+      preferBuyerProduct: z.boolean().optional() }),
     output: citedConversation,
     instructions: [
       'Подготовь резюме, следующее действие для менеджера и короткий редактируемый черновик ответа от указанного бизнеса.',
@@ -151,14 +152,15 @@ function safeSalesEvidence(sources) {
   return salesEvidence(sources).filter(({ quote, text }) => ![quote, text].some((value) => contact.test(value) || pressure.test(value)));
 }
 
-function prepareConversation(data) {
+function prepareConversation(data, fast = false) {
   const dialogue = salesDialogue(data);
+  if (dialogue.stage === 'closed' || dialogue.stage === 'waiting') return { ...dialogue, facts: [] };
   const all = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
   const insurance = /страхов|полис/iu.test(dialogue.buyer);
   const facts = dialogue.stage === 'cold'
     ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
     : selectSalesFacts(dialogue, all);
-  return { ...dialogue, facts };
+  return { ...dialogue, facts, ...(fast && !facts.length && { clarification: salesClarification(dialogue) }) };
 }
 
 const sentence = (text) => /[.!?]$/u.test(text) ? text : text + '.';
@@ -204,7 +206,7 @@ function salesStatements(facts, fields) {
 }
 
 function preparedConversationReply(data, conversation = prepareConversation(data)) {
-  const { stage, buyer, fields, facts } = conversation;
+  const { stage, buyer, fields, facts, clarification } = conversation;
   const { summary } = fixtureDigest(data);
   const base = { summary: summary.slice(-350), draft: '', callOpening: '', orderRequested: false, evidence: [] };
   if (stage === 'closed') return { ...base, ...stopped };
@@ -229,7 +231,10 @@ function preparedConversationReply(data, conversation = prepareConversation(data
     recommendation = ('Проверьте по актуальному источнику ' + listedConditions.format(conditions) + '.').slice(0, 420);
   } else if (facts.length) recommendation = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
   else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
-  else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
+  else if (clarification) {
+    recommendation = 'Уточните, какое условие по этому предложению важно клиенту.';
+    reply.push(clarification);
+  } else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
     recommendation = 'Уточните бюджет клиента.';
     reply.push('На какую сумму вы рассчитываете?');
   } else {
@@ -285,7 +290,7 @@ function fixtureOutreach({ business, sources }) {
   };
 }
 
-export async function outreachDraft(settings, business, activeSources, includeEvidence = false) {
+export async function outreachDraft(settings, business, activeSources, includeEvidence = false, { fast = false } = {}) {
   if (!activeSources.length) throw missingOutreachSources();
   const sources = safeSalesEvidence(activeSources).slice(0, 4);
   if (!sources.length) return {
@@ -294,7 +299,7 @@ export async function outreachDraft(settings, business, activeSources, includeEv
     ...(includeEvidence && { evidence: [] })
   };
   const { draft, callOpening, evidence } = await assistantTask(settings, 'outreach',
-    { business, sources: sources.map(({ text }) => sentence(text)) });
+    { business, sources: sources.map(({ text }) => sentence(text)) }, { fast });
   const unsupportedEvidence = evidence.some(({ sourceIndex, quote }) => !sources[sourceIndex] || !sentence(sources[sourceIndex].text).includes(quote));
   const documentedNumbers = new Set([business, ...evidence.map(({ quote }) => quote)].flatMap(numberedValues));
   if (unsupportedEvidence || [draft, callOpening].some((text) =>
@@ -334,14 +339,18 @@ export async function extractDocumentText({ format, data }) {
   }
 }
 
-export async function assistantTask(settings, name, input) {
+export async function assistantTask(settings, name, input, { fast = false } = {}) {
   const task = Object.hasOwn(tasks, name) && tasks[name];
   const parsed = task && task.input.safeParse(input);
   if (!parsed?.success) throw new AppError(400, 'invalid_input', 'Проверьте историю или формат вложения.');
   const data = parsed.data;
   const conversationReply = name === 'conversationReply';
-  const dialogue = conversationReply ? prepareConversation(data) : null;
-  if (dialogue && (dialogue.fields.length || fromBuyer(dialogue) || ['closed', 'waiting'].includes(dialogue.stage) ||
+  if (fast && name === 'conversationDigest') return fixtureDigest(data);
+  if (fast && name === 'outreach') return fixtureOutreach(data);
+  if (fast && !conversationReply) throw new AppError(400, 'invalid_input', 'Быстрый режим доступен для переписки и первого контакта.');
+
+  const dialogue = conversationReply ? prepareConversation(data, fast) : null;
+  if (dialogue && (fast || dialogue.fields.length || fromBuyer(dialogue) || ['closed', 'waiting'].includes(dialogue.stage) ||
       (dialogue.stage !== 'cold' && !dialogue.facts.length))) {
     // Keep verified conditions attached to their own source text in both demo and live mode.
     return preparedConversationReply(data, dialogue);
