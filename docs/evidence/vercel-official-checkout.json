@@ -1,0 +1,42 @@
+{
+  "checkedAt": "2026-12-05T09:34:14.477Z",
+  "base": "https://ukassa-otmetka.vercel.app",
+  "verification": "yookassa-test",
+  "model": "ollama",
+  "amountMinor": 1990,
+  "status": "succeeded",
+  "billedMinor": 550,
+  "order": "№ A1DE1C30",
+  "completion": true,
+  "duplicateConfirmReusedLink": true,
+  "tools": [
+    {
+      "tool": "deal_completed",
+      "result": "saved"
+    },
+    {
+      "tool": "get_payment",
+      "result": "succeeded"
+    },
+    {
+      "tool": "get_payment",
+      "result": "pending"
+    },
+    {
+      "tool": "create_payment",
+      "result": "pending"
+    },
+    {
+      "tool": "approval",
+      "result": "confirmed"
+    },
+    {
+      "tool": "model",
+      "result": "purchase"
+    },
+    {
+      "tool": "catalog",
+      "result": "proposal"
+    }
+  ]
+}

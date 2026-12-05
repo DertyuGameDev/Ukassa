@@ -29,5 +29,8 @@
   },
   "devDependencies": {
     "playwright": "1.60.0"
+  },
+  "overrides": {
+    "@vercel/cli-config": { "zod": "$zod" }
   }
 }
