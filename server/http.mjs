@@ -13,6 +13,7 @@ import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInp
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { buyerRequest, salesDialogue, salesFactTarget } from './sales-dialogue.mjs';
+import { relayChallenge, relayIdentityPath, relayProof } from './relay-location.mjs';
 import { suggestAddOn } from './sales-addons.mjs';
 import { generateWritingStyle, Knowledge, KB_REQUEST_BYTES, KB_STYLE_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
@@ -316,6 +317,12 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const url = new URL(req.url, origin);
     const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
+    if (external && stateRelay && path === relayIdentityPath && req.method === 'GET') {
+      const challenge = url.searchParams.get('challenge');
+      requireInput(typeof challenge === 'string' && relayChallenge.test(challenge));
+      limit('relay-identity', 30);
+      return json(res, { proof: relayProof(settings.stateRelay.hash, origin, challenge) });
+    }
     if (external && stateRelay && path.startsWith('/private/state/')) return bridgeState(req, res, path);
     if (external && path === telegramBridgePath && req.method === 'POST' &&
         settings.telegramHistory?.local && settings.telegramHistory.bridgeHash) return bridgeTelegram(req, res);

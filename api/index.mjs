@@ -1,14 +1,18 @@
 import { getVercelOidcToken } from '@vercel/oidc';
 import { get, put } from '@vercel/blob';
 import { readSettings } from '../server/config.mjs';
-import { createHostedHandler } from '../server/hosted.mjs';
+import { createHostedHandler, requestedUrl } from '../server/hosted.mjs';
 import { blobState } from '../server/blob-state.mjs';
 import { createDemoHandler } from '../server/demo-hosted.mjs';
 import { remoteState } from '../server/remote-state.mjs';
+import { AppError } from '../server/errors.mjs';
+import { readBody } from '../server/http.mjs';
+import { createRelayLocation, relayRegistrationPath } from '../server/relay-location.mjs';
 
 let application;
 const knowledgePath = (shop, file, offset) => `watson/knowledge/${shop}/${file}/${offset}`;
 const privateBlob = { access:'private', ...(process.env.BLOB_READ_WRITE_TOKEN && { token:process.env.BLOB_READ_WRITE_TOKEN }) };
+const relayObject = 'watson/internal/relay-origin.json';
 
 async function loadKnowledgeChunk(shop, file, offset) {
   const blob = await get(knowledgePath(shop, file, offset), { ...privateBlob, useCache:false,
@@ -26,24 +30,79 @@ async function saveKnowledgeChunk(shop, file, offset, bytes) {
   }
 }
 
+function relayLocation(stateUrl, key) {
+  if (process.env.WATSON_RELAY_DISCOVERY !== '1') return;
+  return createRelayLocation({
+    key, fallback: new URL(stateUrl).origin,
+    async read() {
+      const object = await get(relayObject, { ...privateBlob, useCache: false, abortSignal: AbortSignal.timeout(2_500) });
+      return object?.stream && (await new Response(object.stream).json()).origin;
+    },
+    async write(origin) {
+      await put(relayObject, JSON.stringify({ origin }), {
+        ...privateBlob, allowOverwrite: true, contentType: 'application/json', abortSignal: AbortSignal.timeout(5_000)
+      });
+    }
+  });
+}
+
+async function updateRelay(request, response, relay, publicOrigin) {
+  try {
+    if (request.headers.host !== new URL(publicOrigin).host || request.headers.origin || request.method !== 'PUT') {
+      throw new AppError(404, 'route_missing', 'Операция недоступна.');
+    }
+    relay.authorize(request.headers.authorization);
+    await relay.publish(await readBody(request, 'json', 320));
+    response.writeHead(204, { 'Cache-Control': 'no-store' });
+    response.end();
+  } catch (error) {
+    const known = error instanceof AppError;
+    response.writeHead(known ? error.status : 503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify({ code: known ? error.code : 'relay_registry' }));
+  }
+}
+
+function applicationFor(base, stateUrl, stateKey, discoveredOrigin) {
+  const originalOrigin = stateUrl && new URL(stateUrl).origin;
+  const relayUrl = (value) => discoveredOrigin && value && new URL(value).origin === originalOrigin
+    ? new URL(value).href.replace(originalOrigin, discoveredOrigin) : value;
+  const telegram = base.telegramHistory;
+  const settings = { ...base, model: { ...base.model, codexUrl: relayUrl(base.model.codexUrl) },
+    telegramHistory: telegram?.remote
+      ? { ...telegram, remote: { ...telegram.remote, url: relayUrl(telegram.remote.url) } } : telegram };
+  const endpoint = relayUrl(stateUrl);
+  const state = endpoint ? remoteState(endpoint, stateKey, settings.mode) : blobState(settings.mode);
+  settings.saveKnowledgeChunk = state.saveKnowledgeChunk || saveKnowledgeChunk;
+  settings.loadKnowledgeChunk = state.loadKnowledgeChunk || loadKnowledgeChunk;
+  const hosted = createHostedHandler(settings, state);
+  const demo = createDemoHandler(settings, process.env.APP_DEMO_SECRET && endpoint ? {
+    secret: process.env.APP_DEMO_SECRET,
+    stateFor: (sid) => remoteState(endpoint, stateKey, 'fixture', { demo: sid })
+  } : undefined);
+  return async (request, response) => {
+    if (!await demo(request, response)) await hosted(request, response);
+  };
+}
+
 export default async function handle(request, response) {
   try {
     application ||= (async () => {
       const key = process.env.MODEL_URL === 'https://ai-gateway.vercel.sh/v1' ? getVercelOidcToken : undefined;
       const configuration = process.env.APP_BUSINESSES_JSON ? JSON.parse(process.env.APP_BUSINESSES_JSON) : undefined;
       const settings = await readSettings(process.env, { modelKey: key, configuration });
-      const state = process.env.WATSON_STATE_URL
-        ? remoteState(process.env.WATSON_STATE_URL, process.env.WATSON_STATE_BRIDGE_KEY, settings.mode)
-        : blobState(settings.mode);
-      settings.saveKnowledgeChunk = state.saveKnowledgeChunk || saveKnowledgeChunk;
-      settings.loadKnowledgeChunk = state.loadKnowledgeChunk || loadKnowledgeChunk;
-      const hosted = createHostedHandler(settings, state);
-      const demo = createDemoHandler(settings, process.env.APP_DEMO_SECRET && process.env.WATSON_STATE_URL ? {
-        secret: process.env.APP_DEMO_SECRET,
-        stateFor: (sid) => remoteState(process.env.WATSON_STATE_URL, process.env.WATSON_STATE_BRIDGE_KEY, 'fixture', { demo: sid })
-      } : undefined);
+      const { WATSON_STATE_URL: stateUrl, WATSON_STATE_BRIDGE_KEY: stateKey } = process.env;
+      const relay = relayLocation(stateUrl, stateKey);
+      if (!relay) return applicationFor(settings, stateUrl, stateKey);
+      let activeOrigin;
+      let run;
       return async (req, res) => {
-        if (!await demo(req, res)) await hosted(req, res);
+        if (requestedUrl(req) === relayRegistrationPath) return updateRelay(req, res, relay, settings.publicOrigin);
+        const origin = await relay.current();
+        if (!run || activeOrigin !== origin) {
+          run = applicationFor(settings, stateUrl, stateKey, origin);
+          activeOrigin = origin;
+        }
+        await run(req, res);
       };
     })();
     const run = await application;
