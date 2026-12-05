@@ -1,36 +1,16 @@
-import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
 import { getVercelOidcToken } from '@vercel/oidc';
 import { readSettings } from '../server/config.mjs';
 import { createHostedHandler } from '../server/hosted.mjs';
-
-const statePath = 'fixture/otmetka.sqlite';
-const blobOptions = { access: 'private' };
-const state = {
-  async read() {
-    const blob = await get(statePath, { ...blobOptions, useCache: false, abortSignal: AbortSignal.timeout(6000) });
-    if (!blob) return null;
-    if (!blob.stream || !blob.blob?.etag) throw new Error('Missing fixture snapshot metadata');
-    const data = Buffer.from(await new Response(blob.stream).arrayBuffer());
-    return { data, etag: blob.blob.etag };
-  },
-  async write(data, etag) {
-    try {
-      await put(statePath, data, { ...blobOptions, allowOverwrite: !!etag, ...(etag && { ifMatch: etag }),
-        contentType: 'application/vnd.sqlite3', abortSignal: AbortSignal.timeout(7000) });
-      return true;
-    } catch (error) {
-      if (error instanceof BlobPreconditionFailedError || (!etag && (await this.read()))) return false;
-      throw error;
-    }
-  }
-};
+import { blobState } from '../server/blob-state.mjs';
 
 let application;
 export default async function handle(request, response) {
   try {
     application ||= (async () => {
       const key = process.env.MODEL_URL === 'https://ai-gateway.vercel.sh/v1' ? getVercelOidcToken : undefined;
-      return createHostedHandler(await readSettings(process.env, { modelKey: key }), state);
+      const configuration = process.env.APP_BUSINESSES_JSON ? JSON.parse(process.env.APP_BUSINESSES_JSON) : undefined;
+      const settings = await readSettings(process.env, { modelKey: key, configuration });
+      return createHostedHandler(settings, blobState(settings.mode));
     })();
     const run = await application;
     await run(request, response);

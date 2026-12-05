@@ -13,6 +13,7 @@ export class Payments {
     const reserved = this.store.reserveCreation({ org, chat, actor, orderId, version, approval, catalog, accepted });
     if (!reserved.fresh) return reserved.order;
     const { attempt } = reserved;
+    await this.settings.beforeMcpCreate?.();
     const start = performance.now();
     try {
       const result = await this.mcp.create(org, attempt);

@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
+import { digest, tokenPattern } from './config.mjs';
 
 const database = 'otmetka.sqlite';
 const stateless = new Set(['/openapi.json', '/api/session', '/api/v1/session']);
@@ -54,41 +55,63 @@ function failure(output, error) {
 }
 
 export function createHostedHandler(settings, state) {
-  if (settings.mode !== 'fixture' || !settings.publicOrigin) throw new Error('Vercel requires a separate public fixture instance');
+  const official = settings.mode === 'live';
+  if (!settings.publicOrigin || (official && !state.acquire)) throw new Error('Hosted store configuration is incomplete');
   const budgets = new Map();
   return async (request, output) => {
     try {
       const url = requestedUrl(request);
       const raw = await requestBody(request);
       const path = url.split('?')[0];
-      const useSnapshot = !stateless.has(path);
+      const api = path.startsWith('/api/');
+      const header = request.headers.authorization || '';
+      const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
+      const authorized = tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
+      const useSnapshot = !stateless.has(path) && (!api || authorized);
       for (let attempt = 0; attempt < 4; attempt++) {
-        const previous = useSnapshot ? await state.read() : null;
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));
         const file = join(dir, database);
+        let previous;
+        let lease;
         let app;
         let next;
         const response = bufferResponse();
         try {
-          if (previous) await writeFile(file, previous.data, { mode: 0o600 });
+          if (official && api && useSnapshot && request.method === 'POST') lease = await state.acquire();
+          previous = lease || (useSnapshot ? await state.read() : null);
+          if (previous?.data) await writeFile(file, previous.data, { mode: 0o600 });
+          async function snapshot() {
+            app.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+            return readFile(file);
+          }
+          const oidc = request.headers['x-vercel-oidc-token'];
+          const model = settings.model.url === 'https://ai-gateway.vercel.sh/v1' && typeof settings.model.key === 'function' &&
+            typeof oidc === 'string' ? { ...settings.model, key: oidc } : settings.model;
           app = makeApplication({ ...settings, dataDir: dir, origin: settings.publicOrigin,
-            hostedCheckout: true, recheckInContext: true }, { budgets, embeddedFixture: true });
+            model, hostedCheckout: !official, recheckInContext: true,
+            ...(lease && { beforeMcpCreate: async () => lease.checkpoint(await snapshot()) })
+          }, { budgets, embeddedFixture: !official });
           const before = app.store.get('SELECT total_changes() AS count').count;
+          if (lease) app.store.expireSends(Date.now() - settings.mcpTimeout - 10_000);
           const copy = Object.assign(Readable.from([raw]), { url, method: request.method, headers: request.headers,
             socket: request.socket });
           await app.handlePublic(copy, response);
           const changed = useSnapshot && app.store.get('SELECT total_changes() AS count').count !== before;
           if (changed) {
             app.store.cleanup(settings.retention);
-            app.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-            next = await readFile(file);
+            next = await snapshot();
+          }
+          if (lease) {
+            await lease.finish(next);
+            lease = null;
           }
         } finally {
           app?.store.db.close();
           await rm(dir, { recursive: true, force: true });
+          await lease?.finish().catch(() => {});
         }
         // The MCP fixture changes only this SQLite snapshot, so a failed compare-and-swap is safe to retry.
-        if (next && !await state.write(next, previous?.etag)) {
+        if (!official && next && !await state.write(next, previous?.etag)) {
           await pause(20 * (attempt + 1));
           continue;
         }

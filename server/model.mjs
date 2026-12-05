@@ -69,7 +69,10 @@ export class LanguageModel {
       ? { model: name, messages: conversation, stream: false, think: false, format,
           options: { temperature: 0, num_ctx: 4096, num_predict: 650 } }
       : { model: name, messages: conversation, temperature: 0,
+          max_tokens: 650,
           response_format: { type: 'json_schema', json_schema: { name: 'chat_extraction', strict: true, schema: format } } };
+    let responseStatus;
+    let providerCode;
     try {
       const credential = typeof key === 'function' ? await key() : key;
       const response = await fetch(url + (ollama ? '/api/chat' : '/chat/completions'), {
@@ -78,13 +81,20 @@ export class LanguageModel {
         headers: { 'content-type': 'application/json', ...(credential && { authorization: 'Bearer ' + credential }) },
         body: JSON.stringify(body)
       });
-      if (!response.ok) throw new Error('model_http_' + response.status);
+      responseStatus = response.status;
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        const code = detail?.error?.code ?? detail?.error?.type;
+        if (typeof code === 'string' && /^[a-z0-9._-]{1,60}$/i.test(code)) providerCode = code;
+        throw new Error('model_http');
+      }
       const data = await response.json();
       const content = ollama ? data.message?.content : data.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || content.length > 10_000) throw new Error('model_response');
       return extraction.parse(JSON.parse(content));
     } catch (error) {
       const timeoutReached = ['TimeoutError', 'AbortError'].includes(error.name);
+      if (process.env.VERCEL) console.error(JSON.stringify({ event: 'model_request', provider, responseStatus, providerCode, kind: error.name }));
       throw new AppError(503, timeoutReached ? 'model_timeout' : 'model_unavailable',
         timeoutReached ? 'Модель не успела разобрать сообщение. Повторите разбор.'
           : 'Модель не дала проверяемый ответ. Проверьте подключение модели и повторите разбор.');

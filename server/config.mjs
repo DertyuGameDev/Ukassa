@@ -97,7 +97,7 @@ async function fixtureConfig() {
   };
 }
 
-export async function readSettings(env = process.env, { modelKey } = {}) {
+export async function readSettings(env = process.env, { modelKey, configuration } = {}) {
   const mode = env.APP_MODE || 'fixture';
   if (!['fixture', 'live'].includes(mode)) throw new Error('APP_MODE must be fixture or live');
   const provider = env.MODEL_PROVIDER || 'ollama';
@@ -122,9 +122,9 @@ export async function readSettings(env = process.env, { modelKey } = {}) {
     throw new Error('APP_ALLOWED_ORIGINS must contain exact HTTPS or Chrome extension origins');
   }
   const configDir = resolve(root, env.CONFIG_DIR || 'config');
-  const bundledFixture = mode === 'fixture' && !publicOrigin && !env.APP_BUSINESSES_FILE;
-  const rawConfig = bundledFixture ? await fixtureConfig()
-    : JSON.parse(await readFile(resolve(configDir, env.APP_BUSINESSES_FILE || 'local.json'), 'utf8'));
+  const bundledFixture = mode === 'fixture' && !publicOrigin && !env.APP_BUSINESSES_FILE && !configuration;
+  const rawConfig = configuration ?? (bundledFixture ? await fixtureConfig()
+    : JSON.parse(await readFile(resolve(configDir, env.APP_BUSINESSES_FILE || 'local.json'), 'utf8')));
   const config = businesses.parse(rawConfig);
   if (!bundledFixture && mode === 'fixture') {
     for (const org of config.organizations) org.storeRef = 'fixture-' + org.id;
