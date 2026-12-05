@@ -12,6 +12,7 @@ import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
+import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -19,6 +20,7 @@ function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.end(type.startsWith('application/json') ? JSON.stringify(data) : data);
 }
 const json = (res, value) => respond(res, 200, value);
+const paymentRequest = /(?<![\p{L}\p{N}])(?:беру|бер[её]м|покупаю|покупаем|готов[аы]? оплатить|пришлите ссылку|скиньте ссылку|хочу купить)(?![\p{L}\p{N}])/iu;
 
 async function readBody(req, format = 'json', sizeLimit = 12_000) {
   const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
@@ -70,6 +72,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   if (embeddedFixture && fixture) settings.embeddedMcp = (org) => fixture.localTransport(org);
   const payments = new Payments(store, settings);
   const agent = new Agent(store, payments, settings);
+  const knowledge = new Knowledge(store, settings);
 
   function limit(key, ceiling) {
     const now = Date.now();
@@ -149,7 +152,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     authorizeModelBridge(req);
     limit('codex-model-bridge', 25);
     const data = await readBody(req, 'json', attachmentBodyLimit);
-    requireInput(data && ['extract', 'attachment', 'history'].includes(data.task));
+    requireInput(data && ['extract', 'attachment', 'history', 'knowledge'].includes(data.task));
     const model = { ...settings.model, provider: 'codex', codexUrl: undefined, timeout: 47_000 };
     const result = await (data.task === 'extract' ? codexExtract(model, data.input) : assistantTask(model, data.task, data.input));
     return json(res, result);
@@ -258,16 +261,37 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
-    const bodyLimit = path === '/api/attachment' ? attachmentBodyLimit : path === '/api/recommendations' ? historyBodyLimit : undefined;
+    const bodyLimit = path === '/api/attachment' ? attachmentBodyLimit
+      : path === '/api/recommendations' ? historyBodyLimit : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (path === '/api/knowledge' || path.startsWith('/api/knowledge/')) {
+      if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки базы доступны администратору магазина.');
+      if (path === '/api/knowledge') return json(res, knowledge.details(org));
+      if (path === '/api/knowledge/file') {
+        limit('knowledge-upload:' + actor.id, 140);
+        return json(res, await knowledge.upload(org, input));
+      }
+      if (path === '/api/knowledge/settings') return json(res, knowledge.update(org, input));
+      if (path === '/api/knowledge/guide') {
+        limit('knowledge-guide:' + actor.id, 4);
+        return json(res, await knowledge.compile(org));
+      }
+      if (org.storeRef !== input.shopId) throw new AppError(403, 'shop_scope', 'Shop ID не совпадает с подключённым магазином.');
+      limit('knowledge-register:' + actor.id, 6);
+      await payments.mcp.smoke(org);
+      return json(res, knowledge.register(org, input.shopId));
+    }
     if (path === '/api/attachment' || path === '/api/recommendations') {
       limit(path + ':' + actor.id, 12);
       const attachment = path === '/api/attachment';
-      return json(res, await assistantTask(settings.model, attachment ? 'attachment' : 'history',
-        attachment ? input.attachment : input.messages));
+      const guide = !attachment && knowledge.current(org)?.guide;
+      const result = await assistantTask(settings.model, attachment ? 'attachment' : 'history',
+        attachment ? input.attachment : { messages:input.messages,
+          sources:knowledge.sources(org, input.messages.at(-1).text), ...(guide && { guide }) });
+      return json(res, result);
     }
     if (path === '/api/setup') {
       if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки доступны администратору.');
@@ -293,7 +317,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
             title: order.snapshot.items.map(({ name }) => name).join(', '),
             amountMinor: order.snapshot.amountMinor, status: attempt?.provider_status || attempt?.state || 'draft' };
         }),
-        card: selected && agent.card(selected, actor.id)
+        card: selected && agent.card(selected, actor.id), knowledge: knowledge.status(org)
       });
     }
     if (path === '/api/analyze' || path === '/api/confirm') {
@@ -302,7 +326,17 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
           limit('analyze:' + actor.id, 30);
           requireInput(new Set(input.messages.map(({ id }) => id)).size === input.messages.length &&
             input.messages.some(({ id }) => id === input.targetId) && !(input.separate && input.orderId));
-          return agent.analyze({ ...input, org, chat, actor: actor.id });
+          const policy = input.auto && knowledge.status(org);
+          if (input.auto && (!policy.ready || !policy.autoDraft)) {
+            throw new AppError(403, 'auto_disabled', 'Включите автоматические черновики для подключённой базы.');
+          }
+          const result = await agent.analyze({ ...input, org, chat, actor: actor.id });
+          if (!policy?.autoPay || settings.mode !== 'live' || result.action !== 'approve' || !result.card?.approval ||
+              result.card.snapshot.conflicts.length || actor.permissions && !actor.permissions.includes('confirm') ||
+              !paymentRequest.test(input.messages.find(({ id }) => id === input.targetId).text)) return result;
+          const { id: orderId, version, approval } = result.card;
+          const order = await payments.confirm({ org, chat, actor: actor.id, orderId, version, approval });
+          return { ...result, card: agent.card(order, actor.id) };
         }
         limit('confirm:' + actor.id, 25);
         const order = await payments.confirm({ ...input, org, chat, actor: actor.id });

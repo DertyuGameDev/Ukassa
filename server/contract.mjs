@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { attachmentInput, historyInput } from './assistant.mjs';
+import { knowledgeRoutes } from './knowledge.mjs';
 
 const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
@@ -14,7 +15,7 @@ export const routes = {
   '/api/context': z.strictObject({ ...context, orderId: uuid.optional() }),
   '/api/analyze': z.strictObject({
     ...context, orderId: uuid.optional(), separate: z.boolean().optional(),
-    messages: z.array(z.strictObject({ id: messageId, text: z.string().trim().min(1).max(800) })).min(1).max(4),
+    auto: z.boolean().optional(), messages: z.array(z.strictObject({ id: messageId, text: z.string().trim().min(1).max(800) })).min(1).max(4),
     targetId: messageId
   }),
   '/api/confirm': z.strictObject({
@@ -24,7 +25,8 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
-  '/api/setup': z.strictObject({ org: context.org })
+  '/api/setup': z.strictObject({ org: context.org }),
+  ...knowledgeRoutes
 };
 
 const string = { type: 'string' };
@@ -87,6 +89,11 @@ export function openApiDocument(origin) {
       '/api/v1/analyze': post('/api/analyze', 'Analysis', 'Разбор фразы и предложение к подтверждению', true),
       '/api/v1/attachment': post('/api/attachment', 'Attachment', 'Текст и содержание файла'),
       '/api/v1/recommendations': post('/api/recommendations', 'Recommendation', 'Следующий шаг на основе истории текущего диалога'),
+      '/api/v1/knowledge': post('/api/knowledge', 'Knowledge', 'Состояние и файлы базы магазина'),
+      '/api/v1/knowledge/register': post('/api/knowledge/register', 'Knowledge', 'Регистрация базы по проверенному Shop ID'),
+      '/api/v1/knowledge/file': post('/api/knowledge/file', 'Upload', 'Загрузка части файла базы'),
+      '/api/v1/knowledge/settings': post('/api/knowledge/settings', 'Knowledge', 'Автоматизация активного диалога'),
+      '/api/v1/knowledge/guide': post('/api/knowledge/guide', 'Knowledge', 'Обновление указателя источников'),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
       '/api/v1/check': post('/api/check', 'Card', 'Сверка связанного платежа через MCP'),
       '/api/v1/orders/{orderId}': { get: { operationId: 'getOrder', summary: 'Сохранённая карточка заказа',
@@ -116,6 +123,9 @@ export function openApiDocument(origin) {
           { checkout: { const: 'hosted' }, testExample: string, assistant: bool }),
         Attachment: object({ text: string, summary: string }),
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
+        KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool }),
+        Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, guide: string, files: array({ type:'object' }) }, { shopId: string }),
+        Upload: object({ received: integer, complete: bool }),
         Source: object({ name: string, id: string, version: string, updatedAt: date }),
         Item: object({ id: string, name: string, quantity: nullable(integer), unitMinor: integer, currency, available: bool, terms: string, source: reference('Source') }),
         ReportedPrice: object({ messageId: string, quote: string, amountMinor: integer, expected: integer, scope: choices('unit', 'total') }),
@@ -130,7 +140,7 @@ export function openApiDocument(origin) {
           payment: nullable(reference('Payment')), journal: array(reference('JournalEntry'))
         }),
         OrderBrief: object({ id, number: string, title: string, amountMinor: integer, status: persistence }),
-        Context: object({ orders: array(reference('OrderBrief')), card: nullable(reference('Card')) }),
+        Context: object({ orders: array(reference('OrderBrief')), card: nullable(reference('Card')) }, { knowledge: reference('KnowledgeState') }),
         Analysis: object({ intent: string, action: string, reason: string },
           { card: reference('Card'), facts: array(reference('Item')), draft: string }),
         Usage: object({ org: string, month: string, timezone: { const: 'Europe/Moscow' }, processingCount: integer,

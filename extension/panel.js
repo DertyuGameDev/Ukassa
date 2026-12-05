@@ -30,6 +30,10 @@
           <div class="chat-meta tiny"><span class="chat-name" id="chat">Откройте переписку</span><span id="mode">Тест</span></div>
         </section>
       <div class="scroll">
+        <div id="knowledge-gate" class="knowledge-gate" hidden>
+          <strong>База данных не найдена</strong>
+          <p>Подключите Shop ID и добавьте источники компании в настройках.</p>
+        </div>
         <section class="section" id="source-section" aria-labelledby="source-heading">
           <h2 id="source-heading">Сообщение клиента</h2>
           <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
@@ -107,7 +111,7 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, orders: [], selection: '',
-    card: null, analysis: null, assistant: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
+    card: null, analysis: null, assistant: null, knowledge: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
   };
   const labels = { draft: 'Черновик', pending: 'Ожидает оплату', succeeded: 'Оплачен', canceled: 'Отменён', unknown: 'Уточняется' };
   const examples = {
@@ -130,6 +134,9 @@
   let lastSync = 0;
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
   let announcing = '';
+  let latestIncomingId;
+  let automaticFrame;
+  const incomingObserver = new MutationObserver(() => void processIncoming());
 
   const rub = (minor) => new Intl.NumberFormat('ru-RU', {
     style: 'currency', currency: 'RUB', maximumFractionDigits: minor % 100 ? 2 : 0
@@ -289,13 +296,17 @@
     const quoted = state.analysis?.facts || [];
     visible('quote-facts', !!quoted.length);
     updateChildren('quote-facts', quoted, () => factRows(quoted));
-    get('analyze').disabled = !state.org || !state.frame || !!state.busy;
-    write('analyze', state.busy === 'analyze' ? 'Разбираем сообщение…' : 'Разобрать сообщение');
+    const needsKnowledge = state.session?.mode === 'live' && !state.knowledge?.ready;
+    visible('knowledge-gate', !!state.frame && (!state.session || needsKnowledge));
+    get('analyze').disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
+    get('sample-analyze').disabled ||= needsKnowledge;
+    write('analyze', state.busy === 'auto' ? 'Готовим ответ…'
+      : state.busy === 'analyze' ? 'Разбираем сообщение…' : 'Разобрать сообщение');
     const assistant = !!state.session?.assistant;
     visible('pick-file', assistant);
     visible('assistant-actions', assistant);
     for (const id of ['pick-file', 'read-history', 'read-media', 'analyze-attachment']) {
-      get(id).disabled = !state.org || !state.frame || !!state.busy;
+      get(id).disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
     }
     write('pick-file', state.busy === 'attachment' ? 'Читаем…' : 'Файл');
     write('read-history', state.busy === 'history' ? 'Смотрим историю…' : 'По истории');
@@ -322,7 +333,7 @@
 
   function clear({ keepFrame = false } = {}) {
     state.epoch += 1;
-    Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, captured: '', selection: '',
+    Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, knowledge: null, captured: '', selection: '',
       error: '', busy: '', accepted: false, message: '' });
     if (!keepFrame) state.frame = null;
     announce('');
@@ -334,6 +345,7 @@
     if (state.frame?.key !== frame?.key || state.frame?.list !== frame?.list) {
       clear();
       state.frame = frame;
+      watchIncoming(frame);
       render();
       lastSync = 0;
     } else {
@@ -369,6 +381,7 @@
         state.busy = '';
         render();
         void sync(true);
+        queueMicrotask(() => void processIncoming());
       }
     }
   }
@@ -426,6 +439,7 @@
         ...(selection && selection !== 'new' && { orderId: selection }) });
       if (!stillHere(epoch, frame) || state.busy || state.selection !== selection) return;
       state.orders = response.orders;
+      state.knowledge = response.knowledge ?? null;
       if (selection !== 'new') showCard(response.card);
       readyError = '';
     } catch (error) {
@@ -487,12 +501,13 @@
     panel.inert = !open;
     dock(open, true);
     if (open) {
-      updateFrame();
+      watchIncoming(updateFrame());
       if (focus) get('close').focus({ preventScroll: true });
       void refreshSession();
     } else {
       state.epoch += 1;
       state.busy = '';
+      watchIncoming(null);
       get('open').focus({ preventScroll: true });
     }
   }
@@ -517,11 +532,11 @@
     void sync(true);
   });
   get('analyze').addEventListener('pointerdown', () => { queuedSelection = adapter.selection(updateFrame()); });
-  function analyze(example = null) {
-    return grant('analyze', async ({ org, chat, frame, epoch }) => {
+  function analyze(example = null, automatic = null) {
+    return grant(automatic ? 'auto' : 'analyze', async ({ org, chat, frame, epoch }) => {
       const sample = example ? { id: 'example-' + crypto.randomUUID(), text: example } : null;
-      const data = sample ? { messages: [sample], targetId: sample.id, text: sample.text }
-        : adapter.capture(frame, queuedSelection || adapter.selection(frame), get('neighbor').checked);
+      const data = automatic || (sample ? { messages: [sample], targetId: sample.id, text: sample.text }
+        : adapter.capture(frame, queuedSelection || adapter.selection(frame), get('neighbor').checked));
       queuedSelection = null;
       if (!data) throw new Error('В текущем диалоге нет видимого сообщения. Выделите текст или прокрутите чат.');
       state.captured = data.text;
@@ -529,6 +544,7 @@
       render();
       const orderId = state.selection === 'new' ? null : state.selection;
       const result = await api('/api/analyze', { org, chat, targetId: data.targetId, messages: data.messages,
+        ...(automatic && { auto: true }),
         ...(orderId && { orderId }), ...(state.selection === 'new' && { separate: true }) });
       if (!stillHere(epoch, frame)) return;
       state.analysis = result;
@@ -542,8 +558,33 @@
       } else if (result.action === 'choose_order') {
         get('order').focus({ preventScroll: true });
       }
+      if (automatic && stillHere(epoch, frame) && offerAllowed()) {
+        const draft = result.card?.draft || result.draft ||
+          (result.action === 'clarify' ? result.reason : '');
+        if (draft && (await rpc({ kind:'active', href:location.href }))?.data && stillHere(epoch, frame)) {
+          state.message = adapter.insert(frame, draft) || 'Черновик готов в поле ответа.';
+        }
+      }
       announce(result.reason || '');
     });
+  }
+  function watchIncoming(frame) {
+    if (automaticFrame?.list === frame?.list) return;
+    incomingObserver.disconnect();
+    automaticFrame = frame;
+    latestIncomingId = frame ? adapter.latestIncoming(frame)?.targetId : undefined;
+    if (frame) incomingObserver.observe(frame.list, { childList: true, subtree: true });
+  }
+
+  function processIncoming() {
+    if (!state.opened || !automaticFrame || !state.knowledge?.ready || !state.knowledge.autoDraft ||
+        state.busy || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    const data = adapter.latestIncoming(automaticFrame);
+    if (!data || latestIncomingId === data.targetId) return;
+    if (latestIncomingId && /^\d+$/.test(latestIncomingId) && /^\d+$/.test(data.targetId) &&
+        BigInt(data.targetId) <= BigInt(latestIncomingId)) return;
+    latestIncomingId = data.targetId;
+    return analyze(null, data);
   }
   get('analyze').addEventListener('click', () => void analyze());
   get('pick-file').addEventListener('click', () => get('chat-file').click());

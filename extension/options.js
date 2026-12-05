@@ -1,5 +1,8 @@
 const el = (id) => document.getElementById(id);
 const call = (message) => chrome.runtime.sendMessage(message);
+const chunkBytes = 640_000;
+let profile;
+let includeKnowledge = false;
 el('server').textContent = (OT_CONFIG.remote ? 'HTTPS-стенд · ' : 'Локальное приложение · ') + new URL(OT_CONFIG.origin).host;
 el('access-file-label').hidden = !OT_CONFIG.remote;
 const scope = document.body;
@@ -19,6 +22,9 @@ function showAccount(data) {
   const admins = data?.organizations.filter(({ role }) => role === 'admin') || [];
   el('setup').hidden = !admins.length;
   el('org').replaceChildren(...admins.map(({ name, id }) => new Option(name, id)));
+  includeKnowledge = data?.mode === 'live' && !!admins.length;
+  el('knowledge-settings').hidden = !includeKnowledge;
+  if (includeKnowledge) void loadKnowledge();
 }
 
 async function login(key, control) {
@@ -81,6 +87,122 @@ el('setup').addEventListener('submit', async (event) => {
     }
     el('message').textContent = result.data ? 'Каталог и инструменты доступны.' : result.message;
   } finally { event.submitter.disabled = false; }
+});
+
+async function knowledge(path = '', data = {}, org = el('org').value) {
+  const result = await call({ kind:'api', path:'/api/knowledge' + path, body:{ org, ...data } });
+  if (!result.data) {
+    const error = new Error(result.message || 'База недоступна.');
+    error.code = result.code;
+    throw error;
+  }
+  return result.data;
+}
+
+function showKnowledge(data) {
+  profile = data;
+  el('register-shop').hidden = !!data.registered;
+  el('knowledge-account').hidden = !data.registered;
+  el('registered-shop').textContent = data.shopId ? 'Магазин ' + data.shopId : '';
+  el('knowledge-status').textContent = !data.registered ? 'База данных не найдена. Подключите магазин.'
+    : data.ready ? 'База подключена.' : 'Добавьте первый источник о компании.';
+  el('auto-draft').checked = data.autoDraft;
+  el('auto-pay').checked = data.autoPay;
+  el('auto-draft').disabled = !data.ready;
+  el('auto-pay').disabled = !data.ready || !data.autoDraft;
+  el('knowledge-guide').textContent = data.guide || 'Указатель появится после обработки читаемых документов.';
+  el('compile-guide').disabled = !data.files.some((file) => file.indexed);
+  el('knowledge-files').replaceChildren(...data.files.map((file) => {
+    const row = document.createElement('li');
+    row.textContent = file.name + ' · ' + (file.received < file.size ? 'Загрузка не завершена' : file.indexed ? 'Доступен для поиска' : 'Сохранён');
+    return row;
+  }));
+}
+
+async function loadKnowledge() {
+  const org = el('org').value;
+  profile = null;
+  el('register-shop').hidden = true;
+  el('knowledge-account').hidden = true;
+  if (!org || !includeKnowledge) return;
+  try {
+    const result = await knowledge('', {}, org);
+    if (org === el('org').value && includeKnowledge) showKnowledge(result);
+  } catch (error) {
+    el('knowledge-status').textContent = error.message;
+  }
+}
+
+el('org').addEventListener('change', () => void loadKnowledge());
+el('register-shop').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void knowledgeAction(event.submitter, () => knowledge('/register', { shopId:el('shop-id').value.trim() }));
+});
+el('auto-draft').addEventListener('change', () => {
+  const active = el('auto-draft').checked;
+  el('auto-pay').disabled = !active;
+  if (!active) el('auto-pay').checked = false;
+});
+el('automation').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void knowledgeAction(event.submitter, () => knowledge('/settings', {
+    autoDraft:el('auto-draft').checked, autoPay:el('auto-pay').checked
+  }));
+});
+el('compile-guide').addEventListener('click', (event) => {
+  void knowledgeAction(event.currentTarget, () => knowledge('/guide'));
+});
+
+async function knowledgeAction(button, run) {
+  const org = el('org').value;
+  button.disabled = true;
+  el('knowledge-status').textContent = 'Обновляем базу…';
+  try {
+    const result = await run();
+    if (el('org').value === org && includeKnowledge) showKnowledge(result);
+  } catch (error) {
+    el('knowledge-status').textContent = error.message;
+  } finally { button.disabled = false; }
+}
+
+function readChunk(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+    reader.onerror = () => reject(new Error('Файл не удалось прочитать.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+el('upload-facts').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!profile?.registered) return;
+  const org = el('org').value;
+  const files = Array.from(el('facts-files').files);
+  void knowledgeAction(event.submitter, async () => {
+    let skipped = 0;
+    for (const file of files) {
+      if (!file.size || file.size > 48_000_000) { skipped++; continue; }
+      const meta = { id:crypto.randomUUID(), name:file.name.slice(0, 190), mime:file.type.slice(0, 110), size:file.size };
+      for (let offset = 0; offset < file.size;) {
+        el('knowledge-status').textContent = file.name + ' · ' + Math.floor(100 * offset / file.size) + '%';
+        const data = await readChunk(file.slice(offset, offset + chunkBytes));
+        const params = { ...meta, offset, data };
+        const saved = await knowledge('/file', params, org).catch(async (error) => {
+          if (!['storage_busy', 'offline'].includes(error.code)) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          return knowledge('/file', params, org);
+        });
+        if (saved.received <= offset) throw new Error('Сервер не подтвердил часть файла.');
+        offset = saved.received;
+      }
+    }
+    el('facts-files').value = '';
+    const state = await knowledge('', {}, org);
+    if (skipped) el('upload-hint').textContent = 'Пропущено пустых файлов или файлов больше 48 МБ — ' + skipped;
+    if (state.files.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
+    return state;
+  });
 });
 call({ kind: 'theme' }).then(({ data }) => applyTheme(data));
 chrome.storage.onChanged.addListener((changes, area) => {

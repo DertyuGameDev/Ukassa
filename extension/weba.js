@@ -109,6 +109,13 @@
       element.closest(messageSelector) && within(element, context.list)) || null;
   }
 
+  function latestIncoming(context) {
+    if (!context || context.key !== routeKey()) return null;
+    const element = [...context.list.querySelectorAll(messageSelector)].findLast((item) =>
+      !item.classList.contains('own') && within(item, context.list) && textOf(item));
+    return element ? capture(context, { element, text: textOf(element) }, true) : null;
+  }
+
   function insert(context, text) {
     const chat = current();
     if (!chat || chat.key !== context.key || chat.list !== context.list || !chat.composer ||
@@ -176,5 +183,5 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, attachment, insert, dock, theme, chatHash };
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, attachment, latestIncoming, insert, dock, theme, chatHash };
 })();

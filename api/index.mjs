@@ -1,4 +1,5 @@
 import { getVercelOidcToken } from '@vercel/oidc';
+import { put } from '@vercel/blob';
 import { readSettings } from '../server/config.mjs';
 import { createHostedHandler } from '../server/hosted.mjs';
 import { blobState } from '../server/blob-state.mjs';
@@ -10,6 +11,9 @@ export default async function handle(request, response) {
       const key = process.env.MODEL_URL === 'https://ai-gateway.vercel.sh/v1' ? getVercelOidcToken : undefined;
       const configuration = process.env.APP_BUSINESSES_JSON ? JSON.parse(process.env.APP_BUSINESSES_JSON) : undefined;
       const settings = await readSettings(process.env, { modelKey: key, configuration });
+      settings.saveKnowledgeChunk = (shop, file, offset, bytes) =>
+        put(`watson/knowledge/${shop}/${file}/${offset}`, bytes, { access:'private', allowOverwrite:true,
+          contentType:'application/octet-stream', abortSignal:AbortSignal.timeout(8000) });
       return createHostedHandler(settings, blobState(settings.mode));
     })();
     const run = await application;

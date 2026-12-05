@@ -81,6 +81,16 @@ const schema = `
     PRIMARY KEY (org, order_id)
   );
   CREATE INDEX IF NOT EXISTS processed_period ON processed_orders(org, processed);
+  CREATE TABLE IF NOT EXISTS knowledge_shops (
+    shop_ref TEXT PRIMARY KEY, org TEXT NOT NULL UNIQUE,
+    guide TEXT NOT NULL DEFAULT '', auto_draft INTEGER NOT NULL DEFAULT 0, auto_pay INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS knowledge_files (
+    shop_ref TEXT NOT NULL REFERENCES knowledge_shops(shop_ref),
+    id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+    received INTEGER NOT NULL, excerpt TEXT NOT NULL, updated INTEGER NOT NULL,
+    PRIMARY KEY (shop_ref, id)
+  );
 `;
 
 export const processingUnitMinor = 550;
@@ -93,7 +103,7 @@ function orderData(row) {
 
 export class Store {
   constructor(settings) {
-    const { dataDir, mode } = settings;
+    const { dataDir, mode, orgs } = settings;
     this.verification = mode === 'fixture' ? 'mcp-fixture' : 'yookassa-test';
     mkdirSync(dataDir, { mode: 0o700, recursive: true });
     const dbPath = join(dataDir, 'otmetka.sqlite');
@@ -103,6 +113,12 @@ export class Store {
     this.db.exec(schema);
     try {
       this.signingKey = this.transaction(() => {
+        for (const { id, storeRef } of orgs?.values() || []) {
+          const registered = this.get('SELECT shop_ref FROM knowledge_shops WHERE org = ?', id);
+          if (registered && registered.shop_ref !== storeRef) {
+            throw new Error('Registered Shop ID changed; add a separate organization for the new store');
+          }
+        }
         this.run('INSERT OR IGNORE INTO metadata VALUES (?, ?)', 'mode', mode);
         if (this.get('SELECT value FROM metadata WHERE key = ?', 'mode').value !== mode) {
           throw new Error('Use separate database directories for fixture and live mode');
