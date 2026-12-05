@@ -57,6 +57,11 @@ const imageAssets = new Map([
   ['/demo/demo.css', ['demo.css', 'text/css; charset=utf-8']],
   ['/demo/demo.js', ['demo.js', 'text/javascript; charset=utf-8']]
 ]);
+const documentation = new Map([
+  ['/', ['api.html', 'text/html; charset=utf-8']],
+  ['/docs', ['api.html', 'text/html; charset=utf-8']],
+  ['/docs.css', ['docs.css', 'text/css; charset=utf-8']]
+]);
 
 export function makeApplication(settings, { budgets = new Map(), embeddedFixture = false } = {}) {
   const store = new Store(settings);
@@ -176,6 +181,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const url = new URL(req.url, origin);
     const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
+    const doc = req.method === 'GET' && documentation.get(path);
+    if (doc) return respond(res, 200, await readFile(join(root, 'demo', doc[0])), doc[1]);
     if (external && settings.modelBridgeHash && req.method === 'POST' && path === '/private/model/api/chat') {
       return bridgeModel(req, res);
     }
