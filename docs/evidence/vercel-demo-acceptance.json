@@ -1,0 +1,11 @@
+{
+  "checkedAt": "2026-12-05T10:44:17.099Z",
+  "client": "HTTP API",
+  "deployment": "Vercel",
+  "mode": "fixture",
+  "amountMinor": 1990,
+  "pending": "pending",
+  "completed": "succeeded",
+  "otherSessionHttp": 404,
+  "checkout": "simulator"
+}
