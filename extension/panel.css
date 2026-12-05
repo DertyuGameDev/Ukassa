@@ -107,6 +107,14 @@
 }
 .ot-root .launcher .mark { width: 28px; height: 28px; border-radius: 50%; }
 .ot-root .launcher:hover { background: var(--selected); }
+.ot-root .launcher-contact {
+  padding: 3px 7px;
+  border-radius: 14px;
+  background: var(--accent-wash);
+  color: var(--link);
+  font-size: 11px;
+  white-space: nowrap;
+}
 .ot-root .panel {
   --bg: #edf3fa;
   --surface: #e2ebf5;
@@ -545,6 +553,21 @@
   font-size: clamp(17px, 1.44vw, 24px);
   max-height: 7.5em;
 }
+.ot-root .panel .contact-proposal {
+  margin: 0 var(--panel-pad);
+  padding: clamp(13px, 1.15vw, 19px);
+  border: 1px solid var(--border);
+  border-radius: clamp(17px, 1.5vw, 25px);
+  background: linear-gradient(150deg, var(--card), var(--surface));
+}
+.ot-root .panel .contact-proposal > h2 { font-size: clamp(20px, 1.65vw, 27px); }
+.ot-root .panel .contact-proposal .draft {
+  max-height: none;
+  padding: 0;
+  background: none;
+  font-size: clamp(15px, 1.15vw, 19px);
+}
+.ot-root .panel .contact-proposal details .draft { margin: 5px 0 0 5px; }
 .ot-root .panel #deal {
   margin: 0 var(--panel-pad);
   padding: clamp(13px, 1.1vw, 18px);

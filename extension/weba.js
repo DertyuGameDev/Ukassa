@@ -4,6 +4,8 @@
   if (!permitted) return;
 
   const messageSelector = '.Message[data-message-id]';
+  const historySelector = '.Message, [data-message-id], .messages-container, .local-action-message';
+  const emptyLabel = /^(?:no messages(?: (?:here|in this chat))?(?: yet)?|(?:в этом чате |здесь )?(?:сообщений (?:пока |ещ[её] )?нет|(?:пока |ещ[её] )?нет сообщений))[\s.!…]*$/iu;
   let previousRoute;
   let previousList;
   let listBeforeChange;
@@ -102,6 +104,33 @@
       .filter(({ text }) => text).slice(-16);
   }
 
+  function hasChatHistory(context) {
+    return !!context && context.key === routeKey() && !!context.list.querySelector(historySelector);
+  }
+
+  function isEmptyDirect(context) {
+    if (!context?.composer || context.key !== routeKey() || !visible(context.composer) || !selectedList(context.list)) return false;
+    const peer = /^([1-9]\d{0,19})(?:\?|$)/u.exec(location.hash.slice(1))?.[1];
+    if (!peer || peer === '777000') return false;
+    const list = context.list;
+    const header = list.closest('#MiddleColumn')?.querySelector('.MiddleHeader:not(.search-active)');
+    if (!header || header.querySelector('.saved-dialog-avatar, .saved-messages, .replies-bot-account, .status.DotAnimation, [data-is-bot="true"]')) return false;
+    if (!fixture) {
+      const avatar = header.querySelector('.ChatInfo .Avatar[data-peer-id]');
+      // Web A displays the phone action only for supported person-to-person chats.
+      if (avatar?.dataset.peerId !== peer || !header.querySelector('.header-tools .icon-phone')) return false;
+    }
+    if (hasChatHistory(context) || list.querySelector('.Loading, [aria-busy="true"]') ||
+        list.querySelector(':scope > .Transition_slide-from, :scope > .Transition_slide-to')) return false;
+    const content = list.querySelector(':scope > .Transition_slide-active') || list;
+    for (const marker of content.querySelectorAll('.empty > span, p[dir="auto"]')) {
+      if (visible(marker) && emptyLabel.test(marker.textContent.trim().replace(/\s+/gu, ' '))) return true;
+    }
+    // The standalone first-contact profile belongs to the loaded no-message branch.
+    const contactInfo = content.querySelector('.empty > div > h3:first-child + p');
+    return !fixture && visible(contactInfo);
+  }
+
   function attachment(context) {
     if (!context || context.key !== routeKey()) return null;
     const selector = '.media-inner img, .media-inner video, img.full-media, video.full-media, .sticker-media img, .sticker-media video, .sticker-media canvas, .animated-sticker canvas';
@@ -120,7 +149,7 @@
     const chat = current();
     if (!chat || chat.key !== context.key || chat.list !== context.list || !chat.composer ||
         document.visibilityState !== 'visible' || !document.hasFocus()) return 'Сверьте открытый диалог или скопируйте черновик.';
-    if (chat.composer.textContent.trim() || chat.composer.querySelector('img, video, audio')) {
+    if (chat.composer.textContent.trim() || chat.composer.querySelector('img, video, audio, canvas, svg, [data-document-id]')) {
       return 'В поле уже есть черновик. Скопируйте ответ для ручной вставки.';
     }
     chat.composer.focus({ preventScroll: true });
@@ -183,5 +212,6 @@
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, attachment, latestIncoming, insert, dock, theme, chatHash };
+  globalThis.otmetkaWebA = { fixture, current, routeKey, selection, capture, history, hasChatHistory, isEmptyDirect,
+    attachment, latestIncoming, insert, dock, theme, chatHash };
 })();

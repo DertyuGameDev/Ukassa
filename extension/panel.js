@@ -12,7 +12,7 @@
   const root = document.createElement('div');
   root.className = 'ot-root';
   root.innerHTML = `
-    <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Watson.ai</button>
+    <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Watson.ai<span id="launcher-contact" class="launcher-contact" aria-hidden="true" hidden>Первый контакт</span></button>
     <aside class="panel" id="panel" aria-labelledby="brand" hidden inert>
       <header class="bar glass-chrome">
         <span class="mark" aria-hidden="true"></span>
@@ -41,7 +41,17 @@
             <strong id="knowledge-gate-title"></strong>
             <p id="knowledge-gate-hint"></p>
           </div>
-          <section class="section message-preview" aria-labelledby="source-heading">
+          <section class="section contact-proposal" id="outreach" aria-labelledby="outreach-heading" hidden>
+            <h2 id="outreach-heading">Первое сообщение</h2>
+            <p class="muted" id="outreach-status" role="status" hidden></p>
+            <p class="draft" id="outreach-draft" hidden></p>
+            <p class="source" id="outreach-sources" hidden></p>
+            <details class="trace" id="outreach-call" hidden>
+              <summary>Начало звонка</summary>
+              <p class="draft" id="call-opening"></p>
+            </details>
+          </section>
+          <section class="section message-preview" id="message-preview" aria-labelledby="source-heading">
             <h2 id="source-heading">Сообщение</h2>
             <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
             <blockquote class="input-fragment" id="capture" hidden></blockquote>
@@ -153,7 +163,7 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const state = {
     opened: false, epoch: 0, session: null, org: '', frame: null, orders: [], selection: '',
-    card: null, analysis: null, assistant: null, knowledge: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
+    card: null, analysis: null, assistant: null, knowledge: null, outreach: null, captured: '', error: '', busy: '', message: '', palette: '', accepted: false
   };
   const labels = { draft: 'Черновик', pending: 'Ожидает оплату', succeeded: 'Оплачен', canceled: 'Отменён', unknown: 'Уточняется' };
   const examples = {
@@ -174,13 +184,19 @@
   let syncing = false;
   let selectingOrg = false;
   let sessionRevision = 0;
+  let contextRevision = 0;
   let readyError = '';
   let lastSync = 0;
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
   let announcing = '';
   let latestIncomingId;
   let automaticFrame;
-  const incomingObserver = new MutationObserver(() => void processIncoming());
+  let closedProbe;
+  const dismissedOutreachChats = new Set();
+  const incomingObserver = new MutationObserver(() => {
+    refreshOutreachDisplay();
+    void processIncoming();
+  });
 
   const rub = (minor) => new Intl.NumberFormat('ru-RU', {
     style: 'currency', currency: 'RUB', maximumFractionDigits: minor % 100 ? 2 : 0
@@ -230,10 +246,98 @@
       (OT_CONFIG.remote && !!state.session?.testExample);
   }
 
-  function followDraft() {
+  function knowledgeUsable() {
+    return !!(state.knowledge?.ready && state.knowledge.sourceNames?.length);
+  }
+
+  function outreachScope() {
+    if (!state.opened || !state.org || selectingOrg || !knowledgeUsable() || state.orders.length ||
+        state.card || state.analysis || state.assistant || !adapter.isEmptyDirect(state.frame)) return '';
+    return JSON.stringify([state.org, state.frame.key, state.knowledge.revision ?? state.knowledge.sourceNames]);
+  }
+
+  function outreachForDisplay() {
+    const outreach = state.outreach;
+    return outreach && outreach.status !== 'skipped' && outreach.scope === outreachScope() ? outreach : null;
+  }
+
+  function refreshOutreachDisplay() {
+    if (!state.outreach) return;
+    if (adapter.hasChatHistory(state.frame)) state.outreach.status = 'skipped';
+    if (!get('outreach').hidden && !outreachForDisplay()) render();
+  }
+
+  function followDraft(outreach = outreachForDisplay()) {
     if (state.analysis?.draft) return state.analysis.draft;
     if (state.assistant?.kind === 'history' && state.assistant.draft) return state.assistant.draft;
-    return state.card?.draft || '';
+    return state.card?.draft || outreach?.draft || '';
+  }
+
+  function updateLauncher() {
+    const frame = !state.opened && document.visibilityState === 'visible' && document.hasFocus() && adapter.current();
+    const empty = frame && adapter.isEmptyDirect(frame);
+    const hint = empty && !!state.session && knowledgeUsable();
+    visible('launcher-contact', hint);
+    if (hint) get('open').setAttribute('aria-description', 'Открыть подсказку для первого сообщения');
+    else get('open').removeAttribute('aria-description');
+    if (closedProbe?.key !== adapter.routeKey()) closedProbe = null;
+    if (empty && !closedProbe && !dismissedOutreachChats.has(frame.key)) void prepareClosedOutreach(frame);
+  }
+
+  async function prepareClosedOutreach(frame) {
+    const probe = { key: frame.key };
+    closedProbe = probe;
+    const current = () => {
+      if (state.opened || selectingOrg || closedProbe !== probe || dismissedOutreachChats.has(frame.key) ||
+          document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+      const active = adapter.current();
+      return active?.key === frame.key && active.list === frame.list && adapter.isEmptyDirect(active);
+    };
+    try {
+      if (!(await rpc({ kind: 'active', href: location.href }))?.data || !current()) return;
+      const session = await api('/api/session');
+      if (!session || !current()) return;
+      const org = sessionOrg(session);
+      if (!org) return;
+      const chat = await adapter.chatHash(frame.key);
+      if (!current()) return;
+      const response = await api('/api/context', { org, chat });
+      if (!response?.knowledge?.ready || !response.knowledge.sourceNames?.length ||
+          !Array.isArray(response.orders) || response.orders.length || response.card ||
+          !current() || !(await rpc({ kind: 'active', href: location.href }))?.data || !current()) return;
+      applySession(session);
+      state.frame = frame;
+      state.orders = response.orders;
+      state.knowledge = response.knowledge;
+      lastSync = performance.now();
+      toggle(true, { focus: false, refresh: false });
+    } catch {
+      // The launcher stays available when the account or shop cannot be checked.
+    } finally {
+      if (closedProbe === probe && !state.opened && !current()) closedProbe = null;
+    }
+  }
+
+  function renderOutreach(outreach) {
+    const { status, draft, callOpening, sources } = outreach || {};
+    visible('outreach', !!outreach);
+    visible('message-preview', !outreach);
+    visible('outreach-status', status === 'loading' || status === 'failed');
+    write('outreach-status', status === 'loading' ? 'Готовим черновик по базе магазина…' : 'Черновик сейчас недоступен.');
+    visible('outreach-draft', !!draft);
+    write('outreach-draft', draft || '');
+    visible('outreach-call', !!callOpening);
+    write('call-opening', callOpening || '');
+    visible('outreach-sources', !!sources?.length);
+    write('outreach-sources', sources?.length ? 'Источники · ' + sources.join(' · ') : '');
+    const call = get('outreach-call');
+    const scope = outreach?.scope || '';
+    if (call.dataset.scope !== scope) {
+      call.open = false;
+      call.dataset.scope = scope;
+    }
+    write('draft-heading', draft ? 'Первое сообщение' : 'Черновик ответа');
+    write('insert', draft ? 'Вставить в Telegram' : 'Вставить в чат');
   }
 
   function replaceOptions(element, descriptors, value) {
@@ -312,7 +416,6 @@
     visible('confirm', mayConfirm);
     visible('next', !!card);
     visible('trace', !!card?.journal.length);
-    compactTools(mayConfirm);
     if (!card) return;
     const { payment, snapshot } = card;
     write('order-number', card.number + ' · v' + card.version);
@@ -423,7 +526,10 @@
     for (const id of ['attachment-text-label', 'attachment-text', 'analyze-attachment']) visible(id, hasText);
     panel.setAttribute('aria-busy', String(!!state.busy));
     renderDeal();
-    const draft = followDraft();
+    const outreach = outreachForDisplay();
+    renderOutreach(outreach);
+    compactTools(!get('confirm').hidden || !!outreach);
+    const draft = followDraft(outreach);
     write('draft', draft);
     write('draft-empty', get('confirm').hidden ? 'Разберите сообщение, чтобы подготовить ответ.'
       : 'Подтвердите заказ, чтобы добавить в черновик ссылку на оплату.');
@@ -440,7 +546,7 @@
 
   function clear({ keepFrame = false } = {}) {
     state.epoch += 1;
-    Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, knowledge: null, captured: '', selection: '',
+    Object.assign(state, { orders: [], card: null, analysis: null, assistant: null, knowledge: null, outreach: null, captured: '', selection: '',
       error: '', busy: '', accepted: false, message: '' });
     selectTab('order');
     if (!keepFrame) state.frame = null;
@@ -515,9 +621,13 @@
     }
   }
 
-  function applySession(session) {
-    const org = session.organizations.some(({ id }) => id === session.selectedOrg)
+  function sessionOrg(session) {
+    return session.organizations.some(({ id }) => id === session.selectedOrg)
       ? session.selectedOrg : session.organizations[0]?.id || '';
+  }
+
+  function applySession(session) {
+    const org = sessionOrg(session);
     if (org !== state.org || session.id !== state.session?.id || session.mode !== state.session?.mode) clear({ keepFrame: true });
     state.session = session;
     state.org = org;
@@ -545,6 +655,7 @@
     if (!state.opened || state.busy || syncing || document.visibilityState !== 'visible') return;
     const frame = updateFrame();
     const epoch = state.epoch;
+    const revision = contextRevision;
     if (!state.org || !frame || (!force && performance.now() - lastSync < 2100)) return;
     syncing = true;
     lastSync = performance.now();
@@ -554,16 +665,54 @@
       if (!stillHere(epoch, frame)) return;
       const response = await api('/api/context', { chat, org: state.org,
         ...(selection && selection !== 'new' && { orderId: selection }) });
-      if (!stillHere(epoch, frame) || state.busy || state.selection !== selection) return;
+      if (!stillHere(epoch, frame) || revision !== contextRevision || state.busy || state.selection !== selection) return;
       state.orders = response.orders;
       state.knowledge = response.knowledge ?? null;
       if (selection !== 'new') showCard(response.card);
       readyError = '';
     } catch (error) {
-      if (stillHere(epoch, frame)) readyError = error.message;
+      if (stillHere(epoch, frame) && revision === contextRevision) readyError = error.message;
     } finally {
       syncing = false;
       render();
+      void processOutreach();
+    }
+  }
+
+  async function processOutreach() {
+    if (state.busy || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    const scope = outreachScope();
+    if (!scope || state.outreach?.scope === scope) return;
+    const { epoch, frame, org } = state;
+    const entry = { scope, status: 'loading' };
+    const current = () => state.outreach === entry && entry.status === 'loading' && stillHere(epoch, frame) &&
+      scope === outreachScope();
+    let requested = false;
+    state.outreach = entry;
+    render();
+    try {
+      if (!(await rpc({ kind: 'active', href: location.href }))?.data || !current()) return;
+      const chat = await adapter.chatHash(frame.key);
+      if (!current()) return;
+      requested = true;
+      const data = await api('/api/outreach', { org, chat });
+      if (!current()) return;
+      const draft = typeof data?.draft === 'string' ? data.draft.trim() : '';
+      if (!draft) throw new Error('Пустой черновик.');
+      Object.assign(entry, { status: 'ready', draft,
+        callOpening: typeof data.callOpening === 'string' ? data.callOpening.trim() : '',
+        sources: Array.isArray(data.sources) ? data.sources.filter((source) => typeof source === 'string' && source.trim()) : [] });
+      announce('Первое сообщение готово');
+    } catch (error) {
+      if (current()) entry.status = error.code === 'knowledge_missing' ? 'skipped' : 'failed';
+    } finally {
+      if (state.outreach === entry) {
+        if (entry.status === 'loading') {
+          if (requested) entry.status = 'skipped';
+          else state.outreach = null;
+        }
+        render();
+      }
     }
   }
 
@@ -608,7 +757,7 @@
     adapter.dock(open, reserved, timing);
   }
 
-  function toggle(open, focus = true) {
+  function toggle(open, { focus = true, refresh = true } = {}) {
     autoOpen = false;
     if (open === state.opened) return;
     state.opened = open;
@@ -618,15 +767,24 @@
     panel.inert = !open;
     dock(open, true);
     if (open) {
+      if (state.outreach?.status !== 'ready') state.outreach = null;
       watchIncoming(updateFrame());
       if (focus) get('close').focus({ preventScroll: true });
-      void refreshSession();
+      if (refresh) void refreshSession();
+      else {
+        render();
+        void processOutreach();
+      }
     } else {
       state.epoch += 1;
       state.busy = '';
+      const key = adapter.routeKey();
+      if (key) dismissedOutreachChats.add(key);
+      if (state.outreach?.status === 'loading') state.outreach = null;
       watchIncoming(null);
       get('open').focus({ preventScroll: true });
     }
+    updateLauncher();
   }
 
   get('settings').addEventListener('click', () => void rpc({ kind: 'openOptions' }));
@@ -800,10 +958,11 @@
   get('insert').addEventListener('click', async () => {
     const frame = state.frame;
     const epoch = state.epoch;
-    const draft = followDraft();
+    const outreach = outreachForDisplay();
+    const draft = followDraft(outreach);
     if (!frame || !draft || !offerAllowed() || !stillHere(epoch, frame)) return;
     const result = await rpc({ kind: 'active', href: location.href });
-    if (!result?.data || !stillHere(epoch, frame)) return;
+    if (!result?.data || !stillHere(epoch, frame) || (outreach?.draft && outreachForDisplay() !== outreach)) return;
     state.message = adapter.insert(frame, draft) || 'Черновик в поле ввода. Проверьте и отправьте его из чата.';
     announce(state.message);
     render();
@@ -830,7 +989,16 @@
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.kind === 'toggle') toggle(!state.opened);
-    if (message?.kind === 'sessionChanged' && state.opened) void refreshSession();
+    if (message?.kind === 'sessionChanged') {
+      contextRevision += 1;
+      closedProbe = null;
+      state.knowledge = null;
+      state.outreach = null;
+      lastSync = 0;
+      render();
+      updateLauncher();
+      if (state.opened) void refreshSession();
+    }
   });
   css.addEventListener('load', syncTheme, { once: true });
   const themeObserver = new MutationObserver(syncTheme);
@@ -839,16 +1007,23 @@
   }
   window.addEventListener('resize', () => dock(state.opened));
   window.addEventListener('focus', () => { if (state.opened && !state.busy) void refreshSession(); });
-  window.addEventListener('hashchange', () => { if (state.opened) { updateFrame(); void sync(true); } });
+  window.addEventListener('hashchange', () => {
+    if (state.opened) {
+      updateFrame();
+      void sync(true);
+    } else updateLauncher();
+  });
   window.addEventListener('pagehide', () => adapter.dock(false, 0));
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     syncTheme();
-    if (autoOpen && adapter.current()) toggle(true, false);
+    if (autoOpen && adapter.current()) toggle(true, { focus: false });
     if (state.opened) {
       void processIncoming();
       void sync();
-    }
+      refreshOutreachDisplay();
+      void processOutreach();
+    } else updateLauncher();
   }, 750);
   render();
 })();

@@ -59,7 +59,7 @@ function showAccount(data) {
   const demo = demoAccount();
   el('login').hidden = !!data;
   el('account').hidden = !data;
-  el('identity').textContent = data ? data.name + ' · ' + (demo ? 'Демо' : data.mode === 'fixture' ? 'Тестовый стенд' : 'ЮKassa') : '';
+  el('identity').textContent = data ? data.name + (demo ? '' : data.mode === 'fixture' ? ' · Тестовый стенд' : ' · ЮKassa') : '';
   el('shop-choice').hidden = !data?.organizations.length;
   const choices = data?.organizations.map(({ name, id, shopId }) => new Option(
     shopId && !demo ? name + ' · Shop ID ' + shopId : name, id)) || [];
