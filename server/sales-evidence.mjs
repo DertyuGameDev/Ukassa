@@ -1,6 +1,6 @@
 import { worksheetCheckPrefix, worksheetTitlePrefix } from './xlsx-source.mjs';
 import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix, sqlTextPrefix } from './document-tables.mjs';
-import { factsForSalesProduct, selectSalesFacts } from './sales-dialogue.mjs';
+import { factsForSalesProduct, factsForSalesTopic, selectSalesFacts } from './sales-dialogue.mjs';
 
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
@@ -18,18 +18,21 @@ const headings = [
   ['category', /^(?:категория|вид страхования|тип продукта|category)(?=$|[\s(/])/iu],
   ['description', /^(?:описание|назначение|description|purpose)(?=$|[\s(/])/iu],
   ['audience', /^(?:для кого|кому подходит|возраст|аудитория|условия участия|eligibility|for whom|age)(?=$|[\s(/])/iu],
-  ['coverage', /^(?:покрытие|страховое покрытие|что покрывается|что входит|включено|coverage|covered|benefits)(?=$|[\s(/?])/iu],
+  ['limit', /^(?:лимит|страховая сумма|максимальная выплата|предел выплат(?:ы)?|coverage limit|payout limit|limit)(?=$|[\s(,/])/iu],
+  ['coverage', /^(?:покрытие|в покрытии|страховое покрытие|что покрывается|что входит|включено|coverage|covered|benefits)(?=$|[\s(/?])/iu],
   ['duration', /^(?:срок|период|длительность|продолжительность|duration|term|period)(?=$|[\s(,/])/iu],
   ['exclusions', /^(?:исключени[ея]|ограничени[ея]|не покрывается|что не покрывается|exclusions?|limitations?)(?=$|[\s(/?])/iu],
   ['price', /^(?:цена|стоимость|взнос|премия|страховая премия|price|cost|premium)(?=$|[\s(,/])/iu],
   ['attribute', /^(?:параметр|характеристика|условие|attribute|feature|parameter)$/iu],
   ['value', /^(?:значение|value)$/iu],
-  ['note', /^(?:код|артикул|id|sku|примечани[ея]|note|единица измерения|валюта|currency)$/iu]
+  ['currency', /^(?:валюта|currency)$/iu],
+  ['note', /^(?:код|артикул|id|sku|примечани[ея]|note|единица измерения)$/iu]
 ];
 const labels = {
   description: 'Описание', audience: 'Кому подходит', coverage: 'Покрытие', duration: 'Срок',
-  exclusions: 'Исключения', price: 'Стоимость'
+  exclusions: 'Исключения', price: 'Стоимость', limit: 'Лимит выплаты'
 };
+const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 });
 
 function clean(value) {
   return value.replace(/!?\[([^\]]+)\]\([^)]*\)/gu, '$1')
@@ -71,6 +74,9 @@ function column(value) {
   return headings.find(([, test]) => test.test(value))?.[0];
 }
 
+const fromKopecks = (value, currency) => /^\d{1,14}$/u.test(value) && (!currency || currency.toUpperCase() === 'RUB')
+  ? rubles.format(Number(value) / 100) : '';
+
 function tableSchema(header) {
   if (!header || header.length < 2) return null;
   const names = header.map(({ value }) => value.replace(/[_-]+/gu, ' '));
@@ -89,18 +95,23 @@ function tableFacts(schema, row, fallback, raw) {
   const context = product || fallback;
   const category = row[schema.kinds.indexOf('category')]?.value;
   const attribute = row[schema.kinds.indexOf('attribute')]?.value;
-  const facts = row.flatMap(({ quote: cellQuote, value }, index) => {
+  const currency = row[schema.kinds.indexOf('currency')]?.value;
+  const facts = row.flatMap(({ quote: cellQuote, value: rawValue }, index) => {
     const kind = schema.kinds[index] === 'value' ? column(attribute || '') : schema.kinds[index];
     const quote = cellQuote.length >= 5 ? cellQuote : raw.trim();
-    if (!Object.hasOwn(labels, kind) || !usable(quote, value, ['price', 'duration', 'audience'].includes(kind))) return [];
-    const heading = schema.kinds[index] === 'value' ? attribute : schema.header[index].value;
+    if (!Object.hasOwn(labels, kind) || !usable(quote, rawValue, ['price', 'limit', 'duration', 'audience'].includes(kind))) return [];
+    const heading = (schema.kinds[index] === 'value' ? attribute : schema.header[index].value).replace(/[_-]+/gu, ' ');
+    const minorUnits = ['price', 'limit'].includes(kind) && /\bkopecks?$/iu.test(heading);
+    const value = minorUnits ? fromKopecks(rawValue, currency) : rawValue;
+    if (!value) return [];
     const [labelPart, unit] = heading.split(/,\s*/u, 2);
-    const label = /[?:]/u.test(labelPart) || !/\p{Script=Cyrillic}/u.test(labelPart) ? labels[kind]
+    const label = /[?:]/u.test(labelPart) || /^в покрытии$/iu.test(labelPart) || !/\p{Script=Cyrillic}/u.test(labelPart) ? labels[kind]
       : labelPart.charAt(0).toUpperCase() + labelPart.slice(1);
     const descriptor = product ? ' для «' + product + '»' : '';
-    const suffix = (unit ? ' (' + unit + ')' : '') + ' — ' + value + (/[.!]$/u.test(value) ? '' : '.');
+    const valueUnit = unit || (kind === 'duration' && /\bdays?$/iu.test(heading) ? 'дней' : '');
+    const suffix = (valueUnit ? ' (' + valueUnit + ')' : '') + ' — ' + value + (/[.!]$/u.test(value) ? '' : '.');
     return [{ quote, text: label + descriptor + suffix, context, statement: label + suffix, kind, value, product,
-      category, section: fallback }];
+      category, section: fallback, ...(minorUnits && { normalizedAmount: value }) }];
   });
   const quote = item?.quote.length >= 5 ? item.quote : raw.trim();
   if (product && (facts.length || category) && usable(quote, product)) {
@@ -174,7 +185,7 @@ function tablesInSource(name, excerpt, truncated = false) {
   });
 }
 
-export function focusTableSource(name, excerpt, { rank, target, limit, truncated, dialogue }) {
+export function focusTableSource(name, excerpt, { rank, target, limit, truncated, dialogue, topic }) {
   const file = name.split(/[\\/]/u).at(-1);
   const records = tablesInSource(file, excerpt, truncated).flatMap((table) => table.records.map((record) => ({
     table, record, exact: target.size > 0 && factsForSalesProduct(target, record.facts).length > 0,
@@ -183,7 +194,8 @@ export function focusTableSource(name, excerpt, { rank, target, limit, truncated
   const key = ({ quote, text }) => quote + '\0' + text;
   const facts = records.flatMap(({ record, exact }) => !target.size || exact ? record.facts : []);
   const preferred = new Set(dialogue ? selectSalesFacts(dialogue, facts).map(key) : []);
-  const ranked = records.map((entry) => ({ ...entry,
+  const inTopic = new Set(factsForSalesTopic(topic, records.flatMap(({ record }) => record.facts), target));
+  const ranked = records.filter(({ record }) => record.facts.some((fact) => inTopic.has(fact))).map((entry) => ({ ...entry,
     requested: entry.record.facts.some((fact) => preferred.has(key(fact)))
   })).sort((a, b) => Number(b.requested) - Number(a.requested) || Number(b.exact) - Number(a.exact) || b.score - a.score);
   const chosen = new Map();

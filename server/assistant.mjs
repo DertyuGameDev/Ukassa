@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { AppError } from './errors.mjs';
-import { asksToPay, buyerProductChoice, factsForSalesProduct, salesDialogue, salesFactTarget, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
+import { asksToPay, buyerProductChoice, factsForSalesProduct, factsForSalesTopic,
+  salesDialogue, salesFactTarget, salesFactTopic, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { portableDocumentText } from './document-text.mjs';
 import { knowledgeContextLimit } from './knowledge-context.mjs';
@@ -135,7 +136,7 @@ const tasks = {
       'selectedProduct передаёт явный выбор покупателя для вопроса без нового названия продукта. Более позднее предложение менеджера само по себе выбор не меняет.',
       'contextMarkdown — краткий обзор активных источников. Учитывай его для понимания темы. Условия и цены из таблиц передаются как подтверждённые выдержки. При противоречии укажи менеджеру, что нужно проверить.',
       'Если передан refundCalculation, сумма рассчитана по правилам в evidence и данным клиента. Назови её как расчёт по его данным, а не как подтверждённую выплату. Перенеси все его подтверждающие цитаты в evidence. Другие денежные суммы не вычисляй.',
-      'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если информации не хватает, назови пробел в рекомендации менеджеру. В черновике не обещай уточнить и вернуться позже. При неполной истории не додумывай договорённости.',
+      'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если данных мало, прямо скажи клиенту, какие условия пока не можешь подтвердить, и назови пробел менеджеру. Отрицай покрытие только при явном исключении в источнике. При неполной истории не додумывай договорённости.',
       'В evidence перечисли использованные пары sourceIndex и quote дословно из facts или sourceFacts, включая цитаты для имён, времени, цены и правил. Поле text описывает смысл цитаты, его можно естественно пересказать. Заголовки документов, таблицы, служебные поля, цитаты покупателя и технический JSON в черновик не попадают.',
       'Сохрани имена, даты, цены и все важные ограничения. В callOpening дай короткое начало звонка или оставь поле пустым, если звонок не нужен.',
       'Уважай возражения и решение клиента. При явном отказе или просьбе прекратить контакт оставь draft пустым.',
@@ -186,6 +187,8 @@ function fixtureDigest({ messages, summaries }) {
 function preserveBuyerChoice(data, summary) {
   const choice = buyerProductChoice(data);
   if (!choice) return summary;
+  const topic = salesFactTopic(salesDialogue(data));
+  if (topic && topic !== salesFactTopic(salesDialogue({ messages: [{ role: 'buyer', text: choice.text }] }))) return summary;
   const anchor = 'Покупатель: ' + withoutContactDetails(choice.text) + '.';
   const remaining = digestLimit - anchor.length - 1;
   if (remaining < 0 || summary.endsWith(anchor)) return summary;
@@ -199,12 +202,14 @@ function safeSalesEvidence(sources) {
 
 function prepareConversation(data) {
   const dialogue = salesDialogue(data);
-  const all = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
+  const target = salesFactTarget(dialogue);
+  const parsed = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
+  const all = factsForSalesTopic(salesFactTopic(dialogue), parsed, target);
   const insurance = /страхов|полис/iu.test(dialogue.buyer);
   const facts = dialogue.stage === 'cold'
     ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
     : selectSalesFacts(dialogue, all);
-  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target: salesFactTarget(dialogue) };
+  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target };
 }
 
 function relevantConversationFacts(data, dialogue, calculation) {
@@ -245,6 +250,14 @@ function relevantConversationFacts(data, dialogue, calculation) {
 const sentence = (text) => /[.!?]$/u.test(text) ? text : text + '.';
 const numberedValues = (text) => (text.match(/\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?/gu) || [])
   .map((number) => number.replace(/\s/gu, '').replace(',', '.'));
+
+function citedNumbers(supported, facts) {
+  return new Set(supported.flatMap(({ sourceIndex, quote }) => {
+    const values = facts.filter((fact) => fact.sourceIndex === sourceIndex && fact.quote === quote)
+      .map(({ normalizedAmount, kind, value }) => normalizedAmount || (kind === 'duration' && value)).filter(Boolean);
+    return (values.length ? values : [quote]).flatMap(numberedValues);
+  }));
+}
 const rewriteValue = new RegExp([
   /[+−-]?(?:(?:[$€£¥₽]|USD|EUR|GBP|RUB|JPY)[ \u00a0\u202f]*)?/.source,
   /\p{Nd}+(?:[.,:/ \u00a0\u202f-]\p{Nd}+)*/.source,
@@ -278,7 +291,7 @@ function draftParagraphs(parts, profile) {
 
 const conditionNames = {
   product: 'название и назначение продукта', options: 'доступные варианты', audience: 'кому подходит предложение',
-  coverage: 'покрытие', term: 'срок действия', exclusions: 'исключения', price: 'цену'
+  coverage: 'покрытие', term: 'срок действия', exclusions: 'исключения', price: 'цену', limit: 'лимит выплаты'
 };
 const listedConditions = new Intl.ListFormat('ru', { type: 'conjunction' });
 
@@ -292,7 +305,7 @@ function salesStatements(facts, fields) {
   const variants = facts.filter(({ field, product }) => field === 'options' && product);
   for (const fact of facts) {
     const { field, kind, product, value, statement, text, sourceIndex, quote } = fact;
-    const key = sourceIndex + ':' + quote;
+    const key = sourceIndex + ':' + quote + (['price', 'limit', 'term'].includes(field) ? ':' + field : '');
     if (seen.has(key)) continue;
     seen.add(key);
     if (field === 'options' && product) {
@@ -336,11 +349,15 @@ function preparedConversationReply(data, conversation = prepareConversation(data
   const orderRequested = fromBuyer(conversation);
   const missing = fields.filter(({ id, risk }) => !facts.some((fact) => fact.field === id && fact.risk === risk));
   const reply = salesStatements(facts, fields);
-  if (orderRequested && !reply.length) reply.push('Хорошо, подготовлю ссылку.');
+  if (orderRequested && !reply.length && !missing.length) reply.push('Хорошо, подготовлю ссылку.');
   let recommendation;
   if (missing.length) {
-    const conditions = missing.map(({ id, risk }) => risk ? 'покрытие по запросу «' + risk + '»' : conditionNames[id]);
+    const conditions = missing.map(({ id, risk, label }) => risk ? 'покрытие по запросу «' + risk + '»' :
+      conditionNames[id] || label.toLocaleLowerCase('ru'));
     recommendation = ('Проверьте по актуальному источнику ' + listedConditions.format(conditions) + '.').slice(0, 420);
+    const uncertainty = (reply.length ? 'Пока' : 'К сожалению, пока') + ' не могу подтвердить ' +
+      listedConditions.format(conditions) + ' по доступным условиям.';
+    reply.push(uncertainty.length > 200 ? 'По этим условиям пока не могу дать точный ответ.' : uncertainty);
   } else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
   else if (facts.length) {
     const source = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
@@ -353,9 +370,11 @@ function preparedConversationReply(data, conversation = prepareConversation(data
     recommendation = 'Уточните бюджет клиента.';
     reply.push(buyerAddress(profile, 'На какую сумму вы рассчитываете?', 'На какую сумму ты рассчитываешь?', 'На какую сумму ориентироваться?'));
   } else {
-    recommendation = asksQuestion.test(buyer)
+    const question = asksQuestion.test(buyer);
+    recommendation = question
       ? 'В активных источниках нет подтверждения ответа. Найдите материал по вопросу клиента.'
       : 'Уточните, что сейчас важно клиенту.';
+    if (question) reply.push('К сожалению, по доступным условиям пока не могу дать точный ответ.');
   }
   const draft = profile?.format === 'bullets' && reply.length > 1 ? reply.map((part) => '• ' + part).join('\n') : draftParagraphs(reply, profile);
   const call = facts.length ? buyerAddress(profile, 'Вы спрашивали об условиях.', 'Мы обсуждали условия.', 'Звоню по поводу условий.')
@@ -412,8 +431,11 @@ export function conversationChecks(sources, input, verifiedEvidence = []) {
       if (refundTerm) return [{ label, status: 'confirmed', ...refundTerm }];
     }
     const matches = facts.filter((fact) => fact.field === id && fact.risk === risk);
-    return matches.length ? matches.map((fact) => confirmed(id === 'options' && fact.product ? fact.product : label, fact))
-      : [{ label, status: 'missing' }];
+    if (!matches.length) return [{ label, status: 'missing' }];
+    return matches.map((fact) => {
+      if (risk && fact.kind === 'exclusions') return confirmed('Исключение · ' + risk, fact);
+      return confirmed(id === 'options' && fact.product ? fact.product : label, fact);
+    });
   });
 }
 
@@ -552,7 +574,7 @@ export async function assistantTask(settings, name, input) {
     const incomplete = dialogue.fields.filter(({ risk }) => risk).some(({ id, risk }) => !dialogue.facts.some((fact) =>
       fact.field === id && fact.risk === risk && supported.some(({ sourceIndex, quote }) =>
         fact.sourceIndex === sourceIndex && fact.quote === quote)));
-    const numbers = new Set(supported.flatMap(({ quote }) => numberedValues(quote)));
+    const numbers = citedNumbers(supported, dialogue.all);
     const verifiedRefund = refundCalculation?.evidence.every(({ sourceIndex, quote }) => supported.some((item) =>
       item.sourceIndex === sourceIndex && item.quote === quote));
     if (verifiedRefund) {
@@ -563,8 +585,12 @@ export async function assistantTask(settings, name, input) {
     const names = /(?<!\p{L})\p{Lu}\p{Ll}{2,}\s+\p{Lu}\p{Ll}{2,}(?!\p{L})/gu;
     const rawSource = /(?:```|(?:^|\n)\s*\|\s*|"(?:реплика|ответ|вопрос)"\s*:|^\s*[a-z][\w-]*,[^,]+,[^,]+,)/iu;
     const factualClaim = /(?:стоит(?:\s|$)|действует\s+(?:до|\d)|покрывает\s|включает\s|гарантируем\s|\d+\s*(?:₽|руб))/iu;
+    const denial = /(?<!\p{L})не\s+(?:покрыва\p{L}+|возмеща\p{L}+|предусмотрен\p{L}*|является страховым случаем)(?!\p{L})/iu;
+    const citedExclusion = dialogue.all.some(({ kind, sourceIndex, quote }) =>
+      (kind === 'exclusions' || denial.test(quote)) && supported.some((item) => item.sourceIndex === sourceIndex && item.quote === quote));
     const unsafe = [draft, callOpening].some((text) => contact.test(text) || pressure.test(text) || rawSource.test(text) ||
       numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !supported.length) ||
+      (denial.test(text) && !citedExclusion) ||
       (text.match(names) || []).some((name) => !citedText.includes(name.toLowerCase())));
     const needsEvidence = dialogue.facts.length || (modelContext && dialogue.stage === 'warm' && asksQuestion.test(dialogue.buyer));
     const incompleteRefund = refundCalculation && (!verifiedRefund || !numberedValues(draft).includes(String(refundCalculation.refundRubles)));

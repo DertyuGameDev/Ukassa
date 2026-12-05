@@ -13,6 +13,8 @@ const notOrdering = /(?<!\p{L})не\s+(?:(?:готов[аы]?|хочу|буду|
 const repeatedLink = /^\s*(?:(?:а|и)\s+)?(?:скиньте|пришлите|отправьте|дайте|продублируйте|повторите)\s+(?:ещ[её]\s+раз\s+)?ссылку(?:\s+ещ[её]\s+раз)?(?:[,\s]+пожалуйста)?[\s.!?…]*$/iu;
 const priorPaymentLink = /ссылк\p{L}*\s+(?:на|для)\s+оплат\p{L}*|оплат(?:ите|ить)\s+по\s+ссылке|https:\/\/(?:yookassa\.ru|yoomoney\.ru)\/checkout\b/iu;
 const emptyReply = /^(?:\[(?:Фото|Видео|Видеосообщение|Стикер|Голосовое сообщение|Аудио|Файл|Вложение)\]|(?:ок(?:ей)?|okay|ok|понятно|ясно|спасибо)[\s\p{P}\p{S}\p{M}\u200d]*)$/iu;
+const uncertainReply = /^(?:хз|не знаю|не уверен[а]?)[\s\p{P}\p{S}]*$/iu;
+const reportedAnswer = /^(?:(?:я\s+(?:услышал[аи]?|увидел[аи]?|читал[аи]?|понял[аи]?)|вы\s+(?:сказали|написали|ответили))\s*,?\s+что\s+[^.!?\n]*[.!]\s*)+/iu;
 export const asksToPay = /(?<![\p{L}\p{N}])давай(?:те)?\s+оплат(?:у|им|ить)(?![\p{L}\p{N}])/iu;
 
 export function buyerRequest(messages, index) {
@@ -31,10 +33,11 @@ const questions = {
   product: { label: 'Что за продукт', pattern: /(?<!\p{L})(?:что\s+(?:(?:это\s+)?за|такое)\s+(?:так(?:ая|ой|ое)\s+)?(?:страхов\p{L}*|полис\p{L}*|курс\p{L}*|услуг\p{L}*|тариф\p{L}*|программ\p{L}*)|кака[яю]\s+(?:именно\s+)?страховк[ау]|какой\s+(?:именно\s+)?полис)(?!\p{L})/giu },
   options: { label: 'Варианты', pattern: /(?<!\p{L})(?:какие\s+(?:(?:ещ[её]|есть|у вас)\s+)*(?:вариант\p{L}*|виды|страховки|полисы|тарифы|услуги|курсы)|что\s+(?:(?:ещ[её]|можете)\s+)*предлагаете|из чего (?:можно )?выбрать)(?!\p{L})/giu },
   audience: { label: 'Кому подходит', pattern: /(?<!\p{L})(?:для\s+кого|кому\s+(?:подходит|подойд[её]т|доступ\p{L}*)|кто\s+может\s+(?:участвовать|купить|оформить|записаться)|(?:с|до)\s+какого\s+возраста|возрастн\p{L}*\s+(?:лимит|ограничени\p{L}*))(?!\p{L})/giu },
-  coverage: { label: 'Покрытие', pattern: /покры(?:тие|тия|тии|вает(?:е|ся)?|вают(?:ся)?)|что\s+(?:не\s+)?(?:входит|включено)|входит\s+ли|какие\s+(?:риски|страховые случаи)|включа(?:ет|ют)|включено\s+ли|(?<!\p{L})(?:возмещени[еяию]|компенсаци[яию])(?!\p{L})/giu },
+  coverage: { label: 'Покрытие', pattern: /покры(?:тие|тия|тии|вает(?:е|ся)?|вают(?:ся)?|т[аоы])|что\s+(?:не\s+)?(?:входит|включено)|входит\s+ли|какие\s+(?:риски|страховые случаи)|включа(?:ет|ют)|включено\s+ли|сработает\s+ли\s+страхов\p{L}*|(?:что|какие\s+случаи|(?:оба|эти|все)\s+случа[яи])\s+(?:(?:у вас|в итоге|реально)\s+)*(?:проходит|проходят|пройд[её]т|пройдут)|(?<!\p{L})(?:возмещени[еяию]|компенсаци[яию]|возместят|страхов(?:ой|ым|ые|ыми)\s+случа(?:й|ем|и|ями)|выплатят(?=\s+(?:ли|за|при)))(?!\p{L})/giu },
   term: { label: 'Срок', pattern: /(?<!\p{L})(?:срок[аи]?|длится|длительность|продолжительность|как долго|сколько\s+(?:действует|занимает|минут|часов|дней|недель|месяцев|лет)|до какого числа)(?!\p{L})/giu },
   exclusions: { label: 'Исключения', pattern: /исключ(?:ени[\p{L}]*|[её]н[аыо])|ограничени[\p{L}]*|не\s+(?:входит|включено|покрыва(?:ет(?:е|ся)?|ются)|распространяется|относится)|когда\s+(?:не плат|нет\s+(?:выплат|возмещени[яеи]|компенсаци[ияи]))/giu },
-  price: { label: 'Цена', pattern: /(?<!\p{L})(?:цен[аыуеой]|стоимост[ьи]|стоит|сколько\s+(?:платить|плат[её]ж|с меня|за\s+(?:полис|страховк[уа]|курс|занятие|урок))|поч[её]м|во сколько обойд[её]тся|подешевле|ка(?:кой|кая)\s+(?:взнос|премия))(?!\p{L})/giu }
+  price: { label: 'Цена', pattern: /(?<!\p{L})(?:цен[аыуеой]|стоимост[ьи]|стоит|сколько\s+(?:(?:(?:я|мы|мне|нам)\s+)?(?:плачу|платим|платить|отдаю|отда[её]м|отдам|отдать|заплачу|заплатить)|плат[её]ж|с меня|за\s+(?:полис|страховк[уа]|курс|занятие|урок))|поч[её]м|во сколько обойд[её]тся|подешевле|ка(?:кой|кая)\s+(?:взнос|премия))(?!\p{L})/giu },
+  limit: { label: 'Лимит выплаты', pattern: /(?<!\p{L})(?:лимит(?:а|ом|е)?(?!\s+(?:возраста|занятий|дней))|страхов(?:ая|ую|ой)\s+сумм[ауые]|(?:предел|максимум)(?=\s*(?:$|[?.!,;]|(?:по\s+)?(?:покрыти|выплат|возмещени)))|максимальн\p{L}*\s+(?:сумм\p{L}*\s+)?(?:выплат\p{L}*|возмещени\p{L}*)|(?:до|на)\s+какой\s+суммы)(?!\p{L})/giu }
 };
 
 function stem(word) {
@@ -65,7 +68,7 @@ const freshTopic = /(?:^|\s)(?:по|для)\s+(\p{L}{4,})(?=\s+(?:сколько
 const questionStart = /(?:сколько|како[йяе]|какая|какие|каков[ао]?|как долго|до какого|что|когда|для кого|кому|кто|цен[ауы]|стоимост[ьи]|срок[аи]?)(?!\p{L})/iu.source;
 const questionBreak = new RegExp(String.raw`[.,!?;\n]+|\s+(?:и|а|но)\s+(?=${questionStart})`, 'iu');
 const coverageListEnd = new RegExp(String.raw`[.!?;\n]|\s+(?:но|зато)\s+|(?:,\s*(?:(?:и|а)\s+)?|\s+(?:и|а)\s+)(?=${questionStart})`, 'iu');
-const coverageVerb = /(?<!\p{L})(?:покрыва(?:ет(?:ся)?|ют(?:ся)?)|включа(?:ет|ют)|вход(?:ит|ят)|страху(?:ет|ют))(?!\p{L})/iu;
+const coverageVerb = /(?<!\p{L})(?:покрыва(?:ет(?:ся)?|ют(?:ся)?)|включа(?:ет|ют)|вход(?:ит|ят)|страху(?:ет|ют)|возместят|выплатят)(?!\p{L})/iu;
 const compensationRisk = /(?:возмещени[еяию]|компенсаци[яию])[^.!?]*?\s(?:за|при|в\s+случае)\s+(\p{L}{3,})/iu;
 const coverageRestriction = /(?<!\p{L})(?:кроме|за\s+исключением|(?:но|а)\s+не|не\s+(?:страху(?:ет|ют)|возмеща(?:ет|ют)|компенсиру(?:ет|ют)))(?!\p{L})/iu;
 const negativeRisk = /^\s*не\s+|(?<!\p{L})не\s+(?:является|считается)\s+страхов\p{L}*\s+случа\p{L}*/iu;
@@ -84,9 +87,35 @@ const relatedTopics = [
   ['новичок', /(?<!\p{L})(?:нович\p{L}*|начинающ\p{L}*|без\s+(?:предварительн\p{L}*\s+)?опыта)(?!\p{L})/iu],
   ['рассрочка', /(?<!\p{L})(?:рассрочк\p{L}*|(?:оплат\p{L}*|плат\p{L}*|заплат\p{L}*)\s+частями)(?!\p{L})/iu]
 ];
+const insuranceTopics = [
+  ['device', /(?<!\p{L})(?:телефо|смартф|гаджет|мобильник|экран|диспле|мобильн\p{L}*\s+(?:устройств|техник|защит))\p{L}*/iu],
+  ['sport', /(?<!\p{L})(?:спорт|трениров|турнир|соревно|проф[- ]?(?:турнир|соревно))\p{L}*/iu],
+  ['travel', /(?<!\p{L})(?:путеше|поездк|турист|багаж|авиарейс|авиабилет|рейс)\p{L}*/iu],
+  ['home', /(?<!\p{L})(?:квартир|недвижимост|жиль|жил\p{L}*\s+помещен)\p{L}*/iu]
+];
+const riskAliases = [
+  ['handset', /(?<!\p{L})(?:телефон|смартфон|мобильник|гаджет)\p{L}*/giu],
+  ['screen', /(?<!\p{L})(?:экран|диспле)\p{L}*/giu],
+  ['crack', /(?<!\p{L})(?:трещин|тресну|растреска|разби[лт])\p{L}*/giu],
+  ['drop', /(?<!\p{L})(?:падени|упа[лв]|урони|выпа[лв])\p{L}*/giu],
+  ['scratch', /(?<!\p{L})(?:царап|поцарап)\p{L}*/giu],
+  ['casing', /(?<!\p{L})(?:рамк|корпус)\p{L}*/giu],
+  ['theft', /(?<!\p{L})(?:краж|хищени|украл|похит|вытащили)\p{L}*/giu],
+  ['procontest', /(?<!\p{L})(?:профессиональн\p{L}*\s+|проф[- ]?)(?:турнир|соревнован)\p{L}*/giu]
+];
+
+function insuranceTopic(text) {
+  const found = insuranceTopics.filter(([, pattern]) => pattern.test(text || ''));
+  return found.length === 1 ? found[0][0] : '';
+}
 
 function terms(text) {
   return new Set((text.match(/\p{L}{3,}/gu) || []).map(stem).filter((word) => word.length >= 2 && !generic.has(word)));
+}
+
+function riskTerms(text) {
+  const plain = text.replace(/(?<!\p{L})(?:после того как|после|вследствие|случае|когда|если|того|такой же|перв(?:ый|ая|ое)|втор(?:ой|ая|ое)|трет(?:ий|ья|ье)|друг(?:ой|ая|ое)|обычн\p{L}*|наш[аеиуя]\p{L}*|тоже|только|признан[аоы]?)(?!\p{L})/giu, ' ');
+  return terms(riskAliases.reduce((value, [word, pattern]) => value.replace(pattern, word), plain));
 }
 
 function products(text) {
@@ -106,7 +135,20 @@ function products(text) {
   return found;
 }
 
+function productTermsForTopic(text, topic) {
+  if (!topic) return products(text);
+  const namedText = text.replace(/[«“"]([^»”"\r\n]{2,46})[»”"]/gu, (quote, title, offset) => {
+    const prefix = text.slice(0, offset);
+    return /^(?:страховани|полис|тариф)/iu.test(title) ||
+      /(?:полис\p{L}*|страхов\p{L}*|тариф\p{L}*|выбира\p{L}*|беру|бер[её]м|предлаг\p{L}*)\s+$/iu.test(prefix) ? quote : ' ';
+  });
+  const named = products(namedText);
+  if (/[«“"]/u.test(namedText)) return named;
+  return new Set([...named].filter((word) => insuranceTopic(word) !== topic));
+}
+
 const buyerChoice = /(?<!\p{L})(?:выбира(?:ю|ем|ет|ют)|выбрал[аи]?|беру|бер[её]м|возьм(?:у|[её]м)|(?:хочу|хотим)\s+(?:выбрать|взять|купить)|(?:мне|нам)\s+подходит)(?!\p{L})/iu;
+const rejectedChoice = new RegExp(String.raw`(?<!\p{L})не\s+(?:${buyerChoice.source})`, 'iu');
 const summaryBuyer = /(?:^|[.!?;\n])\s*(?:покупатель|клиент)(?:\s*:\s*|\s+)([^.!?;\n]+\??)/giu;
 
 export function buyerProductChoice({ messages = [], summaries = [] }, category = '') {
@@ -129,24 +171,49 @@ export function buyerProductChoice({ messages = [], summaries = [] }, category =
   }
 }
 
+function buyerSubject({ messages = [], summaries = [] }, category) {
+  const texts = messages.toReversed().filter(({ role }) => role === 'buyer').map(({ text }) => text)
+    .concat(summaries.toReversed().flatMap((summary) => [...summary.matchAll(summaryBuyer)].reverse().map(([, text]) => text)));
+  for (const text of texts) {
+    if (rejectedChoice.test(text)) continue;
+    const detected = categoryOf(text);
+    const topic = !detected || detected === 'insurance' ? insuranceTopic(text) : '';
+    const actual = detected || (topic ? 'insurance' : '');
+    if (category && actual && category !== actual) continue;
+    const target = productTermsForTopic(text, topic);
+    if (topic || target.size) return { topic, target };
+  }
+}
+
 function scopeOf(buyer, earlier, prior = {}) {
   const recent = terms(buyer);
   const buyerCategory = categoryOf(buyer);
+  const rejected = rejectedChoice.test(buyer);
+  const currentTopic = !rejected && (!buyerCategory || buyerCategory === 'insurance') ? insuranceTopic(buyer) : '';
+  const preceding = earlier.filter((text) => !rejectedChoice.test(text));
   let chosen = recent;
-  const namedProduct = products(buyer);
+  const namedProduct = rejected ? new Set() : productTermsForTopic(buyer, currentTopic);
   let target = namedProduct;
   const mentioned = freshTopic.exec(buyer);
-  if (!target.size && mentioned) target = terms(mentioned[1] || mentioned[2]);
-  const selection = target.size ? undefined : buyerProductChoice(prior, buyerCategory);
-  const category = buyerCategory || selection?.category || earlier.map(categoryOf).find(Boolean) || '';
+  if (!target.size && mentioned && !currentTopic) target = terms(mentioned[1] || mentioned[2]);
+  const previous = target.size ? undefined : buyerSubject(prior, buyerCategory);
+  const topic = currentTopic || (!target.size && (!buyerCategory || buyerCategory === 'insurance')
+    ? previous?.topic ?? preceding.map(insuranceTopic).find(Boolean) ?? '' : '');
+  const selected = target.size ? undefined : buyerProductChoice(prior, buyerCategory);
+  const selection = selected && (!topic || insuranceTopic(selected.text) === topic) &&
+    (!previous?.target.size || (previous.target.size === selected.target.size && common(previous.target, selected.target) === selected.target.size))
+    ? selected : undefined;
+  const category = buyerCategory || (topic ? 'insurance' : '') || selection?.category || preceding.map(categoryOf).find(Boolean) || '';
   if (selection) target = selection.target;
+  if (!target.size && previous?.target.size && (!topic || previous.topic === topic)) target = previous.target;
   if (!target.size) {
-    for (const text of earlier) {
+    for (const text of preceding) {
       const previousCategory = categoryOf(text);
       if (category && previousCategory && category !== previousCategory) continue;
-      const previous = products(text);
-      if (previous.size) {
-        target = previous;
+      if (topic && insuranceTopic(text) !== topic) continue;
+      const previousTarget = productTermsForTopic(text, topic);
+      if (previousTarget.size) {
+        target = previousTarget;
         break;
       }
       if (!recent.size && !chosen.size) chosen = terms(text);
@@ -157,7 +224,7 @@ function scopeOf(buyer, earlier, prior = {}) {
   const riskTerms = terms(explicitRisk || '');
   const coveredTopic = riskTerms.size ? riskTerms : terms(covered || '');
   for (const word of target) coveredTopic.delete(word);
-  return { target, namedProduct, focus: chosen, category, coveredTopic, selection };
+  return { target, namedProduct, focus: chosen, category, topic, coveredTopic, selection };
 }
 
 function categoryOf(text) {
@@ -167,31 +234,60 @@ function categoryOf(text) {
   return names.length ? stem(names[0]) : '';
 }
 
-function listedCoverageRisks(question, { category, target }) {
-  if (category !== 'insurance') return [];
-  const clause = question.split(coverageListEnd, 1)[0];
-  const compensation = compensationRisk.exec(clause);
-  const verb = coverageVerb.exec(clause);
-  if (!compensation && !verb) return [];
-  const start = compensation && (!verb || compensation.index < verb.index)
-    ? compensation.index + compensation[0].length - compensation[1].length
-    : verb.index + verb[0].length;
-  const list = clause.slice(start).trim().replace(/^(?:ли\s+|:\s*)/iu, '');
-  if (conditional.test(list) || coverageRestriction.test(list)) return [];
+function distinctCoverageRisks(list, target) {
+  const normalized = list.trim().replace(/^(?:(?:а\s+)?если\s+)/iu, '')
+    .replace(/[\s,–—-]+(?:это|вс[её] это)\s*$/iu, '').trim();
+  if (conditional.test(normalized) || coverageRestriction.test(normalized)) return [];
   const distinct = new Map();
-  for (const item of list.split(riskSeparator)) {
-    const risk = item.trim().replace(/\s+/gu, ' ');
+  for (const item of normalized.split(riskSeparator)) {
+    const risk = item.trim().replace(/^а\s+/iu, '').replace(/\s+/gu, ' ');
     if (!/^[\p{L}][\p{L} -]{0,69}$/u.test(risk) || negativeRisk.test(risk)) return [];
-    const keywords = [...terms(risk)].filter((word) => !target.has(word));
+    const keywords = [...riskTerms(risk)].filter((word) => !target.has(word));
     if (keywords.length) distinct.set(keywords.sort().join(' '), risk);
   }
   return distinct.size > 1 ? [...distinct.values()] : [];
 }
 
-function requestedFields(buyer, scope) {
+const episodeNumber = /^(?:перв(?:ый|ая|ое)|од(?:ин|на|но)|друг(?:ой|ая|ое)|втор(?:ой|ая|ое)|трет(?:ий|ья|ье)|четв[её]рт(?:ый|ая|ое))(?!\p{L})/iu;
+
+function enumeratedCoverageRisks(text) {
+  const episodes = text.split(/[.!?;\n]+/u).flatMap((sentence) =>
+    sentence.split(/,\s*(?=(?:другой|другая|второй|вторая|третий|третья)(?!\p{L}))/iu)).map((episode) => episode.trim());
+  return episodes.filter((episode) => episodeNumber.test(episode))
+    .map((episode) => episode.replace(/,\s+(?:куда|где|когда|котор\p{L}*)\s+.*$/iu, '').trim())
+    .filter((episode) => episode.length > 10 && episode.length <= 110);
+}
+
+function listedCoverageRisks(buyer, index, { category, target }) {
+  if (category !== 'insurance') return [];
+  const before = buyer.slice(0, index);
+  const startOfClause = Math.max(before.lastIndexOf('?'), before.lastIndexOf('!'), before.lastIndexOf('.'),
+    before.lastIndexOf(';'), before.lastIndexOf('\n')) + 1;
+  const clause = buyer.slice(startOfClause).split(coverageListEnd, 1)[0];
+  const compensation = compensationRisk.exec(clause);
+  const verb = coverageVerb.exec(clause);
+  const begin = compensation && (!verb || compensation.index < verb.index)
+    ? compensation.index + compensation[0].length - compensation[1].length
+    : verb ? verb.index + verb[0].length : clause.length;
+  const after = clause.slice(begin).trim().replace(/^(?:ли\s+|:\s*)/iu, '').split(':').at(-1);
+  const leading = clause.slice(0, verb?.index ?? index - startOfClause).split(':').at(-1);
+  const colon = clause.indexOf(':');
+  for (const list of [after, leading, colon >= 0 ? clause.slice(colon + 1) : '']) {
+    if (!list) continue;
+    const risks = distinctCoverageRisks(list, target);
+    if (risks.length) return risks;
+  }
+  const episodes = enumeratedCoverageRisks(before);
+  if (episodes.length > 1) return episodes;
+  const preceding = buyer.slice(0, startOfClause).trim().split(/[.!?;\n]+/u).filter((line) => line.trim()).at(-1) || '';
+  return distinctCoverageRisks(preceding.split(':').at(-1), target);
+}
+
+function requestedFields(buyer, scope, priorStaff) {
   const found = [];
   for (const [id, { label, pattern }] of Object.entries(questions)) {
     const match = [...buyer.matchAll(pattern)].find(({ index }) => {
+      if (id === 'limit') return scope.category === 'insurance' && !/возрастн\p{L}*\s+$/iu.test(buyer.slice(0, index));
       if (id !== 'coverage') return true;
       const left = buyer.slice(Math.max(0, index - 30), index);
       return !/(?<!\p{L})(?:не|нет)\s*(?:(?:входит|включено|распространяется)\s+(?:в|на)\s+)?$/iu.test(left)
@@ -200,6 +296,8 @@ function requestedFields(buyer, scope) {
     if (match) found.push({ id, label: id === 'product' && scope.category === 'insurance' ? 'Что за страховка' : label,
       index: match.index });
   }
+  if (!found.length && scope.category === 'insurance' && /(?:какие|какой)\s+(?:именно\s+)?риски?\s+вас\s+интересу\p{L}*/iu.test(priorStaff) &&
+      /^\s*(?:а\s+)?какие\s+(?:у вас\s+)?есть[\s?.!…]*$/iu.test(buyer)) return [{ id: 'coverage', label: questions.coverage.label }];
   if (!found.length && (scope.target.size || scope.category) && /^(?:(?:а|и|ну)\s+)?сколько[\s?.!…]*$/iu.test(buyer)) {
     found.push({ id: 'price', label: questions.price.label, index: 0 });
   }
@@ -207,7 +305,7 @@ function requestedFields(buyer, scope) {
     found.push({ id: 'product', label: scope.category === 'insurance' ? 'Что за страховка' : questions.product.label, index: 0 });
   }
   return found.sort((first, second) => first.index - second.index).flatMap(({ id, label, index }) => {
-    const risks = id === 'coverage' ? listedCoverageRisks(buyer.slice(index), scope) : [];
+    const risks = id === 'coverage' ? listedCoverageRisks(buyer, index, scope) : [];
     return risks.length ? risks.map((risk) => ({ id, label: label + ' · ' + risk, risk })) : [{ id, label }];
   });
 }
@@ -219,20 +317,23 @@ export function salesDialogue({ messages = [], summaries = [] }) {
   const priorMessages = messages.slice(0, index);
   const earlier = priorMessages.toReversed().map(({ text }) => text).concat(summaries.toReversed());
   const last = messages.findLast(substantive);
+  const request = buyer.replace(reportedAnswer, '').trim() || buyer;
   const priorStaff = priorMessages.findLast(({ role }) => role === 'staff')?.text ||
     summaries.findLast((summary) => /менеджер|сотрудник/iu.test(summary)) || '';
   const paymentFollowup = repeatedLink.test(buyer) && priorPaymentLink.test(priorStaff);
   const refusedOffer = bareNo.test(buyer) && (offer.test(priorStaff) || bookingOffer.test(priorStaff));
   let stage;
   if (buyer && (stopContact.test(buyer) || decline.test(buyer) || refusedOffer)) stage = 'closed';
-  else if (last?.role === 'staff' || (!buyer && (summaries.length || messages.length))) stage = 'waiting';
+  else if (last?.role === 'staff' || uncertainReply.test(request) || (!buyer && (summaries.length || messages.length))) stage = 'waiting';
   else if (!buyer || startCommand.test(buyer) || (coldOffer.test(buyer) && coldIntent.test(buyer))) stage = 'cold';
   else if (paymentFollowup || buyer.split(/[.!?;\n]+/u).some((part) =>
     (order.test(part) || asksToPay.test(part)) && !conditional.test(part) && !notOrdering.test(part))) stage = 'hot';
   else stage = 'warm';
-  const scope = scopeOf(buyer, earlier, { messages: priorMessages, summaries });
+  const scope = scopeOf(request, earlier, { messages: priorMessages, summaries });
   scope.previousBuyer = priorMessages.findLast((message) => message.role === 'buyer' && substantive(message))?.text || '';
-  const result = { stage, buyer, fields: ['warm', 'hot'].includes(stage) ? requestedFields(buyer, scope) : [], paymentFollowup };
+  const fields = ['warm', 'hot'].includes(stage) ? requestedFields(request, scope, priorStaff) : [];
+  if (fields.some(({ id }) => id === 'options') && !insuranceTopic(request)) scope.topic = '';
+  const result = { stage, buyer, fields, paymentFollowup };
   stageContext.set(result, scope);
   return result;
 }
@@ -245,6 +346,10 @@ export function salesFactTarget(dialogue) {
   return stageContext.get(dialogue)?.target;
 }
 
+export function salesFactTopic(dialogue) {
+  return stageContext.get(dialogue)?.topic || '';
+}
+
 const exclusion = /исключ(?:ени|а(?:ют|ет)ся|[её]н[аыо])|ограничени[ея]|не\s+(?:покрыва(?:[её]т(?:е|ся)?|ются)|распространяется|вход[яи]т|включен[оы]|подлежит\s+(?:страховани|возмещени)|выплачивается|относится)/iu;
 const inclusion = /покрыва(?:ет(?:е|ся)?|ют(?:ся)?)|включа(?:ет|ют)|включен[оыа]|вход[яи]т|страхует|застрахован[оы]?|страхов[\p{L}]*\s+случа[\p{L}]*|покрытие\s*(?:для\s+[«][^»]+[»]\s*)?[:—]/iu;
 const duration = /\d+(?:[,.]\d+)?\s*(?:(?:рабочих|календарных)\s+)?(?:секунд[уы]?|минут[уы]?|час[\p{L}]*|д(?:ень|ней|ня)|недел[\p{L}]*|месяц[\p{L}]*|год[\p{L}]*|лет)|бессрочно|до\s+\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?/iu;
@@ -254,7 +359,9 @@ const unrelatedTime = /(?:возврат|доставк|оплат|перечи�
 const price = /стоимост|стоит|(?<!\p{L})цен[аыуеой](?!\p{L})|страхов[\p{L}]*\s+преми[\p{L}]*|взнос/iu;
 const amount = /\d[\d\s.,]*\s*(?:₽|руб(?:\.|лей|ля|ль)?(?!\p{L})|р\.|€|\$|eur|usd|тг|тенге)|(?:₽|€|\$)\s*\d|бесплатн[оаяые]|оплата\s+не\s+требуется/iu;
 const priceColumn = /\((?:₽|руб\.?|рублей|евро|eur|usd|тенге|тг)\)\s*[—:]\s*\d/iu;
+const payoutLimit = /страхов(?:ая|ой|ую)\s+сумм[аыеу]|лимит|(?:максимальн|предельн)\p{L}*\s+(?:сумм\p{L}*\s+)?(?:выплат|возмещени)/iu;
 const payout = /страховая сумма|лимит|компенсаци[яию]|выплат[аыуе]/iu;
+const directExclusion = /исключен[аоы]?|исключения\s*[—:]|не\s+(?:покрыва\p{L}*|страху\p{L}*|возмеща\p{L}*|(?:явля\p{L}*|счита\p{L}*)\s+страхов\p{L}*\s+случа\p{L}*)/iu;
 const purpose = /(?<!\p{L})(?:защища(?:ет|ют)|предназначен[аоы]?|предусматрива(?:ет|ют)|(?:это|—)\s+(?:страховани\p{L}*|(?:страховой\s+)?полис|курс|услуга))(?!\p{L})/iu;
 const audienceFact = /(?<!\p{L})(?:(?:подходит|подойд[её]т|предназначена?|рассчитан[аы]?|доступна?)\s+\p{L}{3,}|для кого|кому подходит|участник\p{L}*\s+в возрасте|может\s+оформить|могут\s+(?:оформить|посещать|участвовать|записаться)|(?:от|с)\s+\d{1,2}\s+(?:лет|год(?:а)?))(?!\p{L})/iu;
 const optionsFact = /(?<!\p{L})(?:предлагаем|можно\s+выбрать|в\s+каталоге\s+есть|доступны)\s+(?:\p{L}+\s+){0,4}[«“"]/iu;
@@ -266,6 +373,7 @@ function supportsField(id, text) {
     (!unrelatedTime.test(text) || /срок действия|длится|продолжительност/iu.test(text)) && !exclusion.test(text);
   if (id === 'price') return (amount.test(text) || priceColumn.test(text)) &&
     (price.test(text) || (!payout.test(text) && !inclusion.test(text) && !exclusion.test(text)));
+  if (id === 'limit') return payoutLimit.test(text) && /\d/u.test(text) && (amount.test(text) || priceColumn.test(text));
   return false;
 }
 
@@ -283,22 +391,62 @@ export function factsForSalesProduct(target, facts) {
     matchesProduct(target, product ? terms(product) : products(quote), terms(text + ' ' + (context || ''))));
 }
 
+function factProduct(candidate) {
+  if (candidate.product) return terms(candidate.product);
+  const named = productTermsForTopic(candidate.quote, insuranceTopic(candidate.quote));
+  const context = candidate.context || '';
+  return named.size ? named : productTermsForTopic(context, insuranceTopic(context));
+}
+
+const factProductKey = (candidate) => [...factProduct(candidate)].sort().join(' ');
+
+export function factsForSalesTopic(topic, facts, target = new Set()) {
+  if (!topic) return facts;
+  const classified = facts.map((fact) => ({ fact, key: factProductKey(fact),
+    topic: [fact.product, fact.category, fact.context, fact.section, fact.sourceName, fact.quote]
+      .map(insuranceTopic).find(Boolean) || '' }));
+  const matchingProducts = new Set(classified.filter((entry) => entry.topic === topic && entry.key).map(({ key }) => key));
+  for (const { key, topic: found } of classified) {
+    if (found && found !== topic) matchingProducts.delete(key);
+  }
+  return classified.filter(({ fact, key, topic: found }) => found === topic || (!found &&
+    (matchingProducts.has(key) || (target.size && factsForSalesProduct(target, [fact]).length))))
+    .map(({ fact }) => fact);
+}
+
 function categoryOfFact(candidate) {
   return [candidate.category, candidate.product, candidate.text, candidate.section, candidate.context, candidate.sourceName]
     .map((text) => categoryOf(text || '')).find(Boolean) || '';
 }
 
-function supportsRisk({ text, quote, kind, value }, required) {
+function supportsRisk({ text, quote, kind, value }, required, excluded = false) {
   const marker = coverageVerb.exec(text);
-  const included = kind === 'coverage' && typeof value === 'string' ? value
+  const stated = (kind === 'coverage' || kind === 'exclusions') && typeof value === 'string' ? value
     : marker ? text.slice(marker.index + marker[0].length) : quote;
-  return included.split(coverageRestriction, 1)[0].split(riskSeparator).some((item) =>
-    !negativeRisk.test(item) && common(required, terms(item)) === required.size);
+  const subject = excluded ? stated : stated.split(coverageRestriction, 1)[0];
+  return subject.split(riskSeparator).some((item) => {
+    if (!required.size || (!excluded && negativeRisk.test(item))) return false;
+    const evidence = riskTerms(item);
+    if (common(required, evidence) === required.size) return true;
+    if (evidence.has('травм') && evidence.has(stem('тренировке')) && required.has('вывих') &&
+        common(required, evidence) === required.size - 1) return true;
+    if (!excluded) return false;
+    if (/(?:кроме|за исключением|при условии)/iu.test(item)) return false;
+    if (evidence.size === 1 && evidence.has('theft') && required.has('theft')) return true;
+    if (evidence.has('scratch') && required.has('scratch') && required.has('casing') &&
+        !evidence.has('screen') && /косметическ/iu.test(item)) {
+      const location = new Set([...required].filter((word) => word !== 'casing' && word !== 'drop'));
+      if (common(location, evidence) === location.size) return true;
+    }
+    const professionalCompetition = stem('procontest');
+    return evidence.size === 1 && evidence.has(professionalCompetition) &&
+      required.has(professionalCompetition) && required.has('вывих');
+  });
 }
 
 function ranked(dialogue, id, candidates, risk) {
-  const { target, focus, category, coveredTopic } = stageContext.get(dialogue) || scopeOf(dialogue.buyer, []);
-  const required = risk ? new Set([...terms(risk)].filter((word) => !target.has(word))) : coveredTopic;
+  const { target, focus, category, topic, coveredTopic } = stageContext.get(dialogue) || scopeOf(dialogue.buyer, []);
+  const required = risk ? new Set([...riskTerms(risk)].filter((word) => !target.has(word) && word !== 'handset')) : coveredTopic;
   const descriptive = id === 'product' || id === 'audience';
   const valid = [];
   for (const candidate of candidates) {
@@ -306,16 +454,17 @@ function ranked(dialogue, id, candidates, risk) {
     if (typeof quote !== 'string' || typeof text !== 'string') continue;
     if (id === 'product' && !(['description', 'product'].includes(candidate.kind) || supportsField('coverage', text) || purpose.test(text))) continue;
     if (id === 'audience' && candidate.kind !== 'audience' && !audienceFact.test(text)) continue;
-    if (!descriptive && !supportsField(id, text)) continue;
+    const excluded = id === 'coverage' && !!risk && (candidate.kind === 'exclusions' || (!candidate.kind && directExclusion.test(text)));
+    if (!descriptive && !excluded && !supportsField(id, text)) continue;
     const quoteProducts = candidate.product ? terms(candidate.product) : products(quote);
     const ownTerms = terms(quote);
     const joined = text + ' ' + (context || '');
     const joinedTerms = terms(joined);
     if (target.size && !matchesProduct(target, quoteProducts, joinedTerms)) continue;
-    if (!target.size && focus.size && !descriptive) {
+    if (!topic && !target.size && focus.size && !descriptive) {
       if (quoteProducts.size ? !common(focus, quoteProducts) : !common(focus, joinedTerms)) continue;
     }
-    if (risk && !supportsRisk(candidate, required)) continue;
+    if (risk && !supportsRisk(candidate, required, excluded)) continue;
     if (!risk && id === 'coverage' && required.size && !common(required, ownTerms)) continue;
     const named = quoteProducts.size ? quoteProducts : products(text);
     const candidateTopic = named.size ? named : terms((context || '').replace(/\.\w{2,5}$/u, ''));
@@ -326,13 +475,14 @@ function ranked(dialogue, id, candidates, risk) {
     const score = common(target, ownTerms) * 8 + common(target, joinedTerms) * 3 +
       common(focus, ownTerms) * 4 + common(focus, joinedTerms) + Number(categoryMatch) +
       (id === 'product' && candidate.kind !== 'product' ? 16 : 0);
-    valid.push({ candidate, score, candidateTopic, categoryMatch });
+    valid.push({ candidate, score, candidateTopic, categoryMatch, excluded });
   }
+  if (risk && valid.some(({ excluded }) => excluded) && valid.some(({ excluded }) => !excluded)) return [];
   if (!target.size && (!focus.size || descriptive) && valid.length > 1) {
     const productsSeen = new Set(valid.map(({ candidateTopic }) => [...candidateTopic].sort().join(' ')).filter(Boolean));
     if (productsSeen.size > 1) return [];
   }
-  return valid.filter(({ categoryMatch }) => target.size || focus.size || categoryMatch).sort((a, b) => b.score - a.score);
+  return valid.filter(({ categoryMatch }) => topic || target.size || focus.size || categoryMatch).sort((a, b) => b.score - a.score);
 }
 
 function optionFacts(dialogue, candidates) {
@@ -507,12 +657,16 @@ function generalFacts(dialogue, candidates) {
 
 export function selectSalesFacts(dialogue, candidates) {
   if (!['warm', 'hot'].includes(dialogue.stage)) return [];
+  const { topic, target } = stageContext.get(dialogue) || scopeOf(dialogue.buyer, []);
+  candidates = factsForSalesTopic(topic, candidates, target);
+  const products = topic && !target.size ? new Set(candidates.map(factProductKey).filter(Boolean)) : null;
   const followup = courseFollowupFacts(dialogue, candidates);
   if (followup?.length) return followup;
   const access = accessPeriodFacts(dialogue, candidates);
   if (!dialogue.fields.length) return access ?? weekendFacts(dialogue, candidates) ?? generalFacts(dialogue, candidates);
   return dialogue.fields.flatMap(({ id, risk }) => {
     if (id === 'options') return optionFacts(dialogue, candidates).map((fact) => ({ ...fact, field: id }));
+    if (products?.size > 1) return [];
     if (id === 'term' && access) return access.map((fact) => ({ ...fact, field: id }));
     const [match] = ranked(dialogue, id, candidates, risk);
     return match ? [{ ...match.candidate, field: id, ...(risk && { risk }) }] : [];

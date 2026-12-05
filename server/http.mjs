@@ -454,9 +454,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const priorBuyers = previous.filter(({ role }) => role === 'buyer').slice(-2).map(({ text }) => text);
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
       const batch = { messages, summaries, complete };
-      const target = !isDigest && salesFactTarget(salesDialogue(batch));
+      const dialogue = isDigest ? undefined : salesDialogue(batch);
+      const target = dialogue && salesFactTarget(dialogue);
       const sources = requireReadableSources(isDigest ? knowledge.sources(org) :
-        knowledge.modelSources(org, question, true, previousContext, target ? [...target] : []));
+        knowledge.modelSources(org, question, true, previousContext, target ? [...target] : [], dialogue));
       const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
       const writingStyle = isDigest ? undefined : knowledge.writingStyle(org) || undefined;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)

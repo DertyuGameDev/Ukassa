@@ -226,7 +226,9 @@ test('school inquiries stay grounded when the hosted Codex bridge rejects the re
     assert.match((await reply('Мы купили комплект отдельно. Сколько доступны материалы для самостоятельной подготовки?', fixture)).draft, /90 календарных дней/u);
     for (const question of ['Есть ли живые занятия в выходные?', 'Сколько есть свободных мест в группе по дробям на выходных?',
       'Есть занятия в выходные у группы М1?', 'Дочка хочет заниматься английским по выходным. Есть такая группа?']) {
-      assert.equal((await reply(question, fixture)).draft, '', question);
+      const missing = await reply(question, fixture);
+      assert.match(missing.draft, /пока не могу/iu, question);
+      assert.deepEqual(missing.evidence, [], question);
     }
   } finally {
     if (bridge.listening) await new Promise((resolve) => bridge.close(resolve));

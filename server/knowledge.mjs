@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { digest } from './config.mjs';
 import { archiveKnowledgeParts, focusTableSource, knowledgeSourceKind, salesEvidence } from './sales-evidence.mjs';
-import { factsForSalesProduct, salesDialogue } from './sales-dialogue.mjs';
+import { factsForSalesProduct, factsForSalesTopic, salesDialogue, salesFactTopic } from './sales-dialogue.mjs';
 import { AppError } from './errors.mjs';
 import { worksheetCheckPrefix, worksheetTitlePrefix, xlsxDocumentSource } from './xlsx-source.mjs';
 import { decodeText, documentByteLimit, documentKind, packagedDocumentKind, portableDocumentText } from './document-text.mjs';
@@ -649,11 +649,11 @@ export class Knowledge {
     return { ...file, offset, data: bytes.toString('base64'), received, complete: received === file.size };
   }
 
-  modelSources(org, question = '', forSales = false, context = '', productTerms = []) {
-    return this.sources(org, question, forSales, context, productTerms, { focused: true });
+  modelSources(org, question = '', forSales = false, context = '', productTerms = [], dialogue) {
+    return this.sources(org, question, forSales, context, productTerms, { focused: true, requestDialogue: dialogue });
   }
 
-  sources(org, question = '', forSales = false, context = '', productTerms = [], { focused = false } = {}) {
+  sources(org, question = '', forSales = false, context = '', productTerms = [], { focused = false, requestDialogue } = {}) {
     if (!this.current(org)) return [];
     const words = tokenize(question);
     const support = tokenize(context).filter((word) => !words.includes(word));
@@ -665,22 +665,24 @@ export class Knowledge {
     const salesLimit = focused ? modelSourceLimit : 24_000;
     const limit = forSales ? salesLimit : 2200;
     const target = new Set(productTerms);
-    const dialogue = focused && forSales && question ? salesDialogue({ messages: [
+    const dialogue = requestDialogue ?? (focused && forSales && question ? salesDialogue({ messages: [
       ...(context ? [{ role: 'staff', text: context }] : []), { role: 'buyer', text: question }
-    ] }) : undefined;
+    ] }) : undefined);
+    const topic = dialogue ? salesFactTopic(dialogue) : '';
     return this.store.all('SELECT f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef)
       .filter(({ excerpt }) => excerpt.trim())
       .map(({name, excerpt, truncated}) => {
-        const selected = focused ? modelExcerpt(name, excerpt, { rank: excerptScore, target, limit, truncated, dialogue }) :
+        const selected = focused ? modelExcerpt(name, excerpt, { rank: excerptScore, target, limit, truncated, dialogue, topic }) :
           relevantExcerpt(name, excerpt, excerptScore, limit);
         const facts = forSales || (focused && knowledgeSourceKind(name, excerpt) !== 'text') ? salesEvidence([{ name, excerpt: selected }]) : [];
         const title = name.replace(/\.[a-z0-9]+$/iu, '').toLowerCase();
         const content = (name + ' ' + selected).toLowerCase();
         const productRank = Number(mentionsProduct(content)) + Number(mentionsProduct(title));
         const exact = focused && target.size > 0 && factsForSalesProduct(target, facts).length > 0;
+        const topical = topic && factsForSalesTopic(topic, facts, target).length > 0;
         const rendered = !forSales && focused && knowledgeSourceKind(name, excerpt) !== 'text'
           ? completeRows(facts.map(({ text }) => text).join('\n'), limit) : selected;
-        return { name, excerpt: rendered, productRank: Number(exact) * 3 + productRank, rank: score(content),
+        return { name, excerpt: rendered, productRank: Number(topical) * 4 + Number(exact) * 3 + productRank, rank: score(content),
           factual: Number(facts.length > 0) };
       })
       .sort((a,b) => b.factual - a.factual || b.productRank - a.productRank || b.rank - a.rank)

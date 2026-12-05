@@ -153,7 +153,8 @@ test('a late staff offer does not override the buyer choice in a long conversati
     knowledge.manage(shop, { sourceId: chosen, action: 'disable' });
     for (const latency of [undefined, 'fast']) {
       const missing = await conversation(messages, { latency });
-      assert.equal(missing.draft, '');
+      assert.match(missing.draft, /пока не могу подтвердить срок действия/iu);
+      assert.doesNotMatch(missing.draft, /60 минут/u);
       assert.deepEqual(missing.evidence, []);
       assert.equal(missing.checks[0].status, 'missing');
     }
@@ -348,7 +349,7 @@ test('insurance dialogue answers each confirmed condition and stops after a refu
     const missing = await reply([question, buyer('А сколько стоит полис?')]);
     assert.equal(missing.checks[0].status, 'missing');
     assert.deepEqual(missing.evidence, []);
-    assert.equal(missing.draft, '');
+    assert.match(missing.draft, /пока не могу подтвердить цену/iu);
     assert.match(missing.recommendation, /цену/u);
     assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
   } finally {

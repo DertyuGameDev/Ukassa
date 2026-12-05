@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { assistantTask, conversationChecks, conversationEvidence } from '../server/assistant.mjs';
 
@@ -38,22 +40,53 @@ test('short questions use the last offer and cite the matching catalog condition
   assert.equal((await reply(proposal, 'А сколько?')).checks[0].quote, '1250 ₽');
 });
 
-test('missing conditions stay actionable without fabricating a buyer draft', async () => {
+test('a buyer draft names unknown conditions and keeps the supported facts', async () => {
   const rows = [{ name: 'Условия полисов.csv', excerpt: 'Полис;Покрытие\nСпорт;Травмы на тренировках' }];
   const partial = await reply(proposal, 'Что за страховка, что входит и сколько стоит?', rows);
   assert.deepEqual(partial.checks.map(({ label, status }) => [label, status]), [
     ['Что за страховка', 'confirmed'], ['Покрытие', 'confirmed'], ['Цена', 'missing']
   ]);
   assert.match(partial.draft, /травмы на тренировках/iu);
+  assert.match(partial.draft, /пока не могу подтвердить цену/iu);
   assert.doesNotMatch(partial.draft, /уточню|вернусь|₽/iu);
   assert.match(partial.recommendation, /цену/iu);
   assert.equal(partial.evidence.length, 1);
 
   const absent = await reply(proposal, 'Сколько стоит?', rows);
-  assert.equal(absent.draft, '');
+  assert.match(absent.draft, /К сожалению, пока не могу подтвердить цену/iu);
+  assert.doesNotMatch(absent.draft, /не предусмотрен|\d/u);
   assert.deepEqual(absent.checks, [{ label: 'Цена', status: 'missing' }]);
   assert.match(absent.recommendation, /цену/iu);
   assert.deepEqual(absent.evidence, []);
+});
+
+test('a price citation cannot support an exclusion or a ruble amount stated in kopecks', async () => {
+  const sources = [{ name: 'Тарифы.csv', excerpt: 'Полис;premium_kopecks;currency\nМаяк;99000;RUB' }];
+  const modelDrafts = ['Полис стоит 99 000 ₽.', 'Полис стоит 990 ₽. Кража не предусмотрена.', 'Полис стоит 990 ₽.'];
+  const relay = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      draft: modelDrafts.shift(), summary: 'Вопрос о полисе «Маяк».', recommendation: 'Сверьте условия.',
+      orderRequested: false, callOpening: '', evidence: [{ sourceIndex: 0, quote: '99000' }]
+    }));
+  });
+  try {
+    await once(relay.listen(0, '127.0.0.1'), 'listening');
+    const model = { provider: 'codex', key: 'local-fixture', timeout: 5000,
+      codexUrl: 'http://127.0.0.1:' + relay.address().port };
+    const answer = (text) => assistantTask(model, 'conversationReply', { business:'Учебный магазин',
+      messages: [{ role: 'buyer', text }], sources, contextMarkdown: '# Тарифы', complete: true, summaries: [] });
+    const price = await answer('Сколько стоит полис «Маяк»?');
+    assert.match(price.draft, /990\s*₽/u);
+    assert.doesNotMatch(price.draft, /99\s*000/u);
+    const coverage = await answer('Что входит в покрытие полиса «Маяк» и сколько он стоит?');
+    assert.match(coverage.draft, /990\s*₽/u);
+    assert.match(coverage.draft, /пока не могу подтвердить покрытие/iu);
+    assert.doesNotMatch(coverage.draft, /не предусмотрена/iu);
+    const valid = await answer('Сколько стоит полис «Маяк»?');
+    assert.equal(valid.draft, 'Полис стоит 990 ₽.');
+    assert.equal(modelDrafts.length, 0);
+  } finally { await new Promise((resolve) => relay.close(resolve)); }
 });
 
 test('a media label, acknowledgement or refusal do not become a factual reply', async () => {
@@ -81,7 +114,8 @@ test('a question listing several risks keeps each citation and missing condition
     const partial = await reply(policy, question, [{ name, excerpt: damage }, other]);
     assert.deepEqual(partial.checks, [damageCheck, { label: 'Покрытие · кражу', status: 'missing' }]);
     assert.deepEqual(partial.evidence, [{ source: name, quote: damage }]);
-    assert.equal(partial.draft, damage);
+    assert.ok(partial.draft.startsWith(damage));
+    assert.match(partial.draft, /пока не могу подтвердить покрытие[^.]+кражу/iu);
     assert.match(partial.recommendation, /кражу/u);
 
     const full = await reply(policy, question, [{ name, excerpt: `${damage}\n${theft}` }, other]);
@@ -110,5 +144,5 @@ test('covered risks in one cell share a quote, while an excluded risk stays miss
     [{ name, excerpt: 'Полис;Покрытие\nМаяк;Поломка двигателя и кража зеркала' }]);
   assert.deepEqual(crossed.checks.map(({ status }) => status), ['missing', 'missing']);
   assert.deepEqual(crossed.evidence, []);
-  assert.equal(crossed.draft, '');
+  assert.match(crossed.draft, /пока не могу подтвердить покрытие/iu);
 });
