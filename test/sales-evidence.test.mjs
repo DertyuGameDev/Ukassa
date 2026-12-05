@@ -17,9 +17,9 @@ test('sales evidence ignores indexes, tests and scenario rows and retains prose 
   ];
   assert.deepEqual(salesEvidence(sources), [
     { sourceIndex: 3, quote: 'Покрытие **действует** на любительских тренировках.',
-      text: 'Покрытие действует на любительских тренировках.', context: 'Страхование для спорта' },
+      text: 'Покрытие действует на любительских тренировках.', context: 'Страхование для спорта', paragraph: 0 },
     { sourceIndex: 3, quote: 'Полис действует на\nпротяжении 30 дней.',
-      text: 'Полис действует на протяжении 30 дней.', context: 'Страхование для спорта' }
+      text: 'Полис действует на протяжении 30 дней.', context: 'Страхование для спорта', paragraph: 0 }
   ]);
 });
 

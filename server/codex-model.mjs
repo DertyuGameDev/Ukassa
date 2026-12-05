@@ -91,16 +91,23 @@ export async function classifyWithCodex(settings, schema, instructions, input, i
 }
 
 export async function remoteCodex(settings, task, input) {
+  let upstreamStatus;
   try {
     const response = await fetch(settings.codexUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(settings.timeout),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.key },
       body: JSON.stringify({ task, input })
     });
-    if (!response.ok) throw new Error('Codex host returned ' + response.status);
+    upstreamStatus = response.status;
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('Codex host returned ' + upstreamStatus);
+    }
     return await response.json();
   } catch (error) {
     const timedOut = ['TimeoutError', 'AbortError'].includes(error.name);
+    console.warn(JSON.stringify({ event: 'codex_bridge_failed', task, upstreamStatus, timedOut,
+      ...(task === 'conversationReply' && { markdown: !!input?.contextMarkdown }) }));
     throw new AppError(503, timedOut ? 'model_timeout' : 'codex_unavailable', timedOut
       ? 'Codex не успел завершить разбор. Попробуйте ещё раз.'
       : 'Нет связи с Codex. Проверьте компьютер, на котором он запущен.');

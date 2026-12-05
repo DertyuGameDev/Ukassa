@@ -48,7 +48,7 @@
           <div class="workspace-view" id="reply-view" role="tabpanel" aria-labelledby="tab-reply" hidden>
             <section id="suggestion" aria-labelledby="suggestion-title">
               <span class="conversation-status" id="conversation-status"></span>
-              <h2 id="suggestion-title">Ответ клиенту</h2>
+              <h2 id="suggestion-title" tabindex="-1">Ответ клиенту</h2>
               <blockquote class="factcheck-question" id="factcheck-question" hidden></blockquote>
               <div class="compose" id="compose" hidden>
                 <div class="compose-head">
@@ -61,6 +61,7 @@
                 <textarea class="suggestion-draft" id="suggestion-draft" dir="auto" rows="4"></textarea>
               </div>
               <p class="response-hint" id="suggestion-next" role="status" hidden></p>
+              <button type="button" class="action retry-analysis" id="retry-analysis" hidden>Повторить разбор</button>
               <button type="button" class="payment-nudge" id="payment-nudge" hidden><span>Оформить оплату</span><strong id="requested-amount"></strong></button>
               <details class="trace" id="outreach-call" hidden>
                 <summary>Начало звонка</summary><p class="draft" id="call-opening"></p>
@@ -129,6 +130,8 @@
     audio: 'Аудио', file: 'Файл', document: 'Файл', other: 'Вложение'
   };
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
+  const transientAnalysisErrors = new Set(['offline', 'storage', 'storage_busy', 'model_timeout', 'codex_unavailable', 'codex_output']);
+  const analysisRetryDelay = 2_000;
   const dismissed = new Set();
   let running;
   let pausedRead;
@@ -143,6 +146,7 @@
   const draftEdits = new Map();
   let lastDispatch;
   let lastSync = 0;
+  let syncFailures = 0;
   let epochOfSession = 0;
   let announcement = '';
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
@@ -396,6 +400,9 @@
     const repeatsFactcheck = hasConfirmedFact && /^Сверьте ответ с источником /u.test(recommendation || '');
     visible('suggestion-next', !!recommendation && !repeatsFactcheck);
     write('suggestion-next', recommendation || '');
+    visible('retry-analysis', summary?.phase === 'failed' || !!(result && !hasDraft && !result.orderRequested &&
+      result.checks?.some(({ status }) => status === 'missing')));
+    get('retry-analysis').disabled = !!running || !!state.busy;
     renderEvidence(summary, result);
     visible('draft-actions', hasDraft && state.view === 'reply');
     get('insert').disabled = !draft.trim() || !frame?.composer || !checkoutAllowed() || !!state.busy;
@@ -421,6 +428,7 @@
       selection: '', error: '', busy: '', message: '', view: 'reply' });
     if (!keepFrame) state.frame = null;
     lastSync = 0;
+    syncFailures = 0;
   }
 
   function watch(frame) {
@@ -493,7 +501,9 @@
     if (!state.opened || syncing || state.busy || document.visibilityState !== 'visible') return;
     const frame = updateFrame();
     const { epoch, org, selection } = state;
-    if (!org || !frame || (!force && performance.now() - lastSync < 2100)) return;
+    const trackingPayment = ['unknown', 'pending', 'waiting_for_capture', 'verifying'].includes(state.card?.status);
+    const interval = syncFailures ? Math.min(30_000, 2_500 * 2 ** syncFailures) : trackingPayment ? 2_100 : 8_000;
+    if (!org || !frame || (!force && performance.now() - lastSync < interval)) return;
     syncing = true;
     lastSync = performance.now();
     try {
@@ -511,9 +521,13 @@
       state.knowledge = response.knowledge;
       state.telegramHistory = response.telegramHistory === true;
       showCard(response.card);
+      syncFailures = 0;
       state.error = '';
     } catch (error) {
-      if (stillHere(epoch, frame)) state.error = error.message;
+      if (stillHere(epoch, frame)) {
+        syncFailures = Math.min(4, syncFailures + 1);
+        state.error = error.message;
+      }
     } finally {
       syncing = false;
       render();
@@ -535,7 +549,12 @@
 
   function planRead() {
     if (!state.opened || !eligible(state.knowledge)) return;
-    rememberHistory();
+    const observed = rememberHistory();
+    if (running && observed?.atEnd && observed.history === running.history && observed.history.buyer &&
+        ['reading', 'model'].includes(state.suggestion?.phase) && newerMarker(observed.history.buyer, state.suggestion.marker)) {
+      running.controller.abort();
+      running = null;
+    }
     if (pendingRead || running) return;
     pendingRead = setTimeout(() => {
       pendingRead = undefined;
@@ -585,7 +604,7 @@
     }
     if (history.revision !== knowledge.revision || !history.digests) {
       Object.assign(history, { revision: knowledge.revision, cursor: null, failed: null, suggestion: null,
-        remoteTried: false, digests: new Map() });
+        retry: null, remoteTried: false, digests: new Map() });
     }
     if (history.window === window) return { history, atEnd: window.atEnd };
     history.window = window;
@@ -732,6 +751,7 @@
     if (!observed) return;
     const { history, atEnd } = observed;
     const marker = atEnd ? history.buyer : null;
+    if (marker && history.retry?.marker === marker && performance.now() < history.retry.at) return;
     if (pausedRead) {
       if (!marker) return;
       if (!pausedRead.marker) {
@@ -815,7 +835,7 @@
         const result = await conversation(run, contextMessages, complete);
         if (!run.current() || superseded() || !result) return;
         Object.assign(record, result, { phase: 'ready' });
-        Object.assign(history, { cursor: buyer.id, failed: null, suggestion: record });
+        Object.assign(history, { cursor: buyer.id, failed: null, retry: null, suggestion: record });
         render();
         if (result.orderRequested) await prepareOrder(run, contextMessages);
         if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
@@ -830,7 +850,9 @@
           lastSync = 0;
         } else {
           if (record.phase !== 'ready') {
-            if (record.marker) history.failed = record.marker;
+            if (record.marker && transientAnalysisErrors.has(error.code) && history.retry?.marker !== record.marker) {
+              history.retry = { marker: record.marker, at: performance.now() + analysisRetryDelay };
+            } else if (record.marker) history.failed = record.marker;
             else if (peer) history.remoteTried = true;
             record.phase = 'failed';
           }
@@ -984,6 +1006,28 @@
     selectView(available[next]);
   });
   get('payment-nudge').addEventListener('click', () => selectView('payment'));
+  get('retry-analysis').addEventListener('click', () => {
+    const observed = rememberHistory();
+    const record = state.suggestion;
+    if (!observed || !record || running || state.busy) return;
+    const { history, atEnd } = observed;
+    if (record.marker && !atEnd) {
+      state.message = 'Вернитесь к концу переписки, чтобы повторить разбор.';
+      render();
+      return;
+    }
+    if (history.cursor === record.marker) history.cursor = null;
+    history.failed = null;
+    history.retry = null;
+    history.suggestion = null;
+    if (!record.marker) history.remoteTried = false;
+    state.suggestion = null;
+    state.error = '';
+    pausedRead = null;
+    get('suggestion-title').focus();
+    render();
+    planRead();
+  });
   get('open').addEventListener('click', () => toggle(true));
   get('close').addEventListener('click', () => toggle(false));
   panel.addEventListener('keydown', (event) => {

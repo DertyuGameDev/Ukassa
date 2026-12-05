@@ -298,6 +298,81 @@ function generalTopics(text) {
   return topics;
 }
 
+const weekend = /(?:выходн\p{L}*|(?:суббот|воскресен)\p{L}*)/iu;
+const weekendDays = [/суббот/iu, /воскресен/iu];
+const studyGroup = /^(?:учебная\s+)?группа\s+[^.!?]{1,60}?\s+(?:начина\p{L}*|старту\p{L}*|занима\p{L}*|учится|собира\p{L}*)/iu;
+const startSchedule = /\b\d{1,2}:\d{2}\b/u;
+const namedGroup = /групп\p{L}*\s+([\p{L}-]{0,5}\d{1,4})(?![\p{L}\d])/iu;
+const liveAvailability = /свободн\p{L}*\s+мест|мест\p{L}*\s+(?:осталось|есть|свободно)|(?:сколько|есть\s+ли)\s+(?:ещ[её]\s+)?мест/iu;
+const scheduleWords = /(?<!\p{L})(?:выходн|будн|суббот|воскресен|групп|расписани|занят|реб[её]н|класс|учебн|занима|сын|доч)\p{L}*|\d+:\d+/giu;
+const scheduleRestriction = /(?:выходн\p{L}*|(?:суббот|воскресен)\p{L}*)[\p{Zs}]*(?:не\s+(?:могу|можем|подход\p{L}*|получается)|никак)/iu;
+
+function weekendFacts(dialogue, candidates) {
+  const { buyer } = dialogue;
+  if (!weekend.test(buyer) || !/групп|занят|урок|курс|расписани/iu.test(buyer)) return;
+  if (liveAvailability.test(buyer) || scheduleRestriction.test(buyer)) return [];
+  const { target } = stageContext.get(dialogue) || scopeOf(buyer, []);
+  const topic = generalTopics(buyer.replace(scheduleWords, ' '));
+  const days = weekendDays.filter((day) => day.test(buyer));
+  const requestedGroup = namedGroup.exec(buyer)?.[1].toLocaleLowerCase('ru');
+  const sections = new Map();
+  for (const fact of candidates) {
+    const key = `${fact.sourceIndex}:${fact.context}`;
+    if (!sections.has(key)) sections.set(key, []);
+    sections.get(key).push(fact);
+  }
+  const matches = [];
+  for (const section of sections.values()) {
+    const title = terms(section[0].context || '');
+    if (target.size && common(target, title) !== target.size) continue;
+    const subject = new Set([...title, ...section.flatMap(({ text }) => [...terms(text)])]);
+    const score = common(topic, subject) + common(topic, title) * 2;
+    if (!requestedGroup && !target.size && topic.size && !score) continue;
+    for (const [index, fact] of section.entries()) {
+      if (!weekend.test(fact.text) || !startSchedule.test(fact.text) || !days.every((day) => day.test(fact.text)) ||
+          /не\s+(?:проход|провод|занима|работа)\p{L}*/iu.test(fact.text)) continue;
+      const start = section[index - 1];
+      const linkedStart = !studyGroup.test(fact.text) && start?.paragraph !== undefined && start.paragraph === fact.paragraph && studyGroup.test(start.text);
+      if (!linkedStart && !/групп|занят|урок|курс|расписани/iu.test(fact.text)) continue;
+      const group = namedGroup.exec(linkedStart ? start.text : fact.text)?.[1].toLocaleLowerCase('ru');
+      if (requestedGroup && group !== requestedGroup) continue;
+      matches.push({ score, facts: linkedStart ? [start, fact] : [fact] });
+    }
+  }
+  matches.sort((a, b) => b.score - a.score);
+  const [first, second] = matches;
+  return first && first.score !== second?.score ? first.facts : [];
+}
+
+const recording = /(?<!\p{L})(?:запис(?:ь|и|ей|ью|ям|ями|ях)|видеозапис\p{L}*)(?!\p{L})/iu;
+const learningMaterials = /(?<!\p{L})(?:материал\p{L}*|методич\p{L}*)(?!\p{L})/iu;
+const courseCompletion = /после\s+(?:(?:окончани\p{L}*|завершени\p{L}*)\s+)?(?:группов\p{L}*\s+)?курс\p{L}*/iu;
+const separatePurchase = /(?:отдельн\p{L}*\s+(?:покуп\p{L}*|куп\p{L}*)|для\s+самостоятельн\p{L}*\s+подготовк\p{L}*)/iu;
+const recordingStart = /(?:со\s+дня|от\s+даты|после)\s+(?:(?:кажд|конкретн)\p{L}*\s+)?(?:урок|заняти)\p{L}*/iu;
+const storagePeriod = /(?:доступ\p{L}*|хран\p{L}*|оста[еёю]\p{L}*|сохран\p{L}*)[^0-9.!?]{0,90}(\d+\s+(?:(?:рабоч\p{L}*|календарн\p{L}*)\s+)?(?:час\p{L}*|д(?:ень|ня|ней)|недел\p{L}*|месяц\p{L}*|год\p{L}*|лет))(?!\p{L})/iu;
+const storageClauses = /;|,\s*(?:а|но|тогда\s+как)\s+|\s+и\s+(?=(?:запис(?:ь|и)|видеозапис\p{L}*|материал\p{L}*|методич\p{L}*)\s+(?:доступ|хран|лежа|оста|сохран))/iu;
+
+function accessPeriodFacts(dialogue, candidates) {
+  const { buyer } = dialogue;
+  const topics = [recording, learningMaterials].filter((topic) => topic.test(buyer));
+  if (!topics.length || !/доступ|хран|лежа|остаю|остан|сохран/iu.test(buyer)) return;
+  const facts = [];
+  for (const topic of topics) {
+    const anchor = topic === recording ? recordingStart : separatePurchase.test(buyer) ? separatePurchase
+      : courseCompletion.test(buyer) ? courseCompletion : null;
+    const matched = candidates.flatMap((fact) => {
+      return fact.text.split(storageClauses).flatMap((clause) => {
+        if (!topic.test(clause) || (anchor && !anchor.test(clause))) return [];
+        const period = storagePeriod.exec(clause)?.[1];
+        return period ? [{ fact, period: period.toLocaleLowerCase('ru').replace(/\s+/gu, ' ') }] : [];
+      });
+    });
+    if (new Set(matched.map(({ period }) => period)).size !== 1) return [];
+    facts.push(matched[0].fact);
+  }
+  return facts;
+}
+
 function generalFacts(dialogue, candidates) {
   const { target } = stageContext.get(dialogue) || scopeOf(dialogue.buyer, []);
   const question = generalTopics(dialogue.buyer);
@@ -332,9 +407,12 @@ function generalFacts(dialogue, candidates) {
 }
 
 export function selectSalesFacts(dialogue, candidates) {
-  if (!dialogue.fields.length) return ['warm', 'hot'].includes(dialogue.stage) ? generalFacts(dialogue, candidates) : [];
+  if (!['warm', 'hot'].includes(dialogue.stage)) return [];
+  const access = accessPeriodFacts(dialogue, candidates);
+  if (!dialogue.fields.length) return access ?? weekendFacts(dialogue, candidates) ?? generalFacts(dialogue, candidates);
   return dialogue.fields.flatMap(({ id, risk }) => {
     if (id === 'options') return optionFacts(dialogue, candidates).map((fact) => ({ ...fact, field: id }));
+    if (id === 'term' && access) return access.map((fact) => ({ ...fact, field: id }));
     const [match] = ranked(dialogue, id, candidates, risk);
     return match ? [{ ...match.candidate, field: id, ...(risk && { risk }) }] : [];
   });

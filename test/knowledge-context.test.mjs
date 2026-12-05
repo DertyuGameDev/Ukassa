@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { assistantTask } from '../server/assistant.mjs';
+import { assistantTask, conversationChecks, conversationEvidence } from '../server/assistant.mjs';
 import { digest, fixtureKeys, readSettings } from '../server/config.mjs';
 import { makeApplication } from '../server/http.mjs';
 import { KB_CHUNK_BYTES, Knowledge } from '../server/knowledge.mjs';
@@ -172,4 +172,52 @@ test('Markdown budget preserves a section for every active source and signals cl
   assert.equal(context.sourceCount, 100);
   assert.equal(context.truncated, true);
   for (let index = 0; index < sources.length; index++) assert(context.markdown.includes('Данные документа ' + index + '\n'));
+});
+
+test('school inquiries stay grounded when the hosted Codex bridge rejects the request', async () => {
+  const schoolText = await readFile(new URL('../docs/demo/burmaldy-school.txt', import.meta.url), 'utf8');
+  const name = 'Школьный справочник.txt';
+  const sources = [{ name, excerpt: schoolText }];
+  const { markdown } = buildKnowledgeContext([{ ...sources[0], id: 'school', updated: 1 }]);
+  const requests = [];
+  const bridge = createServer(async (request, response) => {
+    requests.push(JSON.parse(Buffer.concat(await Array.fromAsync(request))));
+    response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 'invalid_input' }));
+  });
+  try {
+    await once(bridge.listen(0, '127.0.0.1'), 'listening');
+    const model = { provider: 'codex', key: 'local-fixture', timeout: 5000,
+      codexUrl: 'http://127.0.0.1:' + bridge.address().port };
+    async function reply(text, settings = model) {
+      const input = { business: 'Школа', sources, contextMarkdown: markdown, summaries: [], complete: true,
+        messages: [{ role: 'buyer', text }] };
+      const result = await assistantTask(settings, 'conversationReply', input);
+      const evidence = conversationEvidence(sources, result.evidence);
+      return { ...result, evidence, checks: conversationChecks(sources, input, evidence) };
+    }
+
+    const weekend = await reply('Сын в пятом классе, с дробями тяжело. По будням никак. Есть группа на выходных?');
+    assert.match(weekend.draft, /М2.*16 января 2027.*по субботам и воскресеньям в 11:00/u);
+    assert.doesNotMatch(weekend.draft, /М1|П1|Ч1|12:30|свободн\p{L}* мест/u);
+    assert.deepEqual(weekend.evidence.map(({ quote }) => quote), ['Группа М2 начинает 16 января 2027 года.',
+      'Занятия проходят по субботам и воскресеньям в 11:00.']);
+    assert(weekend.checks.every(({ status }) => status === 'confirmed'));
+
+    const access = await reply('А сколько записи и методички хранятся после курса?');
+    assert.match(access.draft, /запись.*30 календарных дней со дня урока.*материалы.*60 календарных дней/iu);
+    assert.doesNotMatch(access.draft, /90|вводных/u);
+    assert.equal(access.evidence.length, 2);
+    assert.deepEqual(requests.map(({ task, input }) => [task, input.contextMarkdown]),
+      [['conversationReply', markdown], ['conversationReply', markdown]]);
+
+    const fixture = { provider: 'fixture' };
+    assert.match((await reply('Есть занятия по Python в субботу?', fixture)).draft, /П1.*12:30/u);
+    assert.match((await reply('Мы купили комплект отдельно. Сколько доступны материалы для самостоятельной подготовки?', fixture)).draft, /90 календарных дней/u);
+    for (const question of ['Есть ли живые занятия в выходные?', 'Сколько есть свободных мест в группе по дробям на выходных?',
+      'Есть занятия в выходные у группы М1?', 'Дочка хочет заниматься английским по выходным. Есть такая группа?']) {
+      assert.equal((await reply(question, fixture)).draft, '', question);
+    }
+  } finally {
+    if (bridge.listening) await new Promise((resolve) => bridge.close(resolve));
+  }
 });

@@ -438,6 +438,7 @@
 }
 .ot-root .suggestion-draft:hover { border-color: var(--outline); }
 .ot-root .response-hint { color: var(--muted); font-size: 13px; }
+.ot-root .retry-analysis { justify-self: start; }
 .ot-root .verified-sources { display: grid; gap: 0; padding: 0; margin: 0; list-style: none; }
 .ot-root .verified-sources:empty { display: none; }
 .ot-root .verified-sources li {

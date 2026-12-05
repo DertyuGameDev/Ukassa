@@ -267,8 +267,11 @@ function preparedConversationReply(data, conversation = prepareConversation(data
     evidence: [...new Map(facts.map(({ sourceIndex, quote }) => [sourceIndex + ':' + quote, { sourceIndex, quote }])).values()] };
 }
 
-function refundFallback(data, dialogue, calculation) {
+function conversationFallback(data, dialogue, calculation, modelUnavailable = false) {
   const fallback = preparedConversationReply(data, dialogue);
+  if (modelUnavailable && !calculation && !fallback.draft) {
+    return { ...fallback, recommendation: 'Codex временно недоступен. Проверьте этот вопрос в базе или повторите разбор позже.' };
+  }
   if (!calculation) return fallback;
   const { refundRubles, evidence } = calculation;
   const term = dialogue.all.find(({ quote }) => courseRefundTerm.test(quote));
@@ -412,14 +415,14 @@ export async function assistantTask(settings, name, input) {
     }
   } catch (error) {
     if (modelContext && ['model_timeout', 'codex_unavailable', 'codex_output', 'codex_tool'].includes(error.code)) {
-      return refundFallback(data, dialogue, refundCalculation);
+      return conversationFallback(data, dialogue, refundCalculation, ['model_timeout', 'codex_unavailable'].includes(error.code));
     }
     throw error;
   }
   let verified = task.output.safeParse(result);
   if (!verified.success && conversationReply && settings.codexUrl) verified = previousConversation.safeParse(result);
   if (!verified.success) {
-    if (modelContext) return refundFallback(data, dialogue, refundCalculation);
+    if (modelContext) return conversationFallback(data, dialogue, refundCalculation);
     throw new AppError(503, 'codex_output', 'Codex вернул ответ вне схемы. Повторите разбор.');
   }
   if (name === 'conversationDigest') {
@@ -452,7 +455,7 @@ export async function assistantTask(settings, name, input) {
     const needsEvidence = dialogue.facts.length || (modelContext && dialogue.stage === 'warm' && asksQuestion.test(dialogue.buyer));
     const incompleteRefund = refundCalculation && (!verifiedRefund || !numberedValues(draft).includes(String(refundCalculation.refundRubles)));
     if (unsafe || incomplete || incompleteRefund || supported.length !== evidence.length || (needsEvidence && !supported.length) || !draft.trim()) {
-      return refundFallback(data, dialogue, refundCalculation);
+      return conversationFallback(data, dialogue, refundCalculation);
     }
     return {
       summary: withoutContactDetails(summary), recommendation: withoutContactDetails(recommendation),

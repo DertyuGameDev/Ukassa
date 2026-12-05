@@ -138,8 +138,10 @@ function proseFacts(excerpt, name) {
   let skippedLevel = 0;
   let inPlainContents = false;
   let fence;
+  let paragraph = 0;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
+    if (!line) paragraph++;
     const marker = /^(\x60{3,}|~{3,})/u.exec(line)?.[1];
     if (fence) {
       if (marker?.startsWith(fence)) fence = undefined;
@@ -195,7 +197,7 @@ function proseFacts(excerpt, name) {
       if (!usable(quote, text) || sectionScaffolding.test(text) || !/\s/u.test(text) ||
           !(/[.!]$/u.test(text) || /\d/u.test(text) ||
             /(?<!\p{L})(?:действу|покрыва|защища|включа|предусмотр|проход|провод|доступ|стои|дли|работа|возмеща|компенсиру|подход|предназнач|рассчитан|предлага)\p{L}*/iu.test(text))) continue;
-      facts.push({ quote, text, context });
+      facts.push({ quote, text, context, paragraph });
     }
   }
   return facts;
