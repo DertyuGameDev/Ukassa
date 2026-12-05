@@ -102,7 +102,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     return sources;
   }
 
-  async function salesReply(run) {
+  const fastReplyModel = { provider: 'fixture' };
+
+  async function salesReply(run, fast = false) {
+    if (fast) return run(fastReplyModel);
     if (!settings.conversationModel) return run(settings.model);
     try {
       limit('demo-codex-conversation', 12);
@@ -396,6 +399,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (path === '/api/conversation') {
       const { phase, messages, summaries, complete } = input;
       const isDigest = phase === 'digest';
+      const fast = input.latency === 'fast';
       limit('conversation:' + phase + ':' + actor.id, isDigest ? 24 : 12);
       const { revision } = knowledge.status(org);
       const currentBuyer = messages.findLastIndex(({ role }) => role === 'buyer');
@@ -406,9 +410,11 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const previousContext = [priorSeller, ...priorBuyers, summaries.at(-1)].filter(Boolean).join(' ').slice(0, 1500);
       const sources = readableSources(org, question, !isDigest, previousContext);
       const batch = { messages, summaries, complete };
-      const contextMarkdown = isDigest ? undefined : knowledge.context(org)?.markdown;
-      const result = isDigest ? await assistantTask(settings.model, 'conversationDigest', batch)
-        : await salesReply((model) => assistantTask(model, 'conversationReply', { ...batch, business: org.name, sources, contextMarkdown }));
+      const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org)?.markdown;
+      const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
+        : await salesReply((model) => assistantTask(model, 'conversationReply', {
+          ...batch, business: org.name, sources, contextMarkdown
+        }), fast);
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Повторите разбор переписки.');
       }
@@ -422,8 +428,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       limit('outreach:' + actor.id, 12);
       const { revision } = knowledge.status(org);
       const activeSources = knowledge.sources(org, '', true);
-      const contextMarkdown = knowledge.context(org)?.markdown;
-      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, contextMarkdown));
+      const fast = input.latency === 'fast';
+      const contextMarkdown = fast ? undefined : knowledge.context(org)?.markdown;
+      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, contextMarkdown), fast);
       if (knowledge.status(org).revision !== revision) {
         throw new AppError(409, 'knowledge_changed', 'База обновилась. Подготовьте новый черновик.');
       }

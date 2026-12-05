@@ -1,12 +1,72 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { digest, fixtureKeys, readSettings } from '../server/config.mjs';
 import { makeApplication } from '../server/http.mjs';
 import { Knowledge } from '../server/knowledge.mjs';
+
+test('published extension requests keep working with local rules beside the new client', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'watson-extension-compatibility-'));
+  let relayCalls = 0;
+  const relay = createServer((request, response) => {
+    relayCalls++;
+    response.writeHead(503, { 'content-type': 'application/json' }).end('{}');
+  });
+  let app;
+  try {
+    await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
+    const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: dataDir });
+    settings.conversationModel = { ...settings.model, provider: 'codex',
+      codexUrl: 'http://127.0.0.1:' + relay.address().port, key: 'test-bridge', timeout: 5000 };
+    app = makeApplication(settings);
+    const origin = await app.start({ port: 0, worker: false });
+    const shop = settings.orgs.get('kurs');
+    const knowledge = new Knowledge(app.store, settings);
+    const name = 'Учебное расписание.txt';
+    const quote = 'Занятие «Акварель» длится 47 минут.';
+    const input = { org: shop.id, chat: digest('legacy-extension'), phase: 'reply',
+      messages: [{ role: 'buyer', text: 'Сколько длится занятие «Акварель»?' }], summaries: [], complete: true, includeEvidence: true };
+    const { org, chat, includeEvidence } = input;
+    const outreach = { org, chat, includeEvidence };
+    const legacy = { ...input, latency: 'fast' };
+    const request = (path, body, key = fixtureKeys.crm) => fetch(origin + '/api/v1/' + path, { method: 'POST',
+      headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+    assert.equal((await request('conversation', legacy, fixtureKeys.reader)).status, 403);
+    assert.equal((await request('conversation', legacy)).status, 409);
+    knowledge.register(shop, shop.storeRef);
+    const bytes = Buffer.from(quote);
+    await knowledge.upload(shop, { id: randomUUID(), name, mime: 'text/plain', size: bytes.length,
+      offset: 0, data: bytes.toString('base64') });
+
+    const result = await request('conversation', legacy);
+    assert.equal(result.status, 200);
+    const advice = await result.json();
+    assert.match(advice.draft, /47 минут/u);
+    assert.deepEqual(advice.evidence, [{ source: name, quote }]);
+    assert.equal(advice.orderRequested, false);
+    const digestResponse = await request('conversation', { ...legacy, phase: 'digest' });
+    assert.equal(digestResponse.status, 200);
+    assert.match((await digestResponse.json()).summary, /Акварель/u);
+    const firstContact = await request('outreach', { ...outreach, latency: 'fast' });
+    assert.equal(firstContact.status, 200);
+    assert.deepEqual((await firstContact.json()).evidence, [{ source: name, quote }]);
+    assert.equal(relayCalls, 0);
+
+    assert.equal((await request('conversation', input)).status, 200);
+    assert.equal((await request('outreach', outreach)).status, 200);
+    assert.equal(relayCalls, 2);
+    assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
+  } finally {
+    await app?.stop();
+    await new Promise((resolve) => relay.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 
 test('conversation digest and reply require authorization and a readable active knowledge source', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'watson-conversation-'));

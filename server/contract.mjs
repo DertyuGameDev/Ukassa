@@ -8,6 +8,7 @@ const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
   chat: z.string().regex(/^[a-f0-9]{64}$/)
 };
+const fastLatency = z.literal('fast').describe('Черновик по локальным правилам для совместимости с расширением 0.1.11.').optional();
 const uuid = z.uuid();
 const messageId = z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/);
 export const orderReadQuery = z.strictObject(context);
@@ -28,9 +29,11 @@ export const routes = {
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput, knowledgeRequired: z.boolean().optional() }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
-  '/api/conversation': conversationInput.safeExtend({ ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional() }),
+  '/api/conversation': conversationInput.safeExtend({
+    ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional(), latency: fastLatency
+  }),
   '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
-  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional() }),
+  '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional(), latency: fastLatency }),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
