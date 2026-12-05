@@ -14,6 +14,11 @@
   <main class="settings-layout">
     <header class="bar"><span class="mark" aria-hidden="true"></span><h1 class="brand">Watson.ai<small>Настройки расширения</small></h1></header>
     <p class="muted" id="server"></p>
+    <div id="oauth" class="account-actions" hidden>
+      <button class="action primary" id="oauth-start" type="button">Войти через ЮKassa</button>
+      <button class="action" id="oauth-cancel" type="button" hidden>Отменить вход</button>
+      <p class="muted" id="oauth-status" role="status" aria-live="polite"></p>
+    </div>
     <form id="login">
       <label for="key">Ключ сотрудника</label>
       <input id="key" class="field" type="password" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="hint message" required>
@@ -24,44 +29,47 @@
       </label>
     </form>
     <button class="action" id="demo-login" type="button" hidden>Войти на стенд</button>
-    <div id="account" hidden>
+    <div id="account" class="account-actions" hidden>
       <p id="identity"></p>
       <button class="action" id="logout" type="button">Выйти</button>
     </div>
-    <form id="setup" hidden>
-      <label for="org">Подключение бизнеса</label>
+    <div id="shop-choice" hidden>
+      <label for="org">Подключённый бизнес</label>
       <select class="field" id="org"></select>
+    </div>
+    <form id="setup" hidden>
       <button class="action" type="submit">Проверить каталог и MCP</button>
       <pre id="result" hidden></pre>
     </form>
     <section class="knowledge-settings" id="knowledge-settings" aria-labelledby="knowledge-title" hidden>
       <h2 id="knowledge-title">База магазина</h2>
       <p class="muted" id="knowledge-status" role="status" aria-live="polite"></p>
-      <form id="register-shop" hidden>
-        <label for="shop-id">Shop ID ЮKassa</label>
-        <input id="shop-id" class="field" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" required>
-        <button class="action primary" type="submit">Подключить магазин</button>
-      </form>
-      <div id="knowledge-account" hidden>
-        <p id="registered-shop" class="muted"></p>
-        <form id="upload-facts">
-          <label for="facts-files">Источники о компании</label>
-          <input id="facts-files" class="field" type="file" multiple required aria-describedby="upload-hint">
-          <p class="tiny" id="upload-hint">До 48 МБ на файл. Читаемые документы попадут в поиск по базе.</p>
-          <button type="submit" class="action primary">Загрузить файлы</button>
+      <fieldset id="knowledge-controls">
+        <form id="register-shop" hidden>
+          <button class="action primary" type="submit">Создать базу магазина</button>
         </form>
-        <ul class="facts knowledge-files" id="knowledge-files"></ul>
-        <details class="trace">
-          <summary>Указатель источников</summary>
-          <p id="knowledge-guide" class="draft"></p>
-          <button type="button" class="action" id="compile-guide">Обновить через Codex</button>
-        </details>
-        <form id="automation">
-          <label class="checkrow"><input type="checkbox" id="auto-draft"> Писать черновик в активном чате</label>
-          <label class="checkrow"><input type="checkbox" id="auto-pay"> Создавать ссылку на тестовую оплату при согласии покупателя</label>
-          <button type="submit" class="action">Сохранить</button>
-        </form>
-      </div>
+        <div id="knowledge-account" hidden>
+          <form id="upload-facts">
+            <label for="replace-source" id="replace-label" hidden>Куда загрузить</label>
+            <select id="replace-source" class="field" hidden></select>
+            <label for="facts-files">Файлы о компании</label>
+            <input id="facts-files" class="field" type="file" multiple required aria-describedby="upload-hint">
+            <p class="tiny" id="upload-hint">До 48 МБ на файл. Читаемые документы попадут в поиск по базе.</p>
+            <button type="submit" class="action primary" id="upload-button">Загрузить файлы</button>
+          </form>
+          <ul class="facts knowledge-files" id="knowledge-files" aria-label="Источники базы магазина"></ul>
+          <details class="trace">
+            <summary>Указатель источников</summary>
+            <p id="knowledge-guide" class="draft"></p>
+            <button type="button" class="action" id="compile-guide">Обновить через Codex</button>
+          </details>
+          <form id="automation">
+            <label class="checkrow"><input type="checkbox" id="auto-draft"> Писать черновик в активном чате</label>
+            <label class="checkrow"><input type="checkbox" id="auto-pay"> Создавать ссылку на тестовую оплату при согласии покупателя</label>
+            <button type="submit" class="action">Сохранить</button>
+          </form>
+        </div>
+      </fieldset>
     </section>
     <p id="message" role="status" aria-live="polite"></p>
   </main>

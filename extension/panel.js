@@ -31,8 +31,8 @@
         </section>
       <div class="scroll">
         <div id="knowledge-gate" class="knowledge-gate" hidden>
-          <strong>База данных не найдена</strong>
-          <p>Подключите Shop ID и добавьте источники компании в настройках.</p>
+          <strong id="knowledge-gate-title"></strong>
+          <p id="knowledge-gate-hint"></p>
         </div>
         <section class="section" id="source-section" aria-labelledby="source-heading">
           <h2 id="source-heading">Сообщение клиента</h2>
@@ -49,6 +49,10 @@
           </div>
           <details class="trace"><summary>Контекст</summary>
             <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
+          </details>
+          <details class="trace knowledge-sources" id="knowledge-sources" open hidden>
+            <summary>Источники базы магазина</summary>
+            <ul class="facts" id="source-names"></ul>
           </details>
           <details class="trace" id="examples" hidden>
             <summary>Тестовые примеры</summary>
@@ -130,6 +134,8 @@
   };
   let queuedSelection;
   let syncing = false;
+  let selectingOrg = false;
+  let sessionRevision = 0;
   let readyError = '';
   let lastSync = 0;
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
@@ -263,9 +269,10 @@
   }
 
   function render() {
-    replaceOptions(get('org'), state.session?.organizations.map((org) => [org.id, org.name]) || [['', 'Вход сотрудника']], state.org);
+    replaceOptions(get('org'), state.session?.organizations.map(({ id, name, shopId }) =>
+      [id, shopId ? name + ' · Shop ID ' + shopId : name]) || [['', 'Вход через настройки']], state.org);
     if (!state.session?.organizations.length) get('org').value = '';
-    get('org').disabled = !state.session?.organizations.length;
+    get('org').disabled = selectingOrg || !state.session?.organizations.length;
     const simulated = state.session?.mode === 'fixture';
     write('mode', simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
     write('provider', providers[state.session?.model] || 'Сделки');
@@ -298,6 +305,12 @@
     updateChildren('quote-facts', quoted, () => factRows(quoted));
     const needsKnowledge = state.session?.mode === 'live' && !state.knowledge?.ready;
     visible('knowledge-gate', !!state.frame && (!state.session || needsKnowledge));
+    write('knowledge-gate-title', !state.session ? 'Войдите в Watson.ai' : 'База магазина');
+    write('knowledge-gate-hint', !state.session ? 'Откройте настройки, чтобы войти и выбрать магазин.'
+      : state.knowledge ? 'Добавьте или включите источники компании в настройках.' : 'Проверяем базу выбранного магазина…');
+    const sourceNames = state.knowledge?.sourceNames || [];
+    visible('knowledge-sources', !!sourceNames.length);
+    updateChildren('source-names', sourceNames, () => sourceNames.map((name) => htmlText('li', name)));
     get('analyze').disabled = !state.org || !state.frame || !!state.busy || needsKnowledge;
     get('sample-analyze').disabled ||= needsKnowledge;
     write('analyze', state.busy === 'auto' ? 'Готовим ответ…'
@@ -407,14 +420,23 @@
     }
   }
 
+  function applySession(session) {
+    const org = session.organizations.some(({ id }) => id === session.selectedOrg)
+      ? session.selectedOrg : session.organizations[0]?.id || '';
+    if (org !== state.org || session.id !== state.session?.id || session.mode !== state.session?.mode) clear({ keepFrame: true });
+    state.session = session;
+    state.org = org;
+    readyError = '';
+  }
+
   async function refreshSession() {
+    const revision = ++sessionRevision;
     try {
       const session = await api('/api/session');
-      if (session?.id !== state.session?.id || session?.mode !== state.session?.mode) clear({ keepFrame: true });
-      state.session = session;
-      if (!session.organizations.some(({ id }) => id === state.org)) state.org = session.organizations[0]?.id || '';
-      readyError = '';
+      if (revision !== sessionRevision) return;
+      applySession(session);
     } catch (error) {
+      if (revision !== sessionRevision) return;
       if (state.session) clear({ keepFrame: true });
       state.session = null;
       state.org = '';
@@ -518,9 +540,20 @@
   panel.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); toggle(false); }
   });
-  get('org').addEventListener('change', (event) => {
+  get('org').addEventListener('change', async (event) => {
+    const org = event.target.value;
+    if (selectingOrg) return;
+    selectingOrg = true;
     clear({ keepFrame: true });
-    state.org = event.target.value;
+    state.busy = 'org';
+    render();
+    const result = await rpc({ kind: 'selectOrg', org });
+    selectingOrg = false;
+    if (state.busy === 'org') state.busy = '';
+    if (result?.data) {
+      ++sessionRevision;
+      applySession(result.data);
+    } else readyError = result?.message || 'Не удалось выбрать магазин.';
     render();
     void sync(true);
   });

@@ -1,8 +1,20 @@
 const el = (id) => document.getElementById(id);
-const call = (message) => chrome.runtime.sendMessage(message);
+const call = (message) => chrome.runtime.sendMessage(message).catch(() => ({
+  code: 'extension', message: 'Откройте настройки заново.'
+}));
 const chunkBytes = 640_000;
+const maxFileBytes = 48_000_000;
+const uploadHint = 'До 48 МБ на файл. Читаемые документы попадут в поиск по базе.';
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let account;
+let accountRevision = 0;
 let profile;
-let includeKnowledge = false;
+let knowledgeRevision = 0;
+let knowledgeBusy = false;
+let oauthEnabled = false;
+let oauthPending = false;
+let oauthRevision = 0;
 el('server').textContent = (OT_CONFIG.remote ? 'HTTPS-стенд · ' : 'Локальное приложение · ') + new URL(OT_CONFIG.origin).host;
 el('access-file-label').hidden = !OT_CONFIG.remote;
 const scope = document.body;
@@ -14,36 +26,77 @@ function applyTheme(theme) {
   for (const [name, value] of Object.entries(theme)) if (name !== 'scheme') scope.style.setProperty('--' + name, value);
 }
 
+function selectedShop() {
+  return account?.organizations.find(({ id }) => id === account.selectedOrg);
+}
+
+function showOAuth() {
+  const connected = account?.profile?.provider === 'yookassa';
+  el('oauth').hidden = !oauthEnabled || (!!account && !connected && !oauthPending);
+  el('oauth-start').hidden = oauthPending;
+  el('oauth-start').textContent = connected ? 'Подключить магазин ЮKassa' : 'Войти через ЮKassa';
+  el('oauth-cancel').hidden = !oauthPending;
+  el('oauth-cancel').textContent = connected ? 'Отменить подключение' : 'Отменить вход';
+}
+
 function showAccount(data) {
+  const previous = selectedShop();
+  const previousActor = account?.id;
+  account = data;
+  const shop = selectedShop();
   el('login').hidden = !!data;
   el('account').hidden = !data;
   el('demo-login').hidden = !!data || !OT_CONFIG.telegramDemo;
-  el('result').hidden = true;
-  el('identity').textContent = data ? data.name + ' · ' + (data.mode === 'fixture' ? 'Тестовый стенд' : 'Тестовая ЮKassa') : '';
-  const admins = data?.organizations.filter(({ role }) => role === 'admin') || [];
-  el('setup').hidden = !admins.length;
-  el('org').replaceChildren(...admins.map(({ name, id }) => new Option(name, id)));
-  includeKnowledge = data?.mode === 'live' && !!admins.length;
-  el('knowledge-settings').hidden = !includeKnowledge;
-  if (includeKnowledge) void loadKnowledge();
+  el('identity').textContent = data ? data.name + ' · ' + (data.mode === 'fixture' ? 'Тестовый стенд' : 'ЮKassa') : '';
+  el('shop-choice').hidden = !data?.organizations.length;
+  const choices = data?.organizations.map(({ name, id, shopId }) => new Option(
+    shopId ? name + ' · Shop ID ' + shopId : name, id)) || [];
+  el('org').replaceChildren(...choices);
+  el('org').value = shop?.id || '';
+  el('setup').hidden = shop?.role !== 'admin';
+  el('knowledge-settings').hidden = data?.mode !== 'live' || shop?.role !== 'admin';
+  showOAuth();
+  if (shop?.id !== previous?.id || shop?.role !== previous?.role || data?.id !== previousActor) {
+    el('result').hidden = true;
+    el('replace-source').replaceChildren();
+    el('facts-files').value = '';
+    el('upload-hint').textContent = uploadHint;
+    void loadKnowledge();
+  }
+}
+
+function commitAccount(data) {
+  accountRevision++;
+  showAccount(data);
+}
+
+async function refreshAccount() {
+  const revision = ++accountRevision;
+  const result = await call({ kind: 'api', path: '/api/session' });
+  if (revision !== accountRevision) return;
+  if (result.data || result.code === 'access_key') showAccount(result.data);
+  else if (!account && result.message) el('message').textContent = result.message;
 }
 
 async function login(key, control) {
   control.disabled = true;
   try {
     const result = await call({ kind: 'login', key });
-    showAccount(result.data);
+    if (result.data) {
+      stopOAuth();
+      commitAccount(result.data);
+    }
     el('key').setAttribute('aria-invalid', String(!result.data));
     el('message').textContent = result.data ? 'Вход выполнен. Вернитесь в чат.' : result.message;
     (result.data ? el('logout') : el('key')).focus();
   } finally { control.disabled = false; }
 }
 
-el('login').addEventListener('submit', async (event) => {
+el('login').addEventListener('submit', (event) => {
   event.preventDefault();
   const key = el('key').value;
   el('key').value = '';
-  await login(key, event.submitter);
+  void login(key, event.submitter);
 });
 
 el('access-file').addEventListener('change', async (event) => {
@@ -64,34 +117,127 @@ el('access-file').addEventListener('change', async (event) => {
 });
 el('demo-login').addEventListener('click', async () => {
   const result = await call({ kind: 'demoLogin' });
-  showAccount(result.data);
+  if (result.data) {
+    stopOAuth();
+    commitAccount(result.data);
+    el('logout').focus();
+  }
   el('message').textContent = result.data ? 'Стенд подключён. Вернитесь в чат.' : result.message;
-  if (result.data) el('logout').focus();
 });
-el('logout').addEventListener('click', async () => {
-  await call({ kind: 'logout' });
-  showAccount(null);
-  el('message').textContent = 'Вы вышли из расширения.';
-  el('key').focus();
+el('logout').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  stopOAuth();
+  try {
+    const result = await call({ kind: 'logout' });
+    if (result.data) {
+      commitAccount(null);
+      el(oauthEnabled ? 'oauth-start' : 'key').focus();
+    }
+    el('message').textContent = !result.data ? result.message : result.data.revoked ? 'Вы вышли из расширения.'
+      : 'Вы вышли из расширения. Сервер не подтвердил завершение сеанса.';
+  } finally { button.disabled = false; }
+});
+
+function stopOAuth() {
+  oauthRevision++;
+  oauthPending = false;
+  el('oauth-status').textContent = '';
+  showOAuth();
+}
+
+async function followOAuth() {
+  const revision = ++oauthRevision;
+  oauthPending = true;
+  showOAuth();
+  el('oauth-status').textContent = 'Завершите вход во вкладке ЮKassa.';
+  while (revision === oauthRevision) {
+    await wait(1800);
+    if (revision !== oauthRevision) return;
+    const result = await call({ kind: 'oauthClaim' });
+    if (revision !== oauthRevision) return;
+    if (result.data?.status === 'pending' || result.code === 'offline' || result.status >= 500) continue;
+    stopOAuth();
+    const status = result.data?.status;
+    if (status === 'ready') {
+      if (result.data.session) commitAccount(result.data.session);
+      else void refreshAccount();
+      el('message').textContent = 'Магазин подключён. Его можно выбрать в настройках и в Telegram.';
+    } else if (status === 'idle') {
+      void refreshAccount();
+    } else {
+      el('oauth-status').textContent = status === 'declined' ? 'Подключение магазина отклонено.'
+        : result.message || 'Вход не завершён. Начните вход заново.';
+      if (!result.data) void call({ kind: 'oauthCancel' });
+    }
+    if (!document.activeElement || document.activeElement === document.body) {
+      el(status === 'ready' ? 'org' : 'oauth-start').focus();
+    }
+    return;
+  }
+}
+
+el('oauth-start').addEventListener('click', async (event) => {
+  const control = event.currentTarget;
+  control.disabled = true;
+  el('message').textContent = '';
+  el('oauth-status').textContent = 'Открываем ЮKassa…';
+  try {
+    const result = await call({ kind: 'oauthStart' });
+    if (result.data?.pending) {
+      void followOAuth();
+      el('oauth-cancel').focus();
+    } else {
+      el('oauth-status').textContent = result.message || 'ЮKassa недоступна.';
+    }
+  } finally { control.disabled = false; }
+});
+
+el('oauth-cancel').addEventListener('click', async () => {
+  stopOAuth();
+  el('oauth-start').disabled = true;
+  const result = await call({ kind: 'oauthCancel' });
+  el('oauth-start').disabled = false;
+  el('oauth-status').textContent = result.data ? 'Подключение отменено.' : result.message;
+  el('oauth-start').focus();
+});
+
+el('org').addEventListener('change', async (event) => {
+  const control = event.currentTarget;
+  control.disabled = true;
+  try {
+    const result = await call({ kind: 'selectOrg', org: control.value });
+    if (result.data) commitAccount(result.data);
+    else {
+      control.value = selectedShop()?.id || '';
+      el('message').textContent = result.message;
+    }
+  } finally {
+    control.disabled = false;
+    control.focus();
+  }
 });
 el('setup').addEventListener('submit', async (event) => {
   event.preventDefault();
-  event.submitter.disabled = true;
+  const org = selectedShop()?.id;
+  const button = event.submitter;
+  button.disabled = true;
   el('message').textContent = 'Проверяем подключение…';
   el('result').hidden = true;
   try {
-    const result = await call({ kind: 'api', path: '/api/setup', body: { org: el('org').value } });
+    const result = await call({ kind: 'api', path: '/api/setup', body: { org } });
+    if (org !== selectedShop()?.id) return;
     if (result.data) {
       const { source, version, storeRef, tools } = result.data;
       el('result').textContent = [source, version, 'Магазин ' + storeRef, ...Object.keys(tools)].join('\n');
       el('result').hidden = false;
     }
     el('message').textContent = result.data ? 'Каталог и инструменты доступны.' : result.message;
-  } finally { event.submitter.disabled = false; }
+  } finally { button.disabled = false; }
 });
 
-async function knowledge(path = '', data = {}, org = el('org').value) {
-  const result = await call({ kind:'api', path:'/api/knowledge' + path, body:{ org, ...data } });
+async function knowledge(path, data, org) {
+  const result = await call({ kind: 'api', path: '/api/knowledge' + path, body: { org, ...data } });
   if (!result.data) {
     const error = new Error(result.message || 'База недоступна.');
     error.code = result.code;
@@ -100,44 +246,126 @@ async function knowledge(path = '', data = {}, org = el('org').value) {
   return result.data;
 }
 
+function sourceButton(label, run) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'action';
+  button.textContent = label;
+  button.addEventListener('click', run);
+  return button;
+}
+
+function versionLabel(version, isActive) {
+  const stamp = new Date(version.updated);
+  const parts = [version.name];
+  if (isActive) parts.push('активная версия');
+  if (version.received < version.size) parts.push('загрузка не завершена');
+  else parts.push(version.indexed ? 'доступна для поиска' : 'сохранена');
+  if (Number.isFinite(+stamp)) parts.push(dateFormat.format(stamp));
+  return parts.join(' · ');
+}
+
+function sourceRow(source) {
+  const row = document.createElement('li');
+  row.dataset.source = source.id;
+  const title = document.createElement('h3');
+  title.textContent = source.name;
+  const status = document.createElement('p');
+  status.className = 'tiny';
+  status.textContent = source.deleted ? 'Удалён' : source.enabled ? 'Включён' : 'Отключён';
+  const actions = document.createElement('div');
+  actions.className = 'source-actions';
+  const versionSelect = document.createElement('select');
+  versionSelect.className = 'field';
+  versionSelect.setAttribute('aria-label', 'Версия источника «' + source.name + '»');
+  versionSelect.replaceChildren(...source.versions.map((version) =>
+    new Option(versionLabel(version, version.id === source.activeId), version.id)));
+  versionSelect.value = source.activeId || source.versions[0]?.id || '';
+  const selectedVersion = () => source.versions.find(({ id }) => id === versionSelect.value);
+  const manage = (action, version) => void runKnowledge('Обновляем базу…', (org) =>
+    knowledge('/manage', { sourceId: source.id, action, ...(version && { version }) }, org), { focusSource: source.id });
+  const activate = sourceButton('Сделать активной', () => manage('activate', versionSelect.value));
+  const download = sourceButton('Скачать', () => void runKnowledge('Готовим файл…', (org) =>
+    downloadVersion(selectedVersion(), org), { completeMessage: 'Файл передан браузеру.' }));
+  function showVersionActions() {
+    const version = selectedVersion();
+    const complete = version && version.received === version.size;
+    activate.disabled = source.deleted || !complete || version.id === source.activeId;
+    download.disabled = !complete;
+  }
+  versionSelect.addEventListener('change', showVersionActions);
+  showVersionActions();
+  if (source.deleted) actions.append(sourceButton('Восстановить', () => manage('restore')));
+  else actions.append(activate, sourceButton(source.enabled ? 'Отключить' : 'Включить',
+    () => manage(source.enabled ? 'disable' : 'enable')), sourceButton('Удалить', () => manage('delete')));
+  actions.append(download);
+  const content = document.createElement('div');
+  content.className = 'source-content';
+  content.append(versionSelect, actions);
+  row.append(title, status, content);
+  return row;
+}
+
+function updateUploadMode() {
+  const replacing = !!el('replace-source').value;
+  el('facts-files').multiple = !replacing;
+  el('upload-button').textContent = replacing ? 'Загрузить новую версию' : 'Загрузить файлы';
+}
+
 function showKnowledge(data) {
   profile = data;
-  el('register-shop').hidden = !!data.registered;
+  const shop = selectedShop();
+  el('register-shop').hidden = !!data.registered || !shop?.shopId;
   el('knowledge-account').hidden = !data.registered;
-  el('registered-shop').textContent = data.shopId ? 'Магазин ' + data.shopId : '';
-  el('knowledge-status').textContent = !data.registered ? 'База данных не найдена. Подключите магазин.'
-    : data.ready ? 'База подключена.' : 'Добавьте первый источник о компании.';
+  el('knowledge-status').textContent = !data.registered ? (shop?.shopId ? 'Создайте базу для магазина ' + shop.shopId + '.'
+    : 'В подключении отсутствует подтверждённый Shop ID.') : data.ready ? 'База подключена.'
+    : 'Добавьте или включите источник о компании.';
   el('auto-draft').checked = data.autoDraft;
   el('auto-pay').checked = data.autoPay;
   el('auto-draft').disabled = !data.ready;
   el('auto-pay').disabled = !data.ready || !data.autoDraft;
   el('knowledge-guide').textContent = data.guide || 'Указатель появится после обработки читаемых документов.';
-  el('compile-guide').disabled = !data.files.some((file) => file.indexed);
-  el('knowledge-files').replaceChildren(...data.files.map((file) => {
+  const sources = data.sources || [];
+  const files = data.files || [];
+  el('compile-guide').disabled = !(data.sources ? sources.some((source) => source.enabled && !source.deleted &&
+    source.versions.some((version) => version.id === source.activeId && version.indexed))
+    : files.some((file) => file.indexed));
+  el('knowledge-files').replaceChildren(...(data.sources ? sources.map(sourceRow) : files.map((file) => {
     const row = document.createElement('li');
-    row.textContent = file.name + ' · ' + (file.received < file.size ? 'Загрузка не завершена' : file.indexed ? 'Доступен для поиска' : 'Сохранён');
+    row.textContent = versionLabel(file, false);
     return row;
-  }));
+  })));
+  const select = el('replace-source');
+  const current = select.value;
+  const replaceable = sources.filter(({ deleted }) => !deleted);
+  el('replace-label').hidden = select.hidden = !replaceable.length;
+  select.replaceChildren(new Option('Новый источник', ''), ...replaceable.map(({ name, id }) =>
+    new Option('Новая версия · ' + name, id)));
+  select.value = replaceable.some(({ id }) => id === current) ? current : '';
+  updateUploadMode();
 }
 
 async function loadKnowledge() {
-  const org = el('org').value;
+  const revision = ++knowledgeRevision;
+  const org = selectedShop()?.id;
   profile = null;
   el('register-shop').hidden = true;
   el('knowledge-account').hidden = true;
-  if (!org || !includeKnowledge) return;
+  if (!org || el('knowledge-settings').hidden) return;
+  el('knowledge-status').textContent = 'Загружаем базу магазина…';
   try {
     const result = await knowledge('', {}, org);
-    if (org === el('org').value && includeKnowledge) showKnowledge(result);
+    if (revision === knowledgeRevision) showKnowledge(result);
   } catch (error) {
-    el('knowledge-status').textContent = error.message;
+    if (revision === knowledgeRevision) el('knowledge-status').textContent = error.message;
   }
 }
 
-el('org').addEventListener('change', () => void loadKnowledge());
 el('register-shop').addEventListener('submit', (event) => {
   event.preventDefault();
-  void knowledgeAction(event.submitter, () => knowledge('/register', { shopId:el('shop-id').value.trim() }));
+  const shop = selectedShop();
+  if (shop?.shopId) void runKnowledge('Создаём базу…', (org) =>
+    knowledge('/register', { shopId: String(shop.shopId) }, org));
 });
 el('auto-draft').addEventListener('change', () => {
   const active = el('auto-draft').checked;
@@ -146,24 +374,63 @@ el('auto-draft').addEventListener('change', () => {
 });
 el('automation').addEventListener('submit', (event) => {
   event.preventDefault();
-  void knowledgeAction(event.submitter, () => knowledge('/settings', {
-    autoDraft:el('auto-draft').checked, autoPay:el('auto-pay').checked
-  }));
+  void runKnowledge('Сохраняем настройки…', (org) => knowledge('/settings', {
+    autoDraft: el('auto-draft').checked, autoPay: el('auto-pay').checked
+  }, org));
 });
-el('compile-guide').addEventListener('click', (event) => {
-  void knowledgeAction(event.currentTarget, () => knowledge('/guide'));
+el('compile-guide').addEventListener('click', () => {
+  void runKnowledge('Обновляем указатель…', (org) => knowledge('/guide', {}, org));
+});
+el('replace-source').addEventListener('change', () => {
+  el('facts-files').value = '';
+  updateUploadMode();
 });
 
-async function knowledgeAction(button, run) {
-  const org = el('org').value;
-  button.disabled = true;
-  el('knowledge-status').textContent = 'Обновляем базу…';
+async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
+  const org = selectedShop()?.id;
+  if (knowledgeBusy || !org) return;
+  knowledgeBusy = true;
+  const fieldset = el('knowledge-controls');
+  fieldset.disabled = true;
+  fieldset.setAttribute('aria-busy', 'true');
+  el('knowledge-status').textContent = message;
+  const isCurrent = () => selectedShop()?.id === org && !el('knowledge-settings').hidden;
+  const progress = (text) => { if (isCurrent()) el('knowledge-status').textContent = text; };
   try {
-    const result = await run();
-    if (el('org').value === org && includeKnowledge) showKnowledge(result);
+    const result = await run(org, progress);
+    if (result && isCurrent()) showKnowledge(result);
+    if (completeMessage) progress(completeMessage);
   } catch (error) {
-    el('knowledge-status').textContent = error.message;
-  } finally { button.disabled = false; }
+    progress(error.message);
+  } finally {
+    knowledgeBusy = false;
+    fieldset.disabled = false;
+    fieldset.removeAttribute('aria-busy');
+    if (focusSource && isCurrent() && document.activeElement === document.body) {
+      fieldset.querySelector('[data-source="' + CSS.escape(focusSource) + '"] select')?.focus();
+    }
+  }
+}
+
+async function downloadVersion(version, org) {
+  const chunks = [];
+  for (let offset = 0; offset < version.size;) {
+    const part = await knowledge('/download', { id: version.id, offset }, org);
+    const chunk = Uint8Array.from(atob(part.data), (byte) => byte.charCodeAt(0));
+    if (part.id !== version.id || part.offset !== offset || part.size !== version.size || !chunk.length ||
+        offset + chunk.length !== part.received || part.received > version.size ||
+        part.complete !== (part.received === version.size)) {
+      throw new Error('Сервер вернул неполную версию файла.');
+    }
+    chunks.push(chunk);
+    offset = part.received;
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(chunks, { type: 'application/octet-stream' }));
+  link.download = version.name;
+  link.click();
+  const url = link.href;
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 function readChunk(blob) {
@@ -178,40 +445,53 @@ function readChunk(blob) {
 el('upload-facts').addEventListener('submit', (event) => {
   event.preventDefault();
   if (!profile?.registered) return;
-  const org = el('org').value;
   const files = Array.from(el('facts-files').files);
-  void knowledgeAction(event.submitter, async () => {
+  const replace = el('replace-source').value;
+  void runKnowledge('Загружаем файлы…', async (org, progress) => {
     let skipped = 0;
     for (const file of files) {
-      if (!file.size || file.size > 48_000_000) { skipped++; continue; }
-      const meta = { id:crypto.randomUUID(), name:file.name.slice(0, 190), mime:file.type.slice(0, 110), size:file.size };
+      if (!file.size || file.size > maxFileBytes) { skipped++; continue; }
+      const meta = { id: crypto.randomUUID(), name: file.name.trim().slice(0, 190) || 'Файл',
+        mime: file.type.slice(0, 110), size: file.size, ...(replace && { replace }) };
       for (let offset = 0; offset < file.size;) {
-        el('knowledge-status').textContent = file.name + ' · ' + Math.floor(100 * offset / file.size) + '%';
+        progress(file.name + ' · ' + Math.floor(100 * offset / file.size) + '%');
         const data = await readChunk(file.slice(offset, offset + chunkBytes));
         const params = { ...meta, offset, data };
         const saved = await knowledge('/file', params, org).catch(async (error) => {
           if (!['storage_busy', 'offline'].includes(error.code)) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 750));
+          await wait(750);
           return knowledge('/file', params, org);
         });
         if (saved.received <= offset) throw new Error('Сервер не подтвердил часть файла.');
         offset = saved.received;
       }
       if (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name)) {
-        el('knowledge-status').textContent = 'Распознаём ' + file.name + '…';
+        progress('Распознаём ' + file.name + '…');
         const attachment = await globalThis.watsonAttachments.prepare(file).catch(() => null);
-        if (attachment) await knowledge('/index', { id:meta.id, attachment }, org).catch(() => {});
+        if (attachment) await knowledge('/index', { id: meta.id, attachment }, org).catch(() => {});
       }
     }
-    el('facts-files').value = '';
+    if (selectedShop()?.id === org) {
+      el('facts-files').value = '';
+      el('upload-hint').textContent = skipped
+        ? 'Пропущено пустых файлов и файлов больше 48 МБ — ' + skipped : uploadHint;
+    }
     const state = await knowledge('', {}, org);
-    if (skipped) el('upload-hint').textContent = 'Пропущено пустых файлов или файлов больше 48 МБ — ' + skipped;
-    if (state.files.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
+    if (state.files?.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
     return state;
   });
 });
-call({ kind: 'theme' }).then(({ data }) => applyTheme(data));
+
+void call({ kind: 'theme' }).then(({ data }) => applyTheme(data));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.panelTheme) applyTheme(changes.panelTheme.newValue);
 });
-call({ kind: 'api', path: '/api/session' }).then(({ data }) => showAccount(data));
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id === chrome.runtime.id && message?.kind === 'sessionChanged') void refreshAccount();
+});
+void refreshAccount();
+void call({ kind: 'oauthConfig' }).then(({ data }) => {
+  oauthEnabled = !!data?.enabled;
+  showOAuth();
+  if (oauthEnabled && data.pending) void followOAuth();
+});

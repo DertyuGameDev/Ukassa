@@ -282,6 +282,8 @@
 .ot-root .knowledge-gate { margin: 12px 14px 0; padding: 10px 12px; border: 1px solid var(--border);
   border-radius: 12px; background: var(--surface); }
 .ot-root .knowledge-gate p { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.ot-root .knowledge-sources .facts { margin-top: 5px; max-height: 135px; overflow-y: auto; overflow-wrap: anywhere; }
+.ot-root .knowledge-sources .facts li { padding: 4px 0; }
 .ot-root .draft {
   padding: 8px 10px;
   border-radius: var(--radius);
