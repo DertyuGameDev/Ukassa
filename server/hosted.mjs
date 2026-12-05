@@ -8,7 +8,7 @@ import { makeApplication } from './http.mjs';
 import { digest, tokenPattern } from './config.mjs';
 
 const database = 'otmetka.sqlite';
-const stateless = new Set(['/openapi.json', '/api/session', '/api/v1/session']);
+const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session']);
 
 function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');

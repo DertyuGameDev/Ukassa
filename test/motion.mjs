@@ -9,7 +9,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
   const { origin, page } = env;
   try {
     await page.goto(origin + '/demo/');
-    const launcher = page.getByRole('button', { name: 'Отметка', exact: true });
+    const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
     const opening = await launcher.evaluate((control) => {
       const panel = control.getRootNode().getElementById('panel');
       const app = document.getElementById('Main');

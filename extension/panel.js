@@ -12,32 +12,32 @@
   const root = document.createElement('div');
   root.className = 'ot-root';
   root.innerHTML = `
-    <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Отметка</button>
+    <button class="launcher" id="open" type="button" aria-expanded="false" aria-controls="panel"><span class="mark" aria-hidden="true"></span>Watson.ai</button>
     <aside class="panel" id="panel" aria-labelledby="brand" hidden inert>
       <header class="bar">
         <span class="mark" aria-hidden="true"></span>
-        <div class="brand" id="brand">Отметка<small id="provider">Сделка в переписке</small></div>
+        <div class="brand" id="brand">Watson.ai<small id="provider" aria-hidden="true">Сделки</small></div>
         <div class="toolbar">
-          <button class="icon settings" id="settings" type="button">Настройки</button>
+          <button class="icon settings" id="settings" type="button" aria-label="Настройки" title="Настройки"></button>
           <button class="icon close" id="close" type="button" aria-label="Закрыть панель"></button>
         </div>
       </header>
         <section class="context" aria-label="Выбранный бизнес и диалог">
           <div class="business">
             <label for="org" class="sr">Бизнес</label><select class="field" id="org"><option value="">Вход сотрудника</option></select>
-            <span class="mode" id="mode">Тест</span>
           </div>
-          <dl><dt>Диалог</dt><dd id="chat">Откройте переписку</dd>
-            <dt><label for="order">Заказ</label></dt><dd><select id="order" class="field"><option value="">Автовыбор</option></select></dd>
-          </dl>
+          <label for="order" class="sr">Заказ</label><select id="order" class="field"><option value="">Автовыбор</option></select>
+          <div class="chat-meta tiny"><span class="chat-name" id="chat">Откройте переписку</span><span id="mode">Тест</span></div>
         </section>
       <div class="scroll">
         <section class="section" id="source-section" aria-labelledby="source-heading">
           <h2 id="source-heading">Сообщение клиента</h2>
-          <p class="muted" id="capture-hint">Выделите фразу или разберите последнее видимое сообщение клиента.</p>
+          <p class="muted" id="capture-hint">Выделите фразу или разберите последнее сообщение.</p>
           <blockquote class="input-fragment" id="capture" hidden></blockquote>
-          <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
-          <button type="button" class="primary action full" id="analyze">Разобрать сообщение</button>
+          <div class="row source-actions"><button type="button" class="primary action" id="analyze">Разобрать сообщение</button></div>
+          <details class="trace"><summary>Контекст</summary>
+            <label class="checkrow"><input type="checkbox" id="neighbor"> Включить до трёх соседних реплик</label>
+          </details>
           <details class="trace" id="examples" hidden>
             <summary>Тестовые примеры</summary>
             <div class="examples-body">
@@ -56,9 +56,9 @@
           <ul id="quote-facts" class="facts" aria-label="Данные каталога" hidden></ul>
         </section>
         <section class="section" id="deal" aria-labelledby="order-heading" hidden>
-          <div class="row-between order-head"><h2 id="order-heading">Условия заказа</h2><span id="order-number" class="tiny"></span></div>
+          <div class="row-between order-head"><h2 id="order-heading">Заказ</h2><span id="order-number" class="tiny"></span></div>
           <ul id="facts" class="facts"></ul>
-          <div class="row-between"><span class="muted">Итого</span><strong id="total" class="amount"></strong></div>
+          <strong id="total" class="amount"></strong>
           <div id="conflict" class="conflict" hidden></div>
           <label class="checkrow" id="accept-line" hidden><input type="checkbox" id="accept"><strong>Покупатель согласовал актуальную сумму</strong></label>
           <button type="button" class="primary action full" id="confirm" hidden></button>
@@ -244,7 +244,7 @@
     get('org').disabled = !state.session?.organizations.length;
     const simulated = state.session?.mode === 'fixture';
     write('mode', simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
-    write('provider', providers[state.session?.model] || 'Сделка в переписке');
+    write('provider', providers[state.session?.model] || 'Сделки');
     write('capture-hint', examplesAllowed()
       ? 'Выделите фразу в чате или выберите тестовый пример.'
       : 'Выделите фразу или разберите последнее видимое сообщение клиента.');

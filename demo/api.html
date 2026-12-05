@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Как подключить CRM, бота или сайт к платёжному интегратору Watson.ai">
+  <link rel="stylesheet" href="/docs.css">
+  <title>Watson.ai · API интегратора</title>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Watson.ai, документация"><span aria-hidden="true">W</span>Watson.ai</a>
+    <nav aria-label="Документация"><a href="#start">Начать</a><a href="#routes">Методы</a><a href="/openapi.json">OpenAPI ↗</a></nav>
+  </header>
+  <main>
+    <div class="intro"><p>Документация интегратора</p><h1>Оплата из переписки</h1>
+      <p>Передайте сообщение из CRM, бота, сайта или Telegram WebA. Watson.ai сверит намерение и цену по каталогу, создаст ссылку после вашего подтверждения и проверит оплату через ЮKassa MCP.</p>
+      <div class="links"><a class="primary" href="#start">Первый запрос</a><a href="/openapi.json">Скачать контракт</a><a href="/healthz">Статус стенда</a></div>
+    </div>
+    <section aria-labelledby="flow"><h2 id="flow">Как проходит сделка</h2>
+      <ol class="flow">
+        <li><strong>Разобрать</strong><span>Передайте реплику и контекст. Сумму считает сервер по каталогу бизнеса.</span><code>POST /api/v1/analyze</code></li>
+        <li><strong>Подтвердить</strong><span>Сверьте сумму и отправьте версию заказа с подписью из ответа.</span><code>POST /api/v1/confirm</code></li>
+        <li><strong>Проверить</strong><span>Клиент открывает страницу ЮKassa. Сервер сверяет статус исходного платежа.</span><code>POST /api/v1/check</code></li>
+      </ol>
+    </section>
+    <section aria-labelledby="start"><h2 id="start">Первый запрос</h2>
+      <p>Получите ключ интеграции у администратора бизнеса. Задайте его в окружении как <code>API_TOKEN</code>. Сначала запросите доступные организации.</p>
+      <pre><code>BASE_URL=https://ukassa-otmetka.vercel.app
+curl -fsS "$BASE_URL/api/v1/session" \
+  -H "Authorization: Bearer $API_TOKEN"</code></pre>
+      <p>В поле <code>org</code> укажите ID организации из ответа. Для каждой переписки используйте стабильный SHA-256 от строки <code>канал:ID диалога</code>. В запросе разбора <code>targetId</code> указывает на реплику покупателя, а остальные реплики уточняют контекст.</p>
+      <pre><code>CHAT=$(printf %s 'crm:deal-244' | shasum -a 256 | cut -d' ' -f1)
+curl -fsS "$BASE_URL/api/v1/analyze" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: deal-244-msg-1' \
+  -d "{\"org\":\"kurs\",\"chat\":\"$CHAT\",\"targetId\":\"m1\",\"messages\":[
+    {\"id\":\"m1\",\"text\":\"Беру одно пробное занятие, пришлите ссылку на оплату.\"}
+  ]}"</code></pre>
+      <p>На тестовом стенде этот пример даёт <code>1990</code> копеек. Возьмите <code>card.id</code>, <code>card.version</code> и <code>card.approval</code> для подтверждения. Ссылка появится в <code>payment.url</code>, факт завершения — в <code>payment.completion</code>.</p>
+    </section>
+    <section aria-labelledby="routes"><h2 id="routes">Методы</h2>
+      <div class="table-wrap"><table><thead><tr><th scope="col">Метод</th><th scope="col">Назначение</th></tr></thead><tbody>
+        <tr><td><code>GET /healthz</code></td><td>Готовность и режим. Доступен без ключа.</td></tr>
+        <tr><td><code>GET /openapi.json</code></td><td>Машиночитаемые схемы запросов и ответов.</td></tr>
+        <tr><td><code>GET /api/v1/session</code></td><td>Организации и права ключа.</td></tr>
+        <tr><td><code>POST /api/v1/context</code></td><td>Заказы и сохранённая карточка в данном диалоге.</td></tr>
+        <tr><td><code>POST /api/v1/analyze</code></td><td>Намерение, факты каталога, предложение и черновик ответа.</td></tr>
+        <tr><td><code>POST /api/v1/confirm</code></td><td>Подтвердить версию заказа или вернуть уже созданный платёж.</td></tr>
+        <tr><td><code>POST /api/v1/check</code></td><td>Проверить статус связанного платежа через MCP.</td></tr>
+        <tr><td><code>GET /api/v1/usage?org=kurs</code></td><td>Количество обработок и их расчётная стоимость за месяц МСК.</td></tr>
+      </tbody></table></div>
+    </section>
+    <section aria-labelledby="inside"><h2 id="inside">Что внутри</h2>
+      <dl>
+        <div><dt>Клиенты</dt><dd>Расширение Telegram WebA и любой авторизованный HTTP-клиент работают с одним контрактом.</dd></div>
+        <div><dt>Разбор</dt><dd>Модель определяет намерение, позицию и количество. Сервер сверяет поля с каталогом и правами пользователя.</dd></div>
+        <div><dt>ЮKassa MCP</dt><dd><code>create_payment</code> создаёт ссылку после одобрения. <code>get_payment</code> сверяет сумму, магазин и статус.</dd></div>
+        <div><dt>Состояние и доступ</dt><dd>Организации, диалоги и права ключей изолированы. Повтор подтверждения хранит исходный платёж. Суммы в копейках, время статуса в Unix-миллисекундах.</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="errors"><h2 id="errors">Повторы и ошибки</h2>
+      <p>Отправляйте один и тот же <code>Idempotency-Key</code> при повторе <code>analyze</code> или <code>confirm</code>. При <code>409</code> проверьте поле <code>code</code>: уточните актуальную версию заказа или дождитесь первого запроса. При <code>429</code> учитывайте <code>Retry-After</code>.</p>
+      <p><code>401</code> означает, что нужен действующий ключ. <code>403</code> означает, что требуются права на данный бизнес, диалог или метод. <code>503</code> сообщает о временной проблеме сервиса. При неизвестном статусе используйте <code>check</code> с ID прежнего заказа.</p>
+    </section>
+  </main>
+  <footer>Watson.ai · Интегратор платежей ЮKassa MCP <a href="/openapi.json">OpenAPI 3.1</a></footer>
+</body>
+</html>
