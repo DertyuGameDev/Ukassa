@@ -6,7 +6,8 @@ import addFormats from 'ajv-formats';
 import { moneyValue, parseMoney } from './catalog.mjs';
 
 export const officialMcp = 'https://mcp.yookassa.ru';
-const allowed = new Set(['create_payment', 'get_payment', 'get_payments_list']);
+const paymentListTools = ['get_payments_list', 'get_payments'];
+const allowed = new Set(['create_payment', 'get_payment', ...paymentListTools]);
 const statuses = new Set(['pending', 'waiting_for_capture', 'succeeded', 'canceled']);
 const schemaValidators = [addFormats(new Ajv({ strict: false })), addFormats(new Ajv2020({ strict: false }))];
 
@@ -146,11 +147,13 @@ export class McpPayments {
   }
 
   async reconcile(org, attempt) {
-    return this.withClient(org, async ({ call }) => {
+    return this.withClient(org, async ({ schemas, call }) => {
+      const listTool = paymentListTools.find((tool) => schemas.has(tool));
+      if (!listTool) throw new McpFailure('tool_unavailable');
       const match = new Set();
       let cursor;
       for (let page = 0; page < 3; page += 1) {
-        const result = await call('get_payments_list', {
+        const result = await call(listTool, {
           created_at_gte: new Date(attempt.started - 180_000).toISOString(),
           created_at_lte: new Date(Math.min(Date.now(), attempt.started + this.settings.mcpTimeout + 180_000)).toISOString(),
           limit: 100,

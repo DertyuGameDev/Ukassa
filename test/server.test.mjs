@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { digest, fixtureKeys, readSettings, root } from '../server/config.mjs';
 import { makeApplication } from '../server/http.mjs';
+import { McpPayments } from '../server/mcp.mjs';
 
 let temp, settings, app, origin;
 
@@ -127,6 +128,36 @@ test('interrupted create is linked via exact reconciliation with no duplicate pa
   assert.equal(recovered.status, 'pending');
   assert.equal(app.store.all('SELECT id FROM fixture_payments').length, before + 1);
   assert(recovered.journal.some((entry) => entry.tool === 'get_payments_list' && entry.result === 'pending'));
+});
+
+test('reconciliation accepts the payment list tool advertised by the test shop', async () => {
+  const mcp = new McpPayments({ mode: 'live', mcpTimeout: 1000 });
+  const attempt = {
+    started: Date.now(), description: 'Отметка № 1551431', amount_minor: 398000, currency: 'RUB', store_ref: '1551431'
+  };
+  const payment = {
+    id: 'test-payment-01', description: attempt.description,
+    amount: { value: '3980.00', currency: 'RUB' }, status: 'succeeded'
+  };
+  const calls = [];
+  mcp.withClient = async (_org, use) => use({
+    schemas: new Map([['get_payments', {}], ['get_payment', {}]]),
+    async call(name, args) {
+      calls.push(name);
+      if (name === 'get_payments') {
+        assert(args.created_at_gte);
+        assert(args.created_at_lte);
+        return { items: [payment] };
+      }
+      assert.deepEqual(args, { id: payment.id });
+      return payment;
+    }
+  });
+
+  assert.deepEqual(await mcp.reconcile({}, attempt), {
+    payment: { id: payment.id, status: 'succeeded', url: null }
+  });
+  assert.deepEqual(calls, ['get_payments', 'get_payment']);
 });
 
 test('a checkout from another business uses a distinct catalog and store', async () => {
