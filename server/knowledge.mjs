@@ -3,6 +3,7 @@ import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
+import { digest } from './config.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { AppError } from './errors.mjs';
 import { worksheetCheckPrefix, worksheetTitlePrefix, xlsxDocumentSource } from './xlsx-source.mjs';
@@ -11,9 +12,11 @@ import { sqlDocumentSource } from './document-sql.mjs';
 import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix } from './document-tables.mjs';
 import { buildKnowledgeContext, formatKnowledgeText, knowledgeRevision } from './knowledge-context.mjs';
 import { zipFiles, zipUploadLimit } from './document-package.mjs';
+import { writingStyleProfile } from './writing-style.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
+export const KB_STYLE_REQUEST_BYTES = 240_000;
 export const KB_MAX_FILE = 48_000_000;
 export const KB_DEMO_FILE_BYTES = 8_000_000;
 export const KB_DEMO_TOTAL_BYTES = 24_000_000;
@@ -29,6 +32,12 @@ const emptyIndex = { text: '', truncated: false };
 const zipName = /\.zip$/iu;
 const tablePrefixes = [worksheetTitlePrefix, worksheetCheckPrefix, sqlTablePrefix, sqliteTablePrefix];
 const contextCacheLimit = 32;
+const styleInputChars = 60_000;
+const styleModelChars = 24_000;
+const styleModelRows = 32;
+const styleSample = z.string().trim().min(1).max(styleInputChars);
+export const writingStyleSamples = z.union([styleSample, z.array(styleSample).min(1).max(200)
+  .refine((rows) => rows.reduce((size, row) => size + row.length, 0) <= styleInputChars)]);
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -41,6 +50,10 @@ export const knowledgeRoutes = {
   '/api/knowledge/download': z.strictObject({ org, id: z.uuid(), offset: chunkOffset }),
   '/api/knowledge/settings': z.strictObject({ org, autoDraft: z.boolean(), autoPay: z.boolean() }),
   '/api/knowledge/index': z.strictObject({ org, id:z.uuid(), attachment:attachmentInput.optional() }),
+  '/api/knowledge/style': z.discriminatedUnion('action', [
+    z.strictObject({ org, action: z.literal('generate'), samples: writingStyleSamples }),
+    z.strictObject({ org, action: z.literal('reset') })
+  ]),
   '/api/knowledge/guide': z.strictObject({ org })
 };
 
@@ -72,15 +85,56 @@ const usableSources = `FROM knowledge_sources s JOIN knowledge_files f
   ORDER BY f.updated DESC, f.id`;
 const tokenize = (value) => [...new Set((value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).map((word) => word.slice(0, 7)))];
 
+function versionWithWritingStyle(revision, version) {
+  return version ? digest(JSON.stringify([revision, 'writingStyle', version])) : revision;
+}
+
+function parseWritingStyle(row) {
+  if (!row?.writing_style) return null;
+  try { return writingStyleProfile.safeParse(JSON.parse(row.writing_style)).data ?? null; }
+  catch { return null; }
+}
+
+function styleWindow(text, start, end) {
+  return text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').trim();
+}
+
+function representativeStyleSamples(input) {
+  const rows = typeof input === 'string' ? [input] : input;
+  if (rows.length <= styleModelRows && rows.reduce((total, sample) => total + sample.length, 0) <= styleModelChars) return rows;
+  if (rows.length === 1) {
+    const text = rows[0];
+    const width = Math.floor(styleModelChars / 3);
+    const middle = Math.floor((text.length - width) / 2);
+    return [0, middle, text.length - width].map((start) => styleWindow(text, start, start + width)).filter(Boolean);
+  }
+  const count = Math.min(rows.length, styleModelRows);
+  const width = Math.floor(styleModelChars / count);
+  return Array.from({ length: count }, (_, index) => {
+    const text = rows[Math.round(index * (rows.length - 1) / (count - 1))];
+    if (text.length <= width) return text;
+    const half = Math.floor((width - 3) / 2);
+    return styleWindow(text, 0, half) + '\n…\n' + styleWindow(text, text.length - half, text.length);
+  });
+}
+
+export async function generateWritingStyle(model, input) {
+  const result = await assistantTask(model, 'writingStyle', { samples: representativeStyleSamples(input) });
+  const verified = writingStyleProfile.safeParse(result);
+  if (!verified.success) throw new AppError(503, 'codex_output', 'Не удалось создать профиль стиля.');
+  return verified.data;
+}
+
 export function snapshotKnowledgeRevision(db, org) {
   const tables = db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table' AND
     name IN ('knowledge_shops','knowledge_sources','knowledge_files')`).all().map(({ name }) => name);
   if (!tables.includes('knowledge_shops') || !tables.includes('knowledge_files')) return;
-  if (!db.prepare('SELECT 1 FROM knowledge_shops WHERE shop_ref = ? AND org = ?').get(org.storeRef, org.id)) return;
+  const shop = db.prepare('SELECT * FROM knowledge_shops WHERE shop_ref = ? AND org = ?').get(org.storeRef, org.id);
+  if (!shop) return;
   const rows = tables.includes('knowledge_sources') ? db.prepare('SELECT f.id, f.updated ' + usableSources).all(org.storeRef) :
     db.prepare(`SELECT id, updated FROM knowledge_files WHERE shop_ref = ? AND received = size AND excerpt != ''
       ORDER BY updated DESC, id`).all(org.storeRef);
-  return knowledgeRevision(rows);
+  return versionWithWritingStyle(knowledgeRevision(rows), shop.writing_style_version);
 }
 
 function completeRows(text, limit) {
@@ -125,11 +179,12 @@ function conflictingChunk() {
 }
 
 export class Knowledge {
-  constructor(store, settings, { contexts = new Map(), indexAttempt } = {}) {
+  constructor(store, settings, { contexts = new Map(), indexAttempt, styleAttempt } = {}) {
     this.store = store;
     this.settings = settings;
     this.contexts = contexts;
     this.indexAttempt = indexAttempt;
+    this.styleAttempt = styleAttempt;
     this.externalDemoChunks = settings.demoProfile && !!(settings.saveKnowledgeChunk && settings.loadKnowledgeChunk);
     this.checkedInlineXlsx = new Set();
     this.store.transaction(() => {
@@ -186,7 +241,7 @@ export class Knowledge {
       autoDraft: !!shop?.auto_draft,
       autoPay: !!shop?.auto_pay,
       sourceNames: active.map(({ name }) => name),
-      ...(shop && { revision: knowledgeRevision(active) })
+      ...(shop && { revision: versionWithWritingStyle(knowledgeRevision(active), shop.writing_style_version) })
     };
   }
 
@@ -202,6 +257,7 @@ export class Knowledge {
     }
     const built = buildKnowledgeContext(this.store.all('SELECT f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef));
     if (!built) return null;
+    built.revision = versionWithWritingStyle(built.revision, this.current(org)?.writing_style_version);
     this.contexts.set(key(built.revision), Object.freeze(built));
     if (this.contexts.size > contextCacheLimit) this.contexts.delete(this.contexts.keys().next().value);
     return built;
@@ -231,7 +287,8 @@ export class Knowledge {
     }
     files.sort((a, b) => b.updated - a.updated);
     const status = this.status(org);
-    return { ...status, shopId: current?.shop_ref, guide: current?.guide || '', context: this.context(org, status), files,
+    return { ...status, shopId: current?.shop_ref, guide: current?.guide || '', writingStyle: parseWritingStyle(current),
+      context: this.context(org, status), files,
       sources: [...sources.values()] };
   }
 
@@ -244,7 +301,33 @@ export class Knowledge {
   }
 
   requireShop(org) {
-    if (!this.current(org)) throw new AppError(409, 'knowledge_missing', 'База данных не найдена. Зарегистрируйте магазин в настройках.');
+    const registered = this.current(org);
+    if (!registered) throw new AppError(409, 'knowledge_missing', 'База данных не найдена. Зарегистрируйте магазин в настройках.');
+    return registered;
+  }
+
+  writingStyle(org) { return parseWritingStyle(this.current(org)); }
+
+  async updateWritingStyle(org, { action, samples }) {
+    const shop = this.requireShop(org);
+    if (action === 'reset') {
+      this.store.run(`UPDATE knowledge_shops SET writing_style = '', writing_style_version = writing_style_version + 1
+        WHERE shop_ref = ? AND org = ?`, org.storeRef, org.id);
+      return this.details(org);
+    }
+    const attempt = this.styleAttempt ?? {};
+    attempt.version ??= shop.writing_style_version;
+    const changed = () => new AppError(409, 'style_changed', 'Стиль магазина изменился. Обновите настройки и повторите запрос.');
+    if (attempt.version !== shop.writing_style_version) throw changed();
+    const profile = attempt.profile ??= await generateWritingStyle(this.settings.conversationModel || this.settings.model, samples);
+    this.store.transaction(() => {
+      const saved = this.store.run(`UPDATE knowledge_shops SET writing_style = ?, writing_style_version = writing_style_version + 1
+        WHERE shop_ref = ? AND org = ? AND writing_style_version = ?`,
+      JSON.stringify(profile), org.storeRef, org.id, attempt.version);
+      if (!saved.changes) throw changed();
+      this.checkDemoMetadataCapacity();
+    });
+    return this.details(org);
   }
 
   update(org, { autoDraft, autoPay }) {

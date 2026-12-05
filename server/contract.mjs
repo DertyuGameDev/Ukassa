@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { attachmentInput, conversationInput, historyInput } from './assistant.mjs';
-import { knowledgeRoutes } from './knowledge.mjs';
+import { KB_STYLE_REQUEST_BYTES, knowledgeRoutes, writingStyleSamples } from './knowledge.mjs';
 import { oauthStatePattern, oauthVerifierPattern } from './oauth.mjs';
 import { telegramHistoryFields, telegramHistoryResult } from './telegram-mcp.mjs';
+import { writingStyleProfile } from './writing-style.mjs';
 
 const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
@@ -37,6 +38,8 @@ export const routes = {
   }),
   '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
   '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional(), latency: fastLatency }),
+  '/api/style/profile': z.strictObject({ org: context.org, samples: writingStyleSamples }),
+  '/api/style/rewrite': z.strictObject({ org: context.org, text: z.string().trim().min(1).max(12_000), writingStyle: writingStyleProfile }),
   '/api/oauth/start': z.strictObject({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }),
   '/api/oauth/claim': z.strictObject({ state: z.string().regex(oauthStatePattern), verifier: z.string().regex(oauthVerifierPattern) }),
   '/api/setup': z.strictObject({ org: context.org }),
@@ -93,6 +96,11 @@ export function openApiDocument(origin) {
   }
   const outreach = post('/api/outreach', 'Outreach', 'Черновики первого сообщения и звонка по базе магазина');
   outreach.post.responses[409] = success(reference('Error'), 'В базе нет читаемых источников или база обновилась');
+  function stylePost(path, result, summary) {
+    const operation = post(path, result, summary);
+    operation.post.responses[413] = success(reference('Error'), `Тело запроса превышает ${KB_STYLE_REQUEST_BYTES.toLocaleString('ru-RU')} байт`);
+    return operation;
+  }
   const conversation = post('/api/conversation', 'Conversation', 'Сводка доступной переписки или черновик ответа');
   conversation.post.responses[409] = success(reference('Error'), 'В базе нет читаемых источников или база обновилась');
   conversation.post.responses[413] = success(reference('Error'), 'Тело запроса превышает 200 000 байт');
@@ -133,6 +141,8 @@ export function openApiDocument(origin) {
       '/api/v1/conversation': conversation,
       '/api/v1/telegram/history': telegramHistory,
       '/api/v1/outreach': outreach,
+      '/api/v1/style/profile': stylePost('/api/style/profile', 'StyleProfile', 'Создание переносимого профиля по выбранным примерам'),
+      '/api/v1/style/rewrite': stylePost('/api/style/rewrite', 'StyleRewrite', 'Редактура текста в указанной манере'),
       '/api/v1/knowledge': post('/api/knowledge', 'Knowledge', 'Состояние и файлы базы магазина'),
       '/api/v1/knowledge/register': post('/api/knowledge/register', 'Knowledge', 'Регистрация базы по проверенному Shop ID'),
       '/api/v1/knowledge/file': post('/api/knowledge/file', 'Upload', 'Загрузка части файла базы'),
@@ -140,6 +150,7 @@ export function openApiDocument(origin) {
       '/api/v1/knowledge/download': post('/api/knowledge/download', 'FileChunk', 'Скачивание части выбранной версии'),
       '/api/v1/knowledge/index': post('/api/knowledge/index', 'Indexed', 'Повторное извлечение текста из загруженного файла'),
       '/api/v1/knowledge/settings': post('/api/knowledge/settings', 'Knowledge', 'Автоматизация активного диалога'),
+      '/api/v1/knowledge/style': stylePost('/api/knowledge/style', 'Knowledge', 'Создание или сброс стиля магазина'),
       '/api/v1/knowledge/guide': post('/api/knowledge/guide', 'Knowledge', 'Общий Markdown-контекст активных источников'),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
       '/api/v1/check': post('/api/check', 'Card', 'Сверка связанного платежа через MCP'),
@@ -180,10 +191,13 @@ export function openApiDocument(origin) {
         TelegramHistory: z.toJSONSchema(telegramHistoryResult, { target: 'draft-2020-12' }),
         Outreach: object({ draft: string, callOpening: string, sources: { ...array(string), maxItems: 3 } },
           { evidence: array(object({ source: string, quote: string })) }),
+        WritingStyle: z.toJSONSchema(writingStyleProfile, { target: 'draft-2020-12' }),
+        StyleProfile: object({ writingStyle: reference('WritingStyle') }),
+        StyleRewrite: object({ text: string }),
         KnowledgeState: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string) },
           { revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
         Knowledge: object({ ready: bool, registered: bool, autoDraft: bool, autoPay: bool, sourceNames: array(string),
-          guide: string, context: nullable(reference('KnowledgeContext')),
+          guide: string, context: nullable(reference('KnowledgeContext')), writingStyle: nullable(reference('WritingStyle')),
           files: array({ type:'object' }), sources: array(reference('KnowledgeSource')) },
           { shopId: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
         KnowledgeContext: object({ markdown: string, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },

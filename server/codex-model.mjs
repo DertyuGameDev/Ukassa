@@ -41,7 +41,7 @@ export async function assertCodexLogin(settings) {
   throw new Error('Для модели Codex требуется активный вход ChatGPT в установленном CLI.');
 }
 
-export async function classifyWithCodex(settings, schema, instructions, input, images = []) {
+export async function classifyWithCodex(settings, schema, instructions, input, images = [], { maxOutput = 10_000 } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), 'otmetka-codex-'));
   try {
     const schemaFile = join(cwd, 'response.json');
@@ -76,7 +76,7 @@ export async function classifyWithCodex(settings, schema, instructions, input, i
       if (event.type === 'item.completed' && item?.type === 'agent_message') content = item.text;
       if (event.type === 'turn.completed') completed = true;
     }
-    if (!completed || typeof content !== 'string' || content.length > 10_000) {
+    if (!completed || typeof content !== 'string' || content.length > maxOutput) {
       throw new AppError(503, 'codex_output', 'Codex не вернул готовый разбор. Повторите запрос.');
     }
     return JSON.parse(content);

@@ -14,7 +14,7 @@ import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversation
 import { codexExtract } from './model.mjs';
 import { buyerRequest, salesDialogue, salesProductSelection } from './sales-dialogue.mjs';
 import { suggestAddOn } from './sales-addons.mjs';
-import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
+import { generateWritingStyle, Knowledge, KB_REQUEST_BYTES, KB_STYLE_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
 import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
 import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH,
@@ -87,13 +87,14 @@ const documentation = new Map([
 ]);
 
 export function makeApplication(settings, { budgets = new Map(), embeddedFixture = false,
-  knowledgeContexts, verifyKnowledgeRevision, knowledgeIndexAttempt } = {}) {
+  knowledgeContexts, verifyKnowledgeRevision, knowledgeIndexAttempt, knowledgeStyleAttempt } = {}) {
   const store = new Store(settings);
   const fixture = settings.mode === 'fixture' ? new Fixture(store, settings) : null;
   if (embeddedFixture && fixture) settings.embeddedMcp = (org) => fixture.localTransport(org);
   const payments = new Payments(store, settings);
   const agent = new Agent(store, payments, settings);
-  const knowledge = new Knowledge(store, settings, { contexts: knowledgeContexts, indexAttempt: knowledgeIndexAttempt });
+  const knowledge = new Knowledge(store, settings, { contexts: knowledgeContexts,
+    indexAttempt: knowledgeIndexAttempt, styleAttempt: knowledgeStyleAttempt });
   const oauth = new YooKassaOAuth(store, settings);
   const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
@@ -225,7 +226,8 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     authorizeBridge(req, settings.modelBridgeHash);
     limit('codex-model-bridge', 25);
     const data = await readBody(req, 'json', attachmentBodyLimit);
-    requireInput(data && ['extract', 'attachment', 'history', 'knowledge', 'outreach', 'conversationDigest', 'conversationReply'].includes(data.task));
+    requireInput(data && ['extract', 'attachment', 'history', 'knowledge', 'outreach', 'conversationDigest', 'conversationReply',
+      'writingStyle', 'styleRewrite'].includes(data.task));
     const model = { ...settings.model, provider: 'codex', codexUrl: undefined, timeout: 47_000 };
     const result = await (data.task === 'extract' ? codexExtract(model, data.input) : assistantTask(model, data.task, data.input));
     return json(res, result);
@@ -370,7 +372,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (req.method === 'POST' && path === '/api/oauth/logout') return json(res, oauth.logout(bearerToken(req)));
     const actor = authenticated(req, settings, oauth);
     const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations', '/api/outreach',
-      '/api/conversation', '/api/telegram/history'].includes(path);
+      '/api/conversation', '/api/telegram/history', '/api/style/profile', '/api/style/rewrite'].includes(path);
     const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
       throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
@@ -411,11 +413,21 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
     const bodyLimit = ['/api/attachment', '/api/knowledge/index'].includes(path) ? attachmentBodyLimit
       : path === '/api/recommendations' ? historyBodyLimit : ['/api/conversation', '/api/analyze'].includes(path) ? conversationBodyLimit
-        : path === '/api/knowledge/file' ? KB_REQUEST_BYTES : undefined;
+      : path === '/api/knowledge/file' ? KB_REQUEST_BYTES
+        : ['/api/style/profile', '/api/style/rewrite', '/api/knowledge/style'].includes(path) ? KB_STYLE_REQUEST_BYTES : undefined;
     const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (path === '/api/style/profile') {
+      limit('style-profile:' + actor.id, 6);
+      return json(res, { writingStyle: await generateWritingStyle(settings.conversationModel || settings.model, input.samples) });
+    }
+    if (path === '/api/style/rewrite') {
+      limit('style-rewrite:' + actor.id, 20);
+      const { text, writingStyle } = input;
+      return json(res, await assistantTask(settings.conversationModel || settings.model, 'styleRewrite', { text, writingStyle }));
+    }
     if (input.knowledgeRequired) readableSources(org);
     if (path === '/api/telegram/history') {
       return json(res, await readTelegramHistory(settings.telegramHistory, { ...input, actor: actor.id }, () => {
@@ -439,9 +451,10 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const selection = !isDigest && salesProductSelection(salesDialogue(batch));
       const sources = readableSources(org, question, !isDigest, previousContext, selection ? [...selection.target] : undefined);
       const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
+      const writingStyle = isDigest ? undefined : knowledge.writingStyle(org) || undefined;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
         : await salesReply((model) => assistantTask(model, 'conversationReply', {
-          ...batch, business: org.name, sources, contextMarkdown
+          ...batch, business: org.name, sources, contextMarkdown, writingStyle
         }), fast);
       await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Повторите разбор переписки.', !isDigest);
       if (isDigest) return json(res, result);
@@ -457,13 +470,20 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const activeSources = knowledge.sources(org, '', true);
       const fast = input.latency === 'fast';
       const contextMarkdown = fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
-      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence, contextMarkdown), fast);
+      const writingStyle = knowledge.writingStyle(org) || undefined;
+      const draft = await salesReply((model) => outreachDraft(model, org.name, activeSources, input.includeEvidence,
+        contextMarkdown, writingStyle), fast);
       await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Подготовьте новый черновик.');
       return json(res, draft);
     }
     if (path === '/api/knowledge' || path.startsWith('/api/knowledge/')) {
       if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки базы доступны администратору магазина.');
       if (path === '/api/knowledge') return json(res, knowledge.details(org));
+      if (path === '/api/knowledge/style') {
+        if (input.action === 'generate') limit('style-profile:' + actor.id, 6);
+        else limit('style-reset:' + actor.id, 12);
+        return json(res, await knowledge.updateWritingStyle(org, input));
+      }
       if (path === '/api/knowledge/manage') {
         limit('knowledge-manage:' + actor.id, 40);
         return json(res, knowledge.manage(org, input));
@@ -498,6 +518,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const status = knowledge.status(org);
       const result = await assistantTask(settings.model, 'history', { messages:input.messages,
         sources:knowledge.sources(org, input.messages.at(-1).text), contextMarkdown: knowledge.context(org, status)?.markdown,
+        writingStyle: knowledge.writingStyle(org) || undefined,
         ...(guide && { guide }) });
       await checkKnowledgeRevision(org, status.revision, 'База обновилась. Повторите разбор переписки.');
       return json(res, result);

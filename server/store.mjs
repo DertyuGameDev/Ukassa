@@ -83,7 +83,8 @@ const schema = `
   CREATE INDEX IF NOT EXISTS processed_period ON processed_orders(org, processed);
   CREATE TABLE IF NOT EXISTS knowledge_shops (
     shop_ref TEXT PRIMARY KEY, org TEXT NOT NULL UNIQUE,
-    guide TEXT NOT NULL DEFAULT '', auto_draft INTEGER NOT NULL DEFAULT 0, auto_pay INTEGER NOT NULL DEFAULT 0
+    guide TEXT NOT NULL DEFAULT '', auto_draft INTEGER NOT NULL DEFAULT 0, auto_pay INTEGER NOT NULL DEFAULT 0,
+    writing_style TEXT NOT NULL DEFAULT '', writing_style_version INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS knowledge_files (
     shop_ref TEXT NOT NULL REFERENCES knowledge_shops(shop_ref),
@@ -129,6 +130,13 @@ export class Store {
     this.db.exec(schema);
     try {
       this.signingKey = this.transaction(() => {
+        const knowledgeColumns = this.all('PRAGMA table_info(knowledge_shops)').map(({ name }) => name);
+        if (!knowledgeColumns.includes('writing_style')) {
+          this.db.exec("ALTER TABLE knowledge_shops ADD COLUMN writing_style TEXT NOT NULL DEFAULT ''");
+        }
+        if (!knowledgeColumns.includes('writing_style_version')) {
+          this.db.exec('ALTER TABLE knowledge_shops ADD COLUMN writing_style_version INTEGER NOT NULL DEFAULT 0');
+        }
         for (const { id, storeRef } of orgs?.values() || []) {
           const registered = this.get('SELECT shop_ref FROM knowledge_shops WHERE org = ?', id);
           if (registered && registered.shop_ref !== storeRef) {

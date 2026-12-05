@@ -8,13 +8,15 @@ import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
 import { digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { attachmentBodyLimit, conversationBodyLimit, historyBodyLimit } from './assistant.mjs';
-import { KB_REQUEST_BYTES, snapshotKnowledgeRevision } from './knowledge.mjs';
+import { KB_REQUEST_BYTES, KB_STYLE_REQUEST_BYTES, snapshotKnowledgeRevision } from './knowledge.mjs';
 import { validOAuthBearer, validOAuthState } from './oauth.mjs';
 
 const database = 'otmetka.sqlite';
+const styleApiRoutes = ['/api/style/profile', '/api/style/rewrite'];
 const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session',
   '/api/attachment', '/api/v1/attachment', '/api/oauth/config', '/api/v1/oauth/config',
-  yooKassaCallbackPath, '/auth/yookassa/complete', telegramBridgePath]);
+  yooKassaCallbackPath, '/auth/yookassa/complete', telegramBridgePath,
+  ...styleApiRoutes, ...styleApiRoutes.map((path) => path.replace('/api/', '/api/v1/'))]);
 const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge',
   '/api/knowledge/download', '/api/v1/knowledge/download', '/api/outreach', '/api/v1/outreach', '/api/conversation', '/api/v1/conversation',
   '/api/telegram/history', '/api/v1/telegram/history']);
@@ -105,14 +107,16 @@ export function createHostedHandler(settings, state, { budgets = new Map(), know
         : authorized && (path.endsWith('/attachment') || path.endsWith('/knowledge/index')) ? attachmentBodyLimit
         : authorized && path.endsWith('/recommendations') ? historyBodyLimit
         : authorized && route === '/api/conversation' ? conversationBodyLimit
-        : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES : undefined;
+        : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES
+          : authorized && (styleApiRoutes.includes(route) || route === '/api/knowledge/style') ? KB_STYLE_REQUEST_BYTES : undefined;
       const raw = await requestBody(request, bodyLimit);
       const openOAuthWriter = oauthCallback || (oauth && oauthPost);
-      const useSnapshot = openOAuthWriter || (oauthBearer && ['/api/session', '/api/attachment'].includes(route)) ||
+      const useSnapshot = openOAuthWriter || (oauthBearer && (['/api/session', '/api/attachment'].includes(route) || styleApiRoutes.includes(route))) ||
         (!stateless.has(path) && (!api || authorized)) ||
         (authorized && route === '/api/attachment' && attachmentUsesKnowledge(request, raw));
       const writeApi = api && request.method === 'POST' && !stateless.has(path) && !readOnlyPosts.has(path);
       const knowledgeIndexAttempt = route === '/api/knowledge/index' ? {} : undefined;
+      const knowledgeStyleAttempt = route === '/api/knowledge/style' ? {} : undefined;
       for (let attempt = 0; attempt < 4; attempt++) {
         const dir = await mkdtemp(join(tmpdir(), 'otmetka-hosted-'));
         const file = join(dir, database);
@@ -153,7 +157,7 @@ export function createHostedHandler(settings, state, { budgets = new Map(), know
           app = makeApplication({ ...settings, dataDir: dir, origin: settings.publicOrigin,
             model, hostedCheckout: !official, recheckInContext: true,
             ...(lease && { beforeMcpCreate: async () => lease.checkpoint(await snapshot()) })
-          }, { budgets, embeddedFixture: !official, knowledgeContexts, knowledgeIndexAttempt,
+          }, { budgets, embeddedFixture: !official, knowledgeContexts, knowledgeIndexAttempt, knowledgeStyleAttempt,
             ...(useSnapshot && !lease && { verifyKnowledgeRevision }) });
           const before = app.store.get('SELECT total_changes() AS count').count;
           if (lease) app.store.expireSends(Date.now() - settings.mcpTimeout - 10_000);
