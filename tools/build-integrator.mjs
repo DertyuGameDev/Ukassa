@@ -37,6 +37,7 @@ const runtimeFiles = [
   'tools/api-demo.mjs',
   'tools/mcp-smoke.mjs',
   'tools/model-check.mjs',
+  'tools/watch-watson-relay.mjs',
   'vercel.json'
 ];
 
