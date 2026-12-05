@@ -22,7 +22,7 @@
 | Основная сессия Codex | Проверка дословных цитат ответа, контракт API и выкладка Vercel. Платёж первого месяца пилота на 1 490 ₽ получил `succeeded` в тестовом магазине 1551431. [Экономика](docs/measurement.md) · [Журнал оплаты](docs/evidence/watson-pilot-checkout.json) |
 | Локальный агент WebA | Отдельный установочный ZIP интегратора. Проверены `npm ci`, `npm start`, OpenAPI и тестовый разбор заказа из распакованного архива. [Сборщик](tools/build-integrator.mjs) |
 | Четвёртый локальный агент | Независимая приёмка на синтетических диалогах и проверка цитат при отключении источника. [Регрессия API](test/conversation.test.mjs) |
-| [@m1kkon](https://github.com/m1kkon) · удалённо | HTML документация в `demo/api.html`, внешняя приёмка `/api/v1/conversation` на Vercel и сценарий пре-чека. [Задача](https://github.com/DertyuGameDev/Ukassa/issues/1#issuecomment-7437105041) · [Пакет к подаче](docs/precheck-submit.md) |
+| [@m1kkon](https://github.com/m1kkon) · удалённо | Приёмка `/api/v1/conversation` на Vercel прошла на изолированном демо-профиле. Добавлены описание двух фаз в HTML и JTBD в пре-чек. [HTML в репозитории](demo/api.html#L78) · [Журнал приёмки](docs/evidence/vercel-conversation-acceptance.json) · [Пакет к подаче](docs/precheck-submit.md) |
 
 ## Как работает связка
 
