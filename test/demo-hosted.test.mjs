@@ -46,9 +46,10 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
 
   try {
     assert.deepEqual(await json('/api/demo/config'), { enabled: true });
-    assert.deepEqual(await json('/api/v1/demo/config'), { enabled: true });
+    const vercelRoute = (path) => '/api/index?' + new URLSearchParams({ __otmetka_path: path });
+    assert.deepEqual(await json(vercelRoute('/api/v1/demo/config')), { enabled: true });
     const first = await json('/api/demo/login', {});
-    const second = await json('/api/v1/demo/login', {});
+    const second = await json(vercelRoute('/api/v1/demo/login'), {});
     assert.notEqual(first.token, second.token);
     const session = await json('/api/v1/session', undefined, first.token);
     assert.equal(session.mode, 'fixture');
