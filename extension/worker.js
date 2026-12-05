@@ -30,10 +30,12 @@ function optionsAllowed(sender) {
 
 async function credentials() {
   await trustedStorage;
-  const [{ oauthToken }, { staffKey, demoSignedOut }] = await Promise.all([
-    chrome.storage.local.get('oauthToken'), chrome.storage.session.get(['staffKey', 'demoSignedOut'])
+  const [{ oauthToken, demoToken, demoExpiresAt }, { staffKey, demoSignedOut }] = await Promise.all([
+    chrome.storage.local.get(['oauthToken', 'demoToken', 'demoExpiresAt']),
+    chrome.storage.session.get(['staffKey', 'demoSignedOut'])
   ]);
-  return { oauthToken, key: oauthToken || staffKey || (!demoSignedOut && demoKey) };
+  const currentDemo = demoExpiresAt > Date.now() ? demoToken : null;
+  return { oauthToken, key: oauthToken || currentDemo || staffKey || (!demoSignedOut && demoKey) };
 }
 
 async function sha256(value) {
@@ -90,18 +92,59 @@ async function selectOrg(org) {
   return { data: { ...result.data, selectedOrg: org } };
 }
 
-async function oauthRequest(path, body, token) {
+async function accessRequest(path, body, token, message = 'Демо-вход сейчас недоступен.') {
   try {
-    const response = await fetch(OT_CONFIG.origin + '/api/v1/oauth/' + path, {
+    const response = await fetch(OT_CONFIG.origin + path, {
       method: body === undefined ? 'GET' : 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { ...(token && { authorization: 'Bearer ' + token }),
         ...(body !== undefined && { 'content-type': 'application/json' }) },
       ...(body !== undefined && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000)
     });
-    const data = await response.json();
-    return response.ok ? { data } : { status: response.status, code: data.code || 'oauth',
-      message: data.message || 'Не удалось подключиться к ЮKassa.' };
+    const data = await response.json().catch(() => null);
+    return response.ok && data ? { data } : { status: response.status, code: data?.code || 'access',
+      message: data?.message || message };
   } catch { return offline(); }
+}
+
+function oauthRequest(path, body, token) {
+  return accessRequest('/api/v1/oauth/' + path, body, token, 'Не удалось подключиться к ЮKassa.');
+}
+
+async function demoConfig() {
+  const result = await accessRequest('/api/demo/config');
+  return demoKey && result.status === 404 ? { data: { enabled: true, legacy: true } } : result;
+}
+
+async function loginWithKey(key) {
+  const result = await session(key);
+  if (result.data) {
+    await chrome.storage.session.set({ staffKey: key, demoSignedOut: false });
+    await chrome.storage.local.remove(['oauthToken', 'demoToken', 'demoExpiresAt']);
+    await chrome.storage.session.remove('oauthPending');
+    void sessionChanged();
+  }
+  return result;
+}
+
+async function demoLogin() {
+  await trustedStorage;
+  const config = await demoConfig();
+  if (!config.data) return config;
+  if (config.data.legacy) return loginWithKey(demoKey);
+  const unavailable = { code: 'demo_unavailable', message: 'Демо-вход сейчас недоступен.' };
+  if (!config.data.enabled) return unavailable;
+  const issued = await accessRequest('/api/demo/login', {});
+  if (!issued.data) return issued;
+  const { token, expiresAt } = issued.data;
+  if (typeof token !== 'string' || !token || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return unavailable;
+  const result = await session(token);
+  if (!result.data) return result;
+  if (result.data.profile?.provider !== 'demo' || result.data.mode !== 'fixture') return unavailable;
+  await chrome.storage.local.set({ demoToken: token, demoExpiresAt: expiresAt, oauthToken: null });
+  await chrome.storage.session.set({ demoSignedOut: true });
+  await chrome.storage.session.remove(['staffKey', 'oauthPending']);
+  void sessionChanged();
+  return result;
 }
 
 async function pendingOAuth() {
@@ -153,6 +196,7 @@ async function oauthClaim() {
   if (status === 'ready') {
     if (typeof token === 'string') {
       await chrome.storage.local.set({ oauthToken: token });
+      await chrome.storage.local.remove(['demoToken', 'demoExpiresAt']);
       await chrome.storage.session.remove('staffKey');
     }
     const selected = await selectOrg(org);
@@ -186,6 +230,8 @@ async function handle(message, sender) {
     return result;
   }
   if (message.kind === 'selectOrg') return updateAccount(() => selectOrg(message.org));
+  if (options && message.kind === 'demoConfig') return demoConfig();
+  if (options && message.kind === 'demoLogin') return updateAccount(demoLogin);
   if (options && message.kind === 'oauthConfig') {
     const [result, pending] = await Promise.all([oauthRequest('config'), pendingOAuth()]);
     return { data: { enabled: !!result.data?.enabled, pending: pending?.expires > Date.now() } };
@@ -201,26 +247,19 @@ async function handle(message, sender) {
     await chrome.storage.session.remove('oauthPending');
     return { data: true };
   });
-  if (options && (message.kind === 'login' || (demoKey && message.kind === 'demoLogin'))) {
-    const key = message.kind === 'demoLogin' ? demoKey : (typeof message.key === 'string' ? message.key.trim() : '');
+  if (options && message.kind === 'login') {
+    const key = typeof message.key === 'string' ? message.key.trim() : '';
     if (!/^[A-Za-z0-9._-]{16,200}$/.test(key)) return { code: 'access_key', message: 'Введите действующий ключ сотрудника.' };
     return updateAccount(async () => {
       await trustedStorage;
-      const result = await session(key);
-      if (result.data) {
-        await chrome.storage.session.set({ staffKey: key, demoSignedOut: false });
-        await chrome.storage.local.remove('oauthToken');
-        await chrome.storage.session.remove('oauthPending');
-        void sessionChanged();
-      }
-      return result;
+      return loginWithKey(key);
     });
   }
   if (options && message.kind === 'logout') return updateAccount(async () => {
     const { oauthToken } = await credentials();
     if (demoKey) await chrome.storage.session.set({ demoSignedOut: true });
     await chrome.storage.session.remove(['staffKey', 'oauthPending']);
-    await chrome.storage.local.remove('oauthToken');
+    await chrome.storage.local.remove(['oauthToken', 'demoToken', 'demoExpiresAt']);
     void sessionChanged();
     const revoked = oauthToken && await oauthRequest('logout', {}, oauthToken);
     return { data: { revoked: !oauthToken || !!revoked.data?.ok || revoked.status === 401 } };

@@ -14,6 +14,10 @@
   <main class="settings-layout">
     <header class="bar"><span class="mark" aria-hidden="true"></span><h1 class="brand">Watson.ai<small>Настройки расширения</small></h1></header>
     <p class="muted" id="server"></p>
+    <div id="demo-entry" class="account-actions" hidden>
+      <button class="action primary" id="demo-login" type="button" aria-describedby="demo-hint">Войти в демо</button>
+      <p class="muted" id="demo-hint">Откроется учебный магазин. Оплата проходит в симуляторе.</p>
+    </div>
     <div id="oauth" class="account-actions" hidden>
       <button class="action primary" id="oauth-start" type="button">Войти через ЮKassa</button>
       <button class="action" id="oauth-copy" type="button" hidden>Скопировать ссылку на вход</button>
@@ -29,7 +33,6 @@
         <input id="access-file" class="field" type="file" accept=".json,application/json" aria-describedby="message">
       </label>
     </form>
-    <button class="action" id="demo-login" type="button" hidden>Войти на стенд</button>
     <div id="account" class="account-actions" hidden>
       <p id="identity"></p>
       <button class="action" id="logout" type="button">Выйти</button>
@@ -47,7 +50,7 @@
       <p class="muted" id="knowledge-status" role="status" aria-live="polite"></p>
       <fieldset id="knowledge-controls">
         <form id="register-shop" hidden>
-          <button class="action primary" type="submit">Создать базу магазина</button>
+          <button class="action primary" id="register-button" type="submit">Создать базу магазина</button>
         </form>
         <div id="knowledge-account" hidden>
           <form id="upload-facts">
@@ -59,7 +62,7 @@
             <button type="submit" class="action primary" id="upload-button">Загрузить файлы</button>
           </form>
           <ul class="facts knowledge-files" id="knowledge-files" aria-label="Источники базы магазина"></ul>
-          <details class="trace">
+          <details class="trace" id="knowledge-index">
             <summary>Указатель источников</summary>
             <p id="knowledge-guide" class="draft"></p>
             <button type="button" class="action" id="compile-guide">Обновить через Codex</button>

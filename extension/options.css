@@ -3,6 +3,7 @@ body.ot-root { margin: 0; min-height: 100vh; background: var(--surface); }
 .ot-root .settings-layout { width: min(calc(100% - 24px), 580px); margin-block: clamp(14px, 5vh, 60px); }
 .ot-root :is(.account-actions, #shop-choice) { display: grid; gap: 8px; }
 .ot-root .account-actions { justify-items: start; }
+.ot-root #demo-entry { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .knowledge-settings { padding: 14px; border: 1px solid var(--border); border-radius: 15px; background: var(--chrome); }
 .knowledge-settings > * + *, #knowledge-account > * + * { margin-top: 10px; }
 .knowledge-settings fieldset { margin-inline: 0; min-width: 0; padding: 0; border: 0; }

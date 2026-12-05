@@ -4,7 +4,9 @@ const call = (message) => chrome.runtime.sendMessage(message).catch(() => ({
 }));
 const chunkBytes = 640_000;
 const maxFileBytes = 48_000_000;
+const demoFileBytes = 128 * 1024;
 const uploadHint = 'До 48 МБ на файл. Читаемые документы попадут в поиск по базе.';
+const demoUploadHint = 'До 128 КБ на тестовый файл. В демо можно сохранить шесть версий.';
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let account;
@@ -12,6 +14,7 @@ let accountRevision = 0;
 let profile;
 let knowledgeRevision = 0;
 let knowledgeBusy = false;
+let demoEnabled = false;
 let oauthEnabled = false;
 let oauthPending = false;
 let oauthRevision = 0;
@@ -30,9 +33,17 @@ function selectedShop() {
   return account?.organizations.find(({ id }) => id === account.selectedOrg);
 }
 
+function demoAccount() {
+  return account?.profile?.provider === 'demo';
+}
+
+function showDemo() {
+  el('demo-entry').hidden = !demoEnabled || account !== null;
+}
+
 function showOAuth() {
   const connected = account?.profile?.provider === 'yookassa';
-  el('oauth').hidden = !oauthEnabled || (!!account && !connected && !oauthPending);
+  el('oauth').hidden = !oauthEnabled || demoAccount() || (!!account && !connected && !oauthPending);
   el('oauth-start').hidden = oauthPending;
   el('oauth-start').textContent = connected ? 'Подключить магазин ЮKassa' : 'Войти через ЮKassa';
   el('oauth-cancel').hidden = !oauthPending;
@@ -45,23 +56,27 @@ function showAccount(data) {
   const previousActor = account?.id;
   account = data;
   const shop = selectedShop();
+  const demo = demoAccount();
   el('login').hidden = !!data;
   el('account').hidden = !data;
-  el('demo-login').hidden = !!data || !OT_CONFIG.telegramDemo;
-  el('identity').textContent = data ? data.name + ' · ' + (data.mode === 'fixture' ? 'Тестовый стенд' : 'ЮKassa') : '';
+  el('identity').textContent = data ? data.name + ' · ' + (demo ? 'Демо' : data.mode === 'fixture' ? 'Тестовый стенд' : 'ЮKassa') : '';
   el('shop-choice').hidden = !data?.organizations.length;
   const choices = data?.organizations.map(({ name, id, shopId }) => new Option(
-    shopId ? name + ' · Shop ID ' + shopId : name, id)) || [];
+    shopId && !demo ? name + ' · Shop ID ' + shopId : name, id)) || [];
   el('org').replaceChildren(...choices);
   el('org').value = shop?.id || '';
-  el('setup').hidden = shop?.role !== 'admin';
-  el('knowledge-settings').hidden = data?.mode !== 'live' || shop?.role !== 'admin';
+  el('setup').hidden = demo || shop?.role !== 'admin';
+  el('knowledge-settings').hidden = shop?.role !== 'admin' || (data?.mode !== 'live' && !demo);
+  el('knowledge-index').hidden = demo;
+  el('automation').hidden = demo;
+  el('register-button').textContent = demo ? 'Создать демо-базу' : 'Создать базу магазина';
+  showDemo();
   showOAuth();
   if (shop?.id !== previous?.id || shop?.role !== previous?.role || data?.id !== previousActor) {
     el('result').hidden = true;
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
-    el('upload-hint').textContent = uploadHint;
+    el('upload-hint').textContent = demo ? demoUploadHint : uploadHint;
     void loadKnowledge();
   }
 }
@@ -75,8 +90,11 @@ async function refreshAccount() {
   const revision = ++accountRevision;
   const result = await call({ kind: 'api', path: '/api/session' });
   if (revision !== accountRevision) return;
-  if (result.data || result.code === 'access_key') showAccount(result.data);
-  else if (!account && result.message) el('message').textContent = result.message;
+  if (result.data || result.code === 'access_key') showAccount(result.data || null);
+  else if (!account && result.message) {
+    showAccount(null);
+    el('message').textContent = result.message;
+  }
 }
 
 async function login(key, control) {
@@ -116,14 +134,19 @@ el('access-file').addEventListener('change', async (event) => {
     el('message').textContent = 'Выберите файл доступа именно для этого HTTPS-стенда.';
   }
 });
-el('demo-login').addEventListener('click', async () => {
-  const result = await call({ kind: 'demoLogin' });
-  if (result.data) {
-    stopOAuth();
-    commitAccount(result.data);
-    el('logout').focus();
-  }
-  el('message').textContent = result.data ? 'Стенд подключён. Вернитесь в чат.' : result.message;
+el('demo-login').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  el('message').textContent = 'Открываем учебный магазин…';
+  try {
+    const result = await call({ kind: 'demoLogin' });
+    if (result.data) {
+      stopOAuth();
+      commitAccount(result.data);
+      el('logout').focus();
+    }
+    el('message').textContent = result.data ? 'Демо открыто. Вернитесь в чат.' : result.message;
+  } finally { button.disabled = false; }
 });
 el('logout').addEventListener('click', async (event) => {
   const button = event.currentTarget;
@@ -133,7 +156,7 @@ el('logout').addEventListener('click', async (event) => {
     const result = await call({ kind: 'logout' });
     if (result.data) {
       commitAccount(null);
-      el(oauthEnabled ? 'oauth-start' : 'key').focus();
+      el(demoEnabled ? 'demo-login' : oauthEnabled ? 'oauth-start' : 'key').focus();
     }
     el('message').textContent = !result.data ? result.message : result.data.revoked ? 'Вы вышли из расширения.'
       : 'Вы вышли из расширения. Сервер не подтвердил завершение сеанса.';
@@ -148,6 +171,7 @@ function stopOAuth() {
 }
 
 async function followOAuth() {
+  if (demoAccount()) return;
   const revision = ++oauthRevision;
   oauthPending = true;
   showOAuth();
@@ -340,10 +364,12 @@ function updateUploadMode() {
 function showKnowledge(data) {
   profile = data;
   const shop = selectedShop();
+  const demo = demoAccount();
   el('register-shop').hidden = !!data.registered || !shop?.shopId;
   el('knowledge-account').hidden = !data.registered;
-  el('knowledge-status').textContent = !data.registered ? (shop?.shopId ? 'Создайте базу для магазина ' + shop.shopId + '.'
-    : 'В подключении отсутствует подтверждённый Shop ID.') : data.ready ? 'База подключена.'
+  el('knowledge-status').textContent = !data.registered ? (demo ? 'Создайте демо-базу, чтобы загрузить файлы.'
+    : shop?.shopId ? 'Создайте базу для магазина ' + shop.shopId + '.' : 'В подключении отсутствует подтверждённый Shop ID.')
+    : data.ready && (!demo || data.sourceNames?.length) ? 'База подключена.'
     : 'Добавьте или включите источник о компании.';
   el('auto-draft').checked = data.autoDraft;
   el('auto-pay').checked = data.autoPay;
@@ -472,10 +498,12 @@ el('upload-facts').addEventListener('submit', (event) => {
   if (!profile?.registered) return;
   const files = Array.from(el('facts-files').files);
   const replace = el('replace-source').value;
+  const demo = demoAccount();
+  const sizeLimit = demo ? demoFileBytes : maxFileBytes;
   void runKnowledge('Загружаем файлы…', async (org, progress) => {
     let skipped = 0;
     for (const file of files) {
-      if (!file.size || file.size > maxFileBytes) { skipped++; continue; }
+      if (!file.size || file.size > sizeLimit) { skipped++; continue; }
       const meta = { id: crypto.randomUUID(), name: file.name.trim().slice(0, 190) || 'Файл',
         mime: file.type.slice(0, 110), size: file.size, ...(replace && { replace }) };
       for (let offset = 0; offset < file.size;) {
@@ -490,7 +518,7 @@ el('upload-facts').addEventListener('submit', (event) => {
         if (saved.received <= offset) throw new Error('Сервер не подтвердил часть файла.');
         offset = saved.received;
       }
-      if (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name)) {
+      if (!demo && (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name))) {
         progress('Распознаём ' + file.name + '…');
         const attachment = await globalThis.watsonAttachments.prepare(file).catch(() => null);
         if (attachment) await knowledge('/index', { id: meta.id, attachment }, org).catch(() => {});
@@ -499,10 +527,10 @@ el('upload-facts').addEventListener('submit', (event) => {
     if (selectedShop()?.id === org) {
       el('facts-files').value = '';
       el('upload-hint').textContent = skipped
-        ? 'Пропущено пустых файлов и файлов больше 48 МБ — ' + skipped : uploadHint;
+        ? 'Пропущено пустых или слишком больших файлов — ' + skipped : demo ? demoUploadHint : uploadHint;
     }
     const state = await knowledge('', {}, org);
-    if (state.files?.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
+    if (!demo && state.files?.some((file) => file.indexed)) return knowledge('/guide', {}, org).catch(() => state);
     return state;
   });
 });
@@ -515,6 +543,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id === chrome.runtime.id && message?.kind === 'sessionChanged') void refreshAccount();
 });
 void refreshAccount();
+void call({ kind: 'demoConfig' }).then(({ data }) => {
+  demoEnabled = !!data?.enabled;
+  showDemo();
+});
 void call({ kind: 'oauthConfig' }).then(({ data }) => {
   oauthEnabled = !!data?.enabled;
   showOAuth();

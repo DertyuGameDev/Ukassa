@@ -353,12 +353,13 @@
   }
 
   function render() {
+    const demoProfile = state.session?.profile?.provider === 'demo';
     replaceOptions(get('org'), state.session?.organizations.map(({ id, name, shopId }) =>
-      [id, shopId ? name + ' · Shop ID ' + shopId : name]) || [['', 'Вход через настройки']], state.org);
+      [id, shopId && !demoProfile ? name + ' · Shop ID ' + shopId : name]) || [['', 'Вход через настройки']], state.org);
     if (!state.session?.organizations.length) get('org').value = '';
     get('org').disabled = selectingOrg || !state.session?.organizations.length;
     const simulated = state.session?.mode === 'fixture';
-    write('mode', simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
+    write('mode', demoProfile ? 'Демо' : simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
     write('provider', providers[state.session?.model] || 'Сделки');
     write('capture-hint', examplesAllowed()
       ? 'Выделите фразу в чате или выберите тестовый пример.'
@@ -388,10 +389,12 @@
     visible('quote-facts', !!quoted.length);
     updateChildren('quote-facts', quoted, () => factRows(quoted));
     const needsKnowledge = state.session?.mode === 'live' && !state.knowledge?.ready;
-    visible('knowledge-gate', !!state.frame && (!state.session || needsKnowledge));
+    const emptyDemo = demoProfile && state.knowledge && !state.knowledge.registered && !state.card;
+    visible('knowledge-gate', !!state.frame && (!state.session || needsKnowledge || emptyDemo));
     write('knowledge-gate-title', !state.session ? 'Войдите в Watson.ai' : 'База магазина');
-    write('knowledge-gate-hint', !state.session ? 'Откройте настройки, чтобы войти и выбрать магазин.'
-      : state.knowledge ? 'Добавьте или включите источники компании в настройках.' : 'Проверяем базу выбранного магазина…');
+    write('knowledge-gate-hint', !state.session ? 'В настройках можно войти в демо или подключить магазин.'
+      : emptyDemo ? 'Демо-база пуста. Добавьте тестовый файл в настройках.'
+        : state.knowledge ? 'Добавьте или включите источники компании в настройках.' : 'Проверяем базу выбранного магазина…');
     const sourceNames = state.knowledge?.sourceNames || [];
     visible('knowledge-sources', !!sourceNames.length);
     updateChildren('source-names', sourceNames, () => sourceNames.map((name) => htmlText('li', name)));
