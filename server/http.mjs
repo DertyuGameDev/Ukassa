@@ -10,6 +10,8 @@ import { readCatalog } from './catalog.mjs';
 import { root, digest, tokenPattern } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, routes, usageQuery } from './contract.mjs';
+import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
+import { codexExtract } from './model.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -18,8 +20,7 @@ function respond(res, status, data, type = 'application/json; charset=utf-8') {
 }
 const json = (res, value) => respond(res, 200, value);
 
-async function readBody(req, format = 'json') {
-  const sizeLimit = 12_000;
+async function readBody(req, format = 'json', sizeLimit = 12_000) {
   const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
   if (!req.headers['content-type']?.startsWith(accepted)) throw new AppError(415, 'content_type', 'Неподдерживаемый тип запроса.');
   if (Number(req.headers['content-length'] || 0) > sizeLimit) throw new AppError(413, 'request_size', 'Слишком большой запрос.');
@@ -136,12 +137,26 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
   }
 
-  async function bridgeModel(req, res) {
+  function authorizeModelBridge(req) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
     if (!tokenPattern.test(token) || !timingSafeEqual(Buffer.from(digest(token)), Buffer.from(settings.modelBridgeHash))) {
       throw new AppError(401, 'access_key', 'Требуется ключ сервиса модели.');
     }
+  }
+
+  async function bridgeCodex(req, res) {
+    authorizeModelBridge(req);
+    limit('codex-model-bridge', 25);
+    const data = await readBody(req, 'json', attachmentBodyLimit);
+    requireInput(data && ['extract', 'attachment', 'history'].includes(data.task));
+    const model = { ...settings.model, provider: 'codex', codexUrl: undefined, timeout: 47_000 };
+    const result = await (data.task === 'extract' ? codexExtract(model, data.input) : assistantTask(model, data.task, data.input));
+    return json(res, result);
+  }
+
+  async function bridgeModel(req, res) {
+    authorizeModelBridge(req);
     limit('model-bridge', 35);
     const input = await readBody(req);
     requireInput(input?.model === settings.model.name && input.stream === false && Array.isArray(input.messages) &&
@@ -186,6 +201,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     if (external && settings.modelBridgeHash && req.method === 'POST' && path === '/private/model/api/chat') {
       return bridgeModel(req, res);
     }
+    if (external && settings.codexBridge && req.method === 'POST' && path === '/private/model/api/codex') {
+      return bridgeCodex(req, res);
+    }
     if (req.method === 'GET' && path === '/healthz') {
       store.get('SELECT 1');
       return json(res, { status: 'ready', mode: settings.mode, ...(!external && { model: settings.model.provider }) });
@@ -204,13 +222,15 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     limit((external ? 'ingress:' : 'source:') + req.socket.remoteAddress, external ? 1200 : 3600);
     const actor = authenticated(req, settings);
-    const permission = path === '/api/analyze' ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
+    const needsModel = ['/api/analyze', '/api/attachment', '/api/recommendations'].includes(path);
+    const permission = needsModel ? 'analyze' : path === '/api/confirm' ? 'confirm' : 'read';
     if (actor.permissions && !actor.permissions.includes(permission)) {
       throw new AppError(403, 'scope', 'Ключ интеграции не разрешает эту операцию.');
     }
     if (req.method === 'GET' && path === '/api/session') {
       return json(res, {
         id: actor.id, name: actor.name, mode: settings.mode, model: settings.model.provider,
+        ...(['codex', 'fixture'].includes(settings.model.provider) && { assistant: true }),
         ...(settings.hostedCheckout && { checkout: 'hosted' }),
         ...(settings.demoMessage && { testExample: settings.demoMessage }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
@@ -228,10 +248,17 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
-    const decoded = schema.safeParse(await readBody(req));
+    const bodyLimit = path === '/api/attachment' ? attachmentBodyLimit : path === '/api/recommendations' ? historyBodyLimit : undefined;
+    const decoded = schema.safeParse(await readBody(req, 'json', bodyLimit));
     requireInput(decoded.success);
     const input = decoded.data;
     const { org, membership } = allowedOrganization(actor, settings, input.org, input.chat);
+    if (path === '/api/attachment' || path === '/api/recommendations') {
+      limit(path + ':' + actor.id, 12);
+      const attachment = path === '/api/attachment';
+      return json(res, await assistantTask(settings.model, attachment ? 'attachment' : 'history',
+        attachment ? input.attachment : input.messages));
+    }
     if (path === '/api/setup') {
       if (membership.role !== 'admin') throw new AppError(403, 'admin_only', 'Настройки доступны администратору.');
       const catalog = await readCatalog(org);

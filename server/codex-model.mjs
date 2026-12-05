@@ -41,13 +41,19 @@ export async function assertCodexLogin(settings) {
   throw new Error('Для модели Codex требуется активный вход ChatGPT в установленном CLI.');
 }
 
-export async function classifyWithCodex(settings, schema, instructions, input) {
+export async function classifyWithCodex(settings, schema, instructions, input, images = []) {
   const cwd = await mkdtemp(join(tmpdir(), 'otmetka-codex-'));
   try {
     const schemaFile = join(cwd, 'response.json');
     await writeFile(schemaFile, JSON.stringify(schema), { mode: 0o600 });
+    const imagePaths = await Promise.all(images.map(async (image, index) => {
+      const path = join(cwd, `image-${index}.jpg`);
+      await writeFile(path, Buffer.from(image, 'base64'), { mode: 0o600 });
+      return path;
+    }));
     const args = [
       'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check',
+      ...imagePaths.flatMap((path) => ['--image', path]),
       '--sandbox', 'read-only', '--cd', cwd, '--json', '--output-schema', schemaFile,
       '-c', 'forced_login_method="chatgpt"', '-c', 'approval_policy="never"',
       '-c', 'web_search="disabled"', '-c', 'mcp_servers={}', '-c', 'project_doc_max_bytes=0',
@@ -81,5 +87,22 @@ export async function classifyWithCodex(settings, schema, instructions, input) {
     throw new AppError(503, 'codex_unavailable', 'Разбор через Codex недоступен. Проверьте вход в ChatGPT и лимит аккаунта.');
   } finally {
     await rm(cwd, { force: true, recursive: true }).catch(() => {});
+  }
+}
+
+export async function remoteCodex(settings, task, input) {
+  try {
+    const response = await fetch(settings.codexUrl, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(settings.timeout),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.key },
+      body: JSON.stringify({ task, input })
+    });
+    if (!response.ok) throw new Error('Codex host returned ' + response.status);
+    return await response.json();
+  } catch (error) {
+    const timedOut = ['TimeoutError', 'AbortError'].includes(error.name);
+    throw new AppError(503, timedOut ? 'model_timeout' : 'codex_unavailable', timedOut
+      ? 'Codex не успел завершить разбор. Попробуйте ещё раз.'
+      : 'Нет связи с Codex. Проверьте компьютер, на котором он запущен.');
   }
 }

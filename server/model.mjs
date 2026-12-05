@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.mjs';
-import { classifyWithCodex } from './codex-model.mjs';
+import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { normalized, reportedPrices } from './catalog.mjs';
 
 const extraction = z.strictObject({
@@ -39,6 +39,20 @@ const system = [
   'Цены каталога в исходных данных отсутствуют. Не вычисляй итог и не придумывай факты.'
 ].join('\\n');
 
+const extractionInput = z.strictObject({
+  messages: z.array(z.strictObject({ id: z.string().max(80), text: z.string().max(800) })).min(1).max(4),
+  targetId: z.string().max(80),
+  catalog: z.array(z.strictObject({ id: z.string().max(40), name: z.string().max(100),
+    aliases: z.array(z.string().max(100)).max(12) })).max(80),
+  order: z.array(z.strictObject({ id: z.string().max(40), quantity: z.number().int().min(1).max(99) })).max(4)
+});
+
+export async function codexExtract(settings, input) {
+  const parsed = extractionInput.safeParse(input);
+  if (!parsed.success) throw new AppError(400, 'invalid_input', 'Проверьте контекст для модели.');
+  return classifyWithCodex(settings, format, system, parsed.data);
+}
+
 export class LanguageModel {
   constructor(settings) {
     this.settings = settings;
@@ -55,7 +69,7 @@ export class LanguageModel {
       order: order?.snapshot.items.map(({ id, quantity }) => ({ id, quantity })) || []
     };
     if (provider === 'codex') {
-      const result = await classifyWithCodex(this.settings, format, system, input);
+      const result = await (this.settings.codexUrl ? remoteCodex(this.settings, 'extract', input) : codexExtract(this.settings, input));
       const parsed = extraction.safeParse(result);
       if (!parsed.success) throw new AppError(503, 'codex_output', 'Codex вернул ответ вне схемы. Повторите разбор.');
       return parsed.data;

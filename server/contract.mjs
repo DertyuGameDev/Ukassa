@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { attachmentInput, historyInput } from './assistant.mjs';
 
 const context = {
   org: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
@@ -19,6 +20,8 @@ export const routes = {
     approval: z.string().regex(/^\d{13}\.[A-Za-z0-9_-]{43}$/), accepted: z.boolean().optional()
   }),
   '/api/check': z.strictObject({ ...context, orderId: uuid }),
+  '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput }),
+  '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
   '/api/setup': z.strictObject({ org: context.org })
 };
 
@@ -80,6 +83,8 @@ export function openApiDocument(origin) {
         responses: { 200: success(reference('Session')), ...errorResponses } } },
       '/api/v1/context': post('/api/context', 'Context', 'Сохранённое состояние сделок'),
       '/api/v1/analyze': post('/api/analyze', 'Analysis', 'Разбор фразы и предложение к подтверждению', true),
+      '/api/v1/attachment': post('/api/attachment', 'Attachment', 'Текст и содержание файла'),
+      '/api/v1/recommendations': post('/api/recommendations', 'Recommendation', 'Следующий шаг на основе истории текущего диалога'),
       '/api/v1/confirm': post('/api/confirm', 'Card', 'Явное подтверждение и создание ссылки', true),
       '/api/v1/check': post('/api/check', 'Card', 'Сверка связанного платежа через MCP'),
       '/api/v1/usage': { get: { operationId: 'usage', summary: 'Обработки по организации за месяц',
@@ -98,7 +103,9 @@ export function openApiDocument(origin) {
         Access: object({ id: string, name: string, role: choices('admin', 'manager', 'integration') },
           { permissions: array(choices('read', 'analyze', 'confirm')) }),
         Session: object({ id: string, name: string, mode: choices('fixture', 'live'), model: string, organizations: array(reference('Access')) },
-          { checkout: { const: 'hosted' }, testExample: string }),
+          { checkout: { const: 'hosted' }, testExample: string, assistant: bool }),
+        Attachment: object({ text: string, summary: string }),
+        Recommendation: object({ summary: string, recommendation: string, draft: string }),
         Source: object({ name: string, id: string, version: string, updatedAt: date }),
         Item: object({ id: string, name: string, quantity: nullable(integer), unitMinor: integer, currency, available: bool, terms: string, source: reference('Source') }),
         ReportedPrice: object({ messageId: string, quote: string, amountMinor: integer, expected: integer, scope: choices('unit', 'total') }),

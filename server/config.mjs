@@ -111,8 +111,10 @@ export async function readSettings(env = process.env, { modelKey, configuration 
       ['localhost', '127.0.0.1', '[::1]'].includes(publicOrigin.hostname))) {
     throw new Error('APP_PUBLIC_ORIGIN must be the external HTTPS origin without a path');
   }
-  if (publicOrigin && provider === 'codex') {
-    throw new Error('Use a server model for the public API and keep the Codex subscription on the local instance');
+  const codexUrl = env.MODEL_CODEX_URL && readUrl(env.MODEL_CODEX_URL, 'MODEL_CODEX_URL');
+  if ((publicOrigin && provider === 'codex' && !codexUrl) || (codexUrl &&
+      (new URL(codexUrl).protocol !== 'https:' || !tokenPattern.test(env.MODEL_API_KEY || '') || env.MODEL_API_KEY.length < 32))) {
+    throw new Error('Hosted Codex requires an authenticated HTTPS endpoint');
   }
   const port = bounded(env, 'APP_PORT', 49173, 1, 65535);
   const publicPort = publicOrigin ? bounded(env, 'APP_PUBLIC_PORT', 49175, 1, 65535) : null;
@@ -177,6 +179,8 @@ export async function readSettings(env = process.env, { modelKey, configuration 
       new URL(modelUrl).hostname !== '127.0.0.1' || !tokenPattern.test(bridgeKey) || bridgeKey.length < 32)) {
     throw new Error('The model bridge requires a separate public test instance and a local Ollama service');
   }
+  const codexBridge = env.OTMETKA_CODEX_BRIDGE === '1';
+  if (codexBridge && !bridgeKey) throw new Error('The Codex bridge requires a server credential');
   const demoMessage = env.APP_TEST_EXAMPLE?.trim();
   if (demoMessage && demoMessage.length > 800) throw new Error('APP_TEST_EXAMPLE must be a short test message');
   return {
@@ -184,11 +188,11 @@ export async function readSettings(env = process.env, { modelKey, configuration 
     orgs,
     credentials,
     dataDir: resolve(root, env.DATA_DIR || (mode === 'live' ? '.local/yookassa' : '.local/fixture')),
-    port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), demoMessage,
+    port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), codexBridge, demoMessage,
     model: {
       provider, url: modelUrl, name: provider === 'codex' ? (env.MODEL_CODEX_MODEL || 'Codex default') : (env.MODEL_NAME || 'qwen3:4b'),
-      key: env.MODEL_API_KEY || modelKey || '', codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,
-      timeout: bounded(env, 'MODEL_TIMEOUT_MS', provider === 'codex' ? 80000 : 45000, 1000, 90000)
+      key: env.MODEL_API_KEY || modelKey || '', codexUrl, codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,
+      timeout: bounded(env, 'MODEL_TIMEOUT_MS', codexUrl ? 52_000 : provider === 'codex' ? 80_000 : 45_000, 1000, 90000)
     },
     mcpTimeout: bounded(env, 'MCP_TIMEOUT_MS', 12000, 250, 30000),
     pollInterval: bounded(env, 'POLL_INTERVAL_MS', 5000, 1000, 120000),
