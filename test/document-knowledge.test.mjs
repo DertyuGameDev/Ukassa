@@ -84,7 +84,8 @@ test('uploads render SQL and SQLite records, and reindex leaves file versions an
     assert.match(details.context.markdown, /Тарифы\.data · таблица/u);
     assert.match(details.context.markdown, /01-Тарифы\.sql · таблица/u);
     assert.match(details.context.markdown, /04-Проверки\.xlsx/u);
-    assert.doesNotMatch(details.context.markdown, /Таблица SQLite:|Перенос записи|Курс Расписание|архив\.bin/u);
+    assert.match(details.context.markdown, /Курс Расписание[\s\S]*01-Тарифы\.sql/u);
+    assert.doesNotMatch(details.context.markdown, /Таблица SQLite:|Перенос записи|Курс Расписание\t900|архив\.bin/u);
     assert.equal(details.context.truncated, true);
     const sources = knowledge.sources(shop, '', true);
     const excerpts = sources.map(({ excerpt }) => excerpt).join('\n');

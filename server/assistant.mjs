@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { classifyWithCodex, remoteCodex } from './codex-model.mjs';
 import { AppError } from './errors.mjs';
 import { asksToPay, buyerProductChoice, factsForSalesProduct, factsForSalesTopic, mentionsUnsupportedInsuranceTopic,
-  salesDialogue, salesFactTarget, salesFactTopic, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
+  salesDialogue, salesFactMatchesField, salesFactTarget, salesFactTopic, salesProductSelection, selectSalesFacts } from './sales-dialogue.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { portableDocumentText } from './document-text.mjs';
 import { knowledgeContextLimit } from './knowledge-context.mjs';
@@ -52,6 +52,31 @@ const extraFactLimit = 16;
 const extraFactChars = 4_800;
 const writingStyle = writingStyleProfile.optional();
 const sourceQuote = z.strictObject({ sourceIndex: z.number().int().min(0).max(7), quote: z.string().trim().min(5).max(260) });
+const locatorText = z.string().min(1).max(260);
+const knowledgeLocator = z.strictObject({
+  sourceId: locatorText.optional(), versionId: locatorText.optional(), section: locatorText.optional(), table: locatorText.optional(),
+  sheet: locatorText.optional(), row: z.number().int().positive().optional(), column: locatorText.optional(),
+  recordId: locatorText.optional(), member: locatorText.optional()
+}).optional();
+const productId = z.string().min(1).max(128).optional();
+const indexedFact = z.object({
+  ...sourceQuote.shape, productId, locator: knowledgeLocator, text: z.string().min(1).max(600),
+  context: z.string().max(800).optional(), statement: z.string().max(600).optional(), kind: z.string().max(32).optional(),
+  value: z.string().max(600).optional(), product: z.string().max(260).optional(), category: z.string().max(260).optional(),
+  section: z.string().max(800).optional(), paragraph: z.number().int().nonnegative().optional(),
+  normalizedAmount: z.string().max(100).optional(), available: z.boolean().optional()
+});
+const indexedCase = sourceQuote.extend({
+  caseId: locatorText, productId, product: locatorText.optional(), situation: z.string().min(1).max(1200), decision: locatorText,
+  ask: z.string().max(600).optional(), locator: knowledgeLocator
+});
+const indexedConflict = z.strictObject({
+  kind: z.enum(['price', 'limit', 'duration']), product: locatorText,
+  alternatives: z.array(sourceQuote.extend({ value: z.union([z.string().max(600), z.number()]), locator: knowledgeLocator })).min(2).max(16)
+});
+const conversationKnowledge = z.strictObject({
+  productId, facts: z.array(indexedFact).max(128), cases: z.array(indexedCase).max(32), conflicts: z.array(indexedConflict).max(16)
+}).optional();
 const citedConversation = conversationAdvice.extend({ evidence: z.array(sourceQuote).max(12), callOpening: z.string().max(400) });
 const previousConversation = conversationAdvice.extend({ evidence: z.array(sourceQuote).max(12).optional() });
 const outreach = z.strictObject({
@@ -124,7 +149,8 @@ const tasks = {
     ].join('\n')
   },
   conversationReply: {
-    input: conversationInput.safeExtend({ business: z.string().trim().min(1).max(64), sources: salesSources, contextMarkdown, writingStyle }),
+    input: conversationInput.safeExtend({ business: z.string().trim().min(1).max(64), sources: salesSources, contextMarkdown,
+      writingStyle, knowledge: conversationKnowledge }),
     output: citedConversation,
     defaultVoice: [
       'Черновик — обычная реплика менеджера в Telegram. Начни с сути и ответь простыми глаголами. В текущем диалоге достаточно одного–трёх коротких предложений без приветствия, заголовков, служебных формулировок и повторов уже известных условий. Сохрани обращение на «вы», если чат сам не задаёт другой тон. Не добавляй шутки, смайлики или эмоции для живости.',
@@ -140,6 +166,8 @@ const tasks = {
       'Если передан refundCalculation, сумма рассчитана по правилам в evidence и данным клиента. Назови её как расчёт по его данным, а не как подтверждённую выплату. Перенеси все его подтверждающие цитаты в evidence. Другие денежные суммы не вычисляй.',
       'Ответь на каждую часть вопроса клиента. Факты бери только из facts и sourceFacts, если оно передано. facts — найденные прямые совпадения, sourceFacts — дополнительные дословные цитаты. Для выбора программы или группы учти предыдущие требования клиента. Если данных мало, прямо скажи клиенту, какие условия пока не можешь подтвердить, и назови пробел менеджеру. Можно написать «По доступным условиям пока не могу подтвердить, покрывается ли этот случай». Формулировку «Этот случай не предусмотрен» используй только для явного исключения именно этого случая. При неполной истории не додумывай договорённости.',
       'В evidence перечисли использованные пары sourceIndex и quote дословно из facts или sourceFacts, включая цитаты для имён, времени, цены и правил. Поле text описывает смысл цитаты, его можно естественно пересказать. Заголовки документов, таблицы, служебные поля, цитаты покупателя и технический JSON в черновик не попадают.',
+      'Факты с kind=rule поясняют применение условий. Сохраняй ограничения из этих правил рядом с подтверждёнными условиями.',
+      'caseGuide относится к описанной ситуации. Для решения «Нужно уточнить» задай вопрос о недостающих обстоятельствах перед выводом о покрытии. Для решения «Разобрать отдельно» объясни каждый эпизод по подтверждённым условиям, без гарантии выплаты. Ссылайся на caseGuide при применении его решения. Остальные решения служат примерами и сами по себе не подтверждают покрытие или исключение. Отдельно ответь по каждому независимо подтверждённому эпизоду.',
       'Сохрани имена, даты, цены и все важные ограничения. В callOpening дай короткое начало звонка или оставь поле пустым, если звонок не нужен.',
       'Уважай возражения и решение клиента. При явном отказе или просьбе прекратить контакт оставь draft пустым.',
       'Ставь orderRequested=true только при явной просьбе в последней реплике покупателя оформить заказ, оплатить, повторить платёжную ссылку или проверить платёж. Вопрос о цене, расписании или условиях сам по себе даёт false. Просьба прислать описание услуги или ссылку на каталог даёт false. Если в messages нет реплики покупателя, ставь false.',
@@ -202,17 +230,112 @@ function safeSalesEvidence(sources) {
   return salesEvidence(sources).filter(({ quote, text }) => ![quote, text].some((value) => contact.test(value) || pressure.test(value)));
 }
 
+const quoteKey = ({ sourceIndex, quote }) => JSON.stringify([sourceIndex, quote]);
+const productName = (value) => (value || '').normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/gu, 'е')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const conflictField = (kind) => kind === 'duration' ? 'term' : kind;
+
+function exactKnowledgeQuote(sources, { sourceIndex, quote }) {
+  return typeof quote === 'string' && quote.length >= 5 && sources[sourceIndex]?.excerpt.includes(quote) &&
+    !contact.test(quote) && !pressure.test(quote);
+}
+
+function inIndexedProduct(knowledge, item) {
+  return !knowledge?.productId || !item.productId || item.productId === knowledge.productId;
+}
+
+function indexedFacts(sources, knowledge) {
+  return (knowledge?.facts || []).filter((fact) => inIndexedProduct(knowledge, fact) && exactKnowledgeQuote(sources, fact) &&
+    ![fact.text, fact.statement, fact.product, fact.context].some((value) => value && (contact.test(value) || pressure.test(value))));
+}
+
+function conflictsForDialogue(sources, knowledge, indexed, target) {
+  const selectedProducts = new Set(knowledge?.productId ? [...indexed, ...(knowledge.cases || [])]
+    .filter((entry) => entry.productId === knowledge.productId && entry.product).map((entry) => productName(entry.product)) : []);
+  return (knowledge?.conflicts || []).flatMap((conflict) => {
+    const product = productName(conflict.product);
+    if (selectedProducts.size ? !selectedProducts.has(product) : target.size && !factsForSalesProduct(target, [{
+      product: conflict.product, quote: conflict.product, text: conflict.product
+    }]).length) return [];
+    const alternatives = conflict.alternatives.filter((item) => exactKnowledgeQuote(sources, item));
+    return new Set(alternatives.map(({ value }) => String(value))).size > 1 ? [{ ...conflict, alternatives }] : [];
+  });
+}
+
+function conflictsWithFact(conflicts, fact) {
+  return conflicts.some((conflict) => (!fact.product || productName(fact.product) === productName(conflict.product)) &&
+    salesFactMatchesField(fact, conflictField(conflict.kind)));
+}
+
+const pipe = /(?<!\p{L})(?:труб|стояк)\p{L}*/iu;
+const burst = /(?<!\p{L})(?:прорва|разорва|лопну|разрыв|прорыв)\p{L}*/iu;
+const causeUnknown = /(?:не\s+(?:зна|ясн|понятн|установлен)\p{L}*|неизвестн\p{L}*|не\s+могу\s+сказать)/iu;
+const establishedCause = /(?:из-за|от|вследствие|причин\p{L}*\s*[—:-])\s*(?:(?:сильн|высок|стар|долг)\p{L}*\s+)?(?:износ|корроз|ржавчин|старост|мороз|давлен|удар|гидроудар)\p{L}*/iu;
+const gradualLeak = /(?<!\p{L})(?:постепенн|подтека|протека|подтек|просачива)\p{L}*/iu;
+const separateIncidents = /(?<!\p{L})(?:отдельн|потом|затем|ещ[её]\s+один|два\s+эпизода|два\s+случая)\p{L}*/iu;
+const multipleIncidents = /(?<!\p{L})(?:второ[йяея]|трети[йея]|оба\s+случая|обе\s+ситуации|(?:два|несколько)\s+(?:случа|эпизод|событи)\p{L}*)(?!\p{L})/iu;
+const flood = /(?<!\p{L})(?:залив|затопл|затопи|залил)\p{L}*/iu;
+const dripDuration = /(?<!\p{L})(?:постепенн|месяц|недел|долго|давно|износ)\p{L}*/iu;
+const caseRequiresAction = (entry) => ['разобрать отдельно', 'нужно уточнить'].includes(productName(entry?.decision));
+const isIndexedRule = (fact) => fact.indexed && fact.kind === 'rule';
+const caseOwnsField = ({ caseGuide, multipleRisks }, id, risk) =>
+  caseRequiresAction(caseGuide) && ['coverage', 'exclusions'].includes(id) && (!risk || !multipleRisks);
+
+function mixedFloodEpisodes(text) {
+  return gradualLeak.test(text) && dripDuration.test(text) && flood.test(text) && separateIncidents.test(text) &&
+    /(?<!\p{L})(?:сосед|разов|единовременн)\p{L}*/iu.test(text);
+}
+
+function applicableCase(data, dialogue, topic) {
+  if (!['warm', 'hot'].includes(dialogue.stage) || fromBuyer(dialogue)) return undefined;
+  const buyer = dialogue.buyer;
+  const mentioned = new Set(productName(buyer).split(' '));
+  return (data.knowledge?.cases || []).find((entry) => {
+    if (!inIndexedProduct(data.knowledge, entry) || !exactKnowledgeQuote(data.sources, entry)) return false;
+    const subject = entry.product && salesFactTopic(salesDialogue({ messages: [{ role: 'buyer', text: entry.product }] }));
+    if (topic && subject && topic !== subject) return false;
+    const decision = productName(entry.decision);
+    const named = mentioned.has(productName(entry.caseId));
+    if (decision === 'нужно уточнить' && pipe.test(entry.situation) && burst.test(entry.situation) && causeUnknown.test(entry.situation)) {
+      return !establishedCause.test(buyer) && (named || pipe.test(buyer) && burst.test(buyer));
+    }
+    if (decision === 'разобрать отдельно' && mixedFloodEpisodes(entry.situation)) return named || mixedFloodEpisodes(buyer);
+    return true;
+  });
+}
+
 function prepareConversation(data) {
   const dialogue = salesDialogue(data);
   const target = salesFactTarget(dialogue);
   const topic = salesFactTopic(dialogue);
-  const parsed = safeSalesEvidence(data.sources).map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
-  const all = factsForSalesTopic(topic, parsed, target);
+  const indexed = indexedFacts(data.sources, data.knowledge);
+  const byQuote = new Map();
+  for (const fact of indexed) {
+    const key = quoteKey(fact);
+    byQuote.set(key, [...(byQuote.get(key) || []), fact]);
+  }
+  const legacy = safeSalesEvidence(data.sources).filter((fact) => !byQuote.get(quoteKey(fact))?.some((entry) =>
+    (!entry.kind || !fact.kind || entry.kind === fact.kind) &&
+    (!entry.product || !fact.product || productName(entry.product) === productName(fact.product))));
+  const conflicts = conflictsForDialogue(data.sources, data.knowledge, indexed, target);
+  const parsed = [...indexed.map((fact) => ({ ...fact, indexed: true })), ...legacy]
+    .filter((fact) => !conflictsWithFact(conflicts, fact))
+    .map((fact) => ({ ...fact, sourceName: data.sources[fact.sourceIndex].name }));
+  const eligible = factsForSalesTopic(topic, parsed.filter((fact) => !isIndexedRule(fact)), target);
+  const all = [...eligible, ...parsed.filter(isIndexedRule)];
+  const multipleRisks = multipleIncidents.test(dialogue.buyer) &&
+    dialogue.fields.filter(({ id, risk }) => id === 'coverage' && risk).length > 1;
+  const matchedCase = applicableCase(data, dialogue, topic);
+  const caseGuide = multipleRisks && productName(matchedCase?.decision) === 'нужно уточнить' ? undefined : matchedCase;
+  const caseContext = { caseGuide, multipleRisks };
+  const requestedConflicts = conflicts.filter(({ kind }) => dialogue.fields.some(({ id }) => id === conflictField(kind)) ||
+    (kind === 'price' && fromBuyer(dialogue)));
   const insurance = /страхов|полис/iu.test(dialogue.buyer);
-  const facts = dialogue.stage === 'cold'
-    ? all.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
-    : selectSalesFacts(dialogue, all);
-  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target, topic };
+  const selected = dialogue.stage === 'cold'
+    ? eligible.filter(({ text, context, kind }) => kind !== 'product' && (!insurance || /страхов|полис/iu.test(text + ' ' + context))).slice(0, 4)
+    : selectSalesFacts(dialogue, eligible);
+  const facts = selected.filter((fact) => !conflictsWithFact(conflicts, fact) && !caseOwnsField(caseContext, fact.field, fact.risk));
+  return { ...dialogue, facts, all, selection: salesProductSelection(dialogue), target, topic, ...caseContext, requestedConflicts };
 }
 
 const insuranceTopicNames = {
@@ -226,7 +349,7 @@ function relevantConversationFacts(data, dialogue, calculation) {
   const required = new Set((calculation?.evidence || []).map(({ sourceIndex, quote }) => sourceIndex + ':' + quote));
   const isRefundFact = ({ sourceIndex, quote }) => required.has(sourceIndex + ':' + quote) ||
     Boolean(calculation && courseRefundTerm.test(quote));
-  const pinned = dialogue.all.filter(isRefundFact);
+  const pinned = dialogue.all.filter((fact) => isRefundFact(fact) || isIndexedRule(fact));
   const restrictProduct = dialogue.target?.size && dialogue.fields.length && !dialogue.fields.some(({ id }) => id === 'options');
   const pool = restrictProduct ? factsForSalesProduct(dialogue.target, dialogue.all) : dialogue.all;
   const candidates = [...pinned, ...pool].filter(({ sourceIndex, quote }) => {
@@ -235,12 +358,13 @@ function relevantConversationFacts(data, dialogue, calculation) {
     used.add(key);
     return true;
   });
-  const ranked = candidates.map(({ sourceIndex, quote, text, context, sourceName }) => {
+  const ranked = candidates.map((fact) => {
+    const { quote, text, context, sourceName } = fact;
     const quoteText = (quote + ' ' + text).toLocaleLowerCase('ru');
     const subject = (context + ' ' + sourceName).toLocaleLowerCase('ru');
-    const priority = Number(isRefundFact({ sourceIndex, quote }));
+    const priority = Number(isRefundFact(fact) || isIndexedRule(fact));
     const score = [...words].reduce((total, word) => total + (quoteText.includes(word) ? 3 : 0) + (subject.includes(word) ? 2 : 0), 0);
-    return { fact: { sourceIndex, quote, text, context, sourceName }, score, priority };
+    return { fact: promptFact(fact), score, priority };
   }).sort((a, b) => b.priority - a.priority || b.score - a.score);
   const facts = [];
   let room = extraFactChars;
@@ -301,6 +425,17 @@ const conditionNames = {
   coverage: 'покрытие', term: 'срок действия', exclusions: 'исключения', price: 'цену', limit: 'лимит выплаты'
 };
 const listedConditions = new Intl.ListFormat('ru', { type: 'conjunction' });
+const rubleAmount = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB',
+  minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+function conflictValues({ alternatives }) {
+  return alternatives.flatMap(({ value }) => {
+    const text = String(value).trim();
+    const rubles = /^([\d\s]+(?:[.,]\d{1,2})?)\s*(?:₽|rub|руб(?:\.|ль|ля|лей)?)$/iu.exec(text);
+    if (rubles) return [rubleAmount.format(Number(rubles[1].replace(/\s/gu, '').replace(',', '.')))];
+    return text.length <= 60 && /^\d[\d.,\s]*(?:[\p{L}$€£¥]+\.?)?$/u.test(text) ? [text] : [];
+  });
+}
 
 function fromBuyer({ stage, buyer, paymentFollowup }) {
   return stage === 'hot' && (paymentFollowup || requestedOrder.test(buyer) || asksToPay.test(buyer)) && !declinedOrder.test(buyer);
@@ -340,8 +475,37 @@ function salesStatements(facts, fields, coverageExample) {
   return answers;
 }
 
+function caseReply(caseGuide) {
+  if (!caseRequiresAction(caseGuide)) return null;
+  const ask = caseGuide.ask?.trim();
+  const safeAsk = ask && ask.length <= 280 && !contact.test(ask) && !pressure.test(ask) ? ask : '';
+  const question = safeAsk.endsWith('?') && !/^(?:попросите|спросите|уточните|проверьте)\s/iu.test(safeAsk) ? safeAsk : '';
+  const managerNote = safeAsk && !question ? sentence(safeAsk) : '';
+  if (productName(caseGuide.decision) === 'разобрать отдельно') {
+    const quote = caseGuide.quote;
+    const clauses = quote.split(/\.\s+|,\s+а\s+/u);
+    const excluded = /\s(?:исключ[её]н[аоы]?|не входит в покрытие|не покрывается)\.?$/iu;
+    const covered = /\s(?:относится к покрытию|входит в покрытие|покрывается)\.?$/iu;
+    const paired = clauses.length === 2 && clauses.some((clause) => excluded.test(clause)) &&
+      clauses.some((clause) => covered.test(clause) && !excluded.test(clause));
+    const assignment = /^Отнесите\s+[^.!?]+?\s+к\s+(?:исключени\p{L}*|покрыти\p{L}*)[^!?]*\.?$/iu.test(quote);
+    const rule = !/[!?]|гарантир|выплатим|возместим|компенсируем/iu.test(quote) && !numberedValues(quote).length
+      ? assignment ? ' ' + sentence(quote.replace(/^Отнесите\s+/iu, 'По условиям можно отнести '))
+        : paired ? ' ' + sentence(quote) : ''
+      : '';
+    return {
+      draft: 'Давайте разберём события отдельно.' + rule + ' ' + (question || 'Когда произошло каждое событие и что случилось?'),
+      recommendation: managerNote || 'Сверьте обстоятельства каждого эпизода с условиями в источнике.'
+    };
+  }
+  return {
+    draft: 'Пока не могу подтвердить условия для этой ситуации. ' + (question || 'Можете уточнить обстоятельства этого случая?'),
+    recommendation: managerNote || 'Уточните обстоятельства случая перед выводом по условиям.'
+  };
+}
+
 function preparedConversationReply(data, conversation = prepareConversation(data)) {
-  const { stage, buyer, fields, facts, coverageExample } = conversation;
+  const { stage, buyer, fields, facts, coverageExample, caseGuide, requestedConflicts } = conversation;
   const { writingStyle: profile } = data;
   const { summary } = fixtureDigest(data);
   const base = { summary: summary.slice(-350), draft: '', callOpening: '', orderRequested: false, evidence: [] };
@@ -358,9 +522,15 @@ function preparedConversationReply(data, conversation = prepareConversation(data
       callOpening: buyerGreeting(profile) + ' Звоню коротко рассказать ' + (insurance ? 'о вариантах страхования' : 'о наших услугах') + '. Удобно сейчас поговорить?',
       evidence: fact ? [{ sourceIndex: fact.sourceIndex, quote: fact.quote }] : [] };
   }
-  const orderRequested = fromBuyer(conversation);
-  const missing = fields.filter(({ id, risk, optional }) => !optional && !facts.some((fact) => fact.field === id && fact.risk === risk));
+  const orderRequested = !requestedConflicts.length && !caseRequiresAction(caseGuide) && fromBuyer(conversation);
+  const disputed = new Set(requestedConflicts.map(({ kind }) => conflictField(kind)));
+  const missing = fields.filter(({ id, risk, optional }) => !optional && !disputed.has(id) &&
+    !caseOwnsField(conversation, id, risk) && !facts.some((fact) => fact.field === id && fact.risk === risk));
   const reply = salesStatements(facts, fields, coverageExample);
+  const example = caseReply(caseGuide);
+  if (example) reply.unshift(example.draft);
+  if (disputed.size) reply.unshift('В доступных источниках сведения расходятся. Пока не могу подтвердить ' +
+    listedConditions.format([...disputed].map((id) => conditionNames[id])) + '.');
   if (orderRequested && !reply.length && !missing.length) reply.push('Хорошо, подготовлю ссылку.');
   let recommendation;
   if (missing.length) {
@@ -370,15 +540,16 @@ function preparedConversationReply(data, conversation = prepareConversation(data
     const uncertainty = (reply.length ? 'Пока' : 'К сожалению, пока') + ' не могу подтвердить ' +
       listedConditions.format(conditions) + ' по доступным условиям.';
     reply.push(uncertainty.length > 200 ? 'По этим условиям пока не могу дать точный ответ.' : uncertainty);
-  } else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
+  } else if (disputed.size) recommendation = '';
+  else if (example) recommendation = example.recommendation;
+  else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
   else if (facts.length) {
     const source = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
     const choice = fields.some(({ id }) => id === 'options') && facts.filter(({ field }) => field === 'options').length > 1;
     const quote = fields.some(({ id }) => id === 'price');
     recommendation = source + (choice ? ' Уточните, какой вариант подходит.'
       : quote ? ' Если цена подходит клиенту, предложите оформить заказ.' : '');
-  }
-  else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
+  } else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
     recommendation = 'Уточните бюджет клиента.';
     reply.push(buyerAddress(profile, 'На какую сумму вы рассчитываете?', 'На какую сумму ты рассчитываешь?', 'На какую сумму ориентироваться?'));
   } else {
@@ -388,14 +559,25 @@ function preparedConversationReply(data, conversation = prepareConversation(data
       : 'Уточните, что сейчас важно клиенту.';
     if (question) reply.push('К сожалению, по доступным условиям пока не могу дать точный ответ.');
   }
+  if (disputed.size) {
+    const notes = requestedConflicts.flatMap((conflict) => {
+      const values = conflictValues(conflict);
+      if (values.length < 2) return [];
+      const label = { price: 'По цене', limit: 'По лимиту выплаты', duration: 'По сроку действия' }[conflict.kind];
+      return [(requestedConflicts.length === 1 ? 'В источниках указаны ' : label + ' указаны ') + listedConditions.format(values) + '.'];
+    });
+    const verify = 'Сверьте ' + listedConditions.format([...disputed].map((id) => conditionNames[id])) + ' в источниках.';
+    recommendation = [verify, ...notes, recommendation].filter(Boolean).join(' ').slice(0, 420);
+  }
   const draft = profile?.format === 'bullets' && reply.length > 1 ? reply.map((part) => '• ' + part).join('\n') : draftParagraphs(reply, profile);
   const call = facts.length ? buyerAddress(profile, 'Вы спрашивали об условиях.', 'Мы обсуждали условия.', 'Звоню по поводу условий.')
     + ' Удобно сейчас коротко их обсудить?'
     : orderRequested ? buyerAddress(profile, 'Вы уточняли оформление.', 'Мы обсуждали оформление.', 'Звоню по поводу оформления.')
       + ' Удобно сейчас сверить детали?' : '';
+  const references = [...facts, ...(example ? [caseGuide] : []), ...requestedConflicts.flatMap(({ alternatives }) => alternatives)];
   return { ...base, draft: draft.length > 600 ? reply.join(' ').slice(0, 600) : draft, orderRequested, recommendation,
     callOpening: call ? buyerGreeting(profile) + ' ' + call : '',
-    evidence: [...new Map(facts.map(({ sourceIndex, quote }) => [sourceIndex + ':' + quote, { sourceIndex, quote }])).values()] };
+    evidence: [...new Map(references.map(({ sourceIndex, quote }) => [quoteKey({ sourceIndex, quote }), { sourceIndex, quote }])).values()] };
 }
 
 function conversationFallback(data, dialogue, calculation, modelUnavailable = false) {
@@ -414,30 +596,57 @@ function conversationFallback(data, dialogue, calculation, modelUnavailable = fa
     evidence: term ? [...evidence, { sourceIndex: term.sourceIndex, quote: term.quote }] : evidence };
 }
 
-export function conversationEvidence(sources, evidence) {
-  const allowed = new Set(safeSalesEvidence(sources).map(({ sourceIndex, quote }) => sourceIndex + ':' + quote));
+function knowledgeReferences(sources, knowledge) {
+  return [...indexedFacts(sources, knowledge), ...(knowledge?.cases || []).filter((entry) => inIndexedProduct(knowledge, entry)),
+    ...(knowledge?.conflicts || []).flatMap(({ alternatives }) => alternatives)]
+    .filter((entry) => exactKnowledgeQuote(sources, entry));
+}
+
+export function conversationEvidence(sources, evidence, knowledge) {
+  const allowed = new Map(safeSalesEvidence(sources).map((fact) => [quoteKey(fact), undefined]));
+  for (const reference of knowledgeReferences(sources, knowledge)) {
+    const key = quoteKey(reference);
+    const known = allowed.get(key);
+    if (known === undefined) allowed.set(key, reference.locator);
+    else if (known && reference.locator && JSON.stringify(Object.entries(known).sort()) !==
+        JSON.stringify(Object.entries(reference.locator).sort())) allowed.set(key, null);
+  }
   const found = new Set();
-  return (evidence || []).flatMap(({ sourceIndex, quote }) => {
+  return (evidence || []).flatMap((proof) => {
+    const { sourceIndex, quote } = proof;
     const source = sources[sourceIndex];
-    const key = sourceIndex + ':' + quote;
+    const key = quoteKey(proof);
     if (!source?.excerpt.includes(quote) || !allowed.has(key) || found.has(key)) return [];
     found.add(key);
-    return [{ source: source.name, quote }];
+    const locator = allowed.get(key);
+    return [{ source: source.name, quote, ...(locator && { locator }) }];
   });
 }
 
-export function conversationChecks(sources, input, verifiedEvidence = []) {
-  const dialogue = prepareConversation({ ...input, sources });
-  const { fields, facts, buyer, stage } = dialogue;
+export function conversationChecks(sources, input, verifiedEvidence = [], knowledge = input.knowledge) {
+  const dialogue = prepareConversation({ ...input, sources, knowledge });
+  const { fields, facts, buyer, stage, caseGuide, requestedConflicts } = dialogue;
   if (!['warm', 'hot'].includes(stage)) return [];
 
-  const confirmed = (label, fact) => ({ label, status: 'confirmed', source: sources[fact.sourceIndex].name, quote: fact.quote });
+  const confirmed = (label, fact) => ({ label, status: 'confirmed', source: sources[fact.sourceIndex].name, quote: fact.quote,
+    ...(fact.locator && { locator: fact.locator }) });
+  const issueChecks = requestedConflicts.map(({ kind }) => ({ label: ({ price: 'Цена', limit: 'Лимит выплаты', duration: 'Срок действия' })[kind] +
+    ' · сведения расходятся', status: 'missing' }));
+  if (caseRequiresAction(caseGuide)) {
+    const separate = productName(caseGuide.decision) === 'разобрать отдельно';
+    issueChecks.push(confirmed(separate ? 'Отдельный разбор эпизодов' : 'Как уточнить обстоятельства', caseGuide));
+    if (!separate) issueChecks.push({ label: 'Обстоятельства случая требуют уточнения', status: 'missing' });
+  }
   if (!fields.length) {
-    if (verifiedEvidence.length) return verifiedEvidence.map(({ source, quote }) => ({ label: 'Ответ по базе', status: 'confirmed', source, quote }));
+    if (issueChecks.length) return [...issueChecks, ...facts.map((fact) => confirmed('Ответ по базе', fact))];
+    if (verifiedEvidence.length) return verifiedEvidence.map(({ source, quote, locator }) =>
+      ({ label: 'Ответ по базе', status: 'confirmed', source, quote, ...(locator && { locator }) }));
     if (facts.length) return facts.map((fact) => confirmed('Ответ по базе', fact));
     return asksQuestion.test(buyer) && !fromBuyer(dialogue) ? [{ label: 'Ответ на вопрос', status: 'missing' }] : [];
   }
-  return fields.flatMap(({ id, label, risk, optional }) => {
+  return [...issueChecks, ...fields.flatMap(({ id, label, risk, optional }) => {
+    if (requestedConflicts.some(({ kind }) => conflictField(kind) === id) ||
+        caseOwnsField(dialogue, id, risk)) return [];
     if (id === 'term' && /возврат|верн[её]тся|верну[тли]/iu.test(buyer)) {
       const refundTerm = verifiedEvidence.find(({ quote }) => courseRefundTerm.test(quote));
       if (refundTerm) return [{ label, status: 'confirmed', ...refundTerm }];
@@ -448,7 +657,7 @@ export function conversationChecks(sources, input, verifiedEvidence = []) {
       if (fact.excluded) return confirmed(risk ? 'Исключение · ' + risk : 'Исключение', fact);
       return confirmed(id === 'options' && fact.product ? fact.product : label, fact);
     });
-  });
+  })];
 }
 
 function fixtureOutreach({ business, sources, writingStyle: profile }) {
@@ -512,6 +721,22 @@ export async function extractDocumentText({ format, data }) {
   }
 }
 
+function promptFact({ sourceIndex, quote, text, context, field, kind, product, risk, excluded, normalizedAmount }) {
+  return { sourceIndex, quote, text, context, field, kind, product, risk, excluded, normalizedAmount };
+}
+
+function followsCase(draft, callOpening, caseGuide) {
+  if (!caseRequiresAction(caseGuide)) return true;
+  const text = draft + ' ' + callOpening;
+  const promise = /(?<!\p{L})(?:гарантиру\p{L}*|выплатим|возместим|компенсируем|(?:этот|ваш)\s+случай\s+страховой)(?!\p{L})/iu;
+  if (promise.test(text) || draft.split('?').length !== 2) return false;
+  if (productName(caseGuide.decision) === 'разобрать отдельно') {
+    return separateIncidents.test(draft) && (!/исключ/iu.test(caseGuide.quote) || /исключ|не\s+покрыва/iu.test(draft)) &&
+      (!/покрыт/iu.test(caseGuide.quote) || /покрыт|покрыва/iu.test(draft));
+  }
+  return !/покрыва\p{L}*|в\s+покрытии|возмеща\p{L}*|выплат\p{L}*/iu.test(text);
+}
+
 export async function assistantTask(settings, name, input) {
   const task = Object.hasOwn(tasks, name) && tasks[name];
   const parsed = task && task.input.safeParse(input);
@@ -519,9 +744,10 @@ export async function assistantTask(settings, name, input) {
   const data = parsed.data;
   const conversationReply = name === 'conversationReply';
   const dialogue = conversationReply ? prepareConversation(data) : null;
-  const modelContext = conversationReply && settings.provider === 'codex' && !!data.contextMarkdown;
+  const modelContext = conversationReply && settings.provider === 'codex' && !!(data.contextMarkdown || data.knowledge);
   if (dialogue && (fromBuyer(dialogue) || ['closed', 'waiting'].includes(dialogue.stage) ||
-      (!modelContext && (dialogue.fields.length || (dialogue.stage !== 'cold' && !dialogue.facts.length))))) {
+      dialogue.requestedConflicts.length ||
+      (!modelContext && (caseRequiresAction(dialogue.caseGuide) || dialogue.fields.length || (dialogue.stage !== 'cold' && !dialogue.facts.length))))) {
     return preparedConversationReply(data, dialogue);
   }
   if (name === 'history' && salesDialogue(data).stage === 'closed') return stopped;
@@ -540,6 +766,7 @@ export async function assistantTask(settings, name, input) {
     ? factsForSalesProduct(dialogue.selection.target, dialogue.all) : dialogue?.all;
   const refundCalculation = modelContext ? courseRefundCalculation(dialogue.buyer, [...dialogue.facts, ...refundPool]) : undefined;
   const sourceFacts = modelContext ? relevantConversationFacts(data, dialogue, refundCalculation) : [];
+  const caseGuide = dialogue?.caseGuide;
   let result;
   try {
     if (settings.codexUrl) {
@@ -548,10 +775,12 @@ export async function assistantTask(settings, name, input) {
       const text = data.type === 'document' ? await extractDocumentText(data) : data.text;
       if (data.type === 'document' && !text) return skipped;
       const payload = conversationReply ? { business: data.business, messages: data.messages, summaries: data.summaries,
-        complete: data.complete, stage: dialogue.stage, fields: dialogue.fields, facts: dialogue.facts,
+        complete: data.complete, stage: dialogue.stage, fields: dialogue.fields, facts: dialogue.facts.map(promptFact),
         selectedProduct: dialogue.selection?.text, activeInsuranceTopic: insuranceTopicNames[dialogue.topic],
         coverageExample: dialogue.coverageExample, contextMarkdown: data.contextMarkdown,
-        ...(modelContext && { sourceFacts }), ...(refundCalculation && { refundCalculation }) }
+        ...(modelContext && { sourceFacts: sourceFacts.map(promptFact) }), ...(refundCalculation && { refundCalculation }),
+        ...(caseGuide && { caseGuide: { sourceIndex: caseGuide.sourceIndex, quote: caseGuide.quote,
+          situation: withoutContactDetails(caseGuide.situation), decision: caseGuide.decision, ask: withoutContactDetails(caseGuide.ask || '') } }) }
         : name === 'attachment' ? { text: text || '', frames: data.images?.length || 0 } : data;
       const instructions = [task.instructions, salesTasks.has(name) && marketingSales,
         conversationReply && salesStyle[dialogue.stage],
@@ -581,10 +810,13 @@ export async function assistantTask(settings, name, input) {
   }
   if (conversationReply) {
     const { summary, recommendation, draft, orderRequested, evidence = [], callOpening = '' } = verified.data;
-    const candidates = [...dialogue.facts, ...sourceFacts];
+    const candidates = [...dialogue.facts, ...sourceFacts, ...(caseGuide ? [caseGuide] : [])];
     const supported = evidence.filter(({ sourceIndex, quote }) =>
       candidates.some((fact) => fact.sourceIndex === sourceIndex && fact.quote === quote));
-    const incomplete = dialogue.fields.filter(({ risk }) => risk).some(({ id, risk }) => !dialogue.facts.some((fact) =>
+    const caseCited = caseGuide && supported.some((item) => quoteKey(item) === quoteKey(caseGuide));
+    const caseActionCited = caseCited && caseRequiresAction(caseGuide);
+    const factualSupport = supported.some((item) => !caseGuide || quoteKey(item) !== quoteKey(caseGuide));
+    const incomplete = dialogue.fields.filter(({ id, risk }) => risk && !(caseActionCited && caseOwnsField(dialogue, id, risk))).some(({ id, risk }) => !dialogue.facts.some((fact) =>
       fact.field === id && fact.risk === risk && supported.some(({ sourceIndex, quote }) =>
         fact.sourceIndex === sourceIndex && fact.quote === quote)));
     const numbers = citedNumbers(supported, dialogue.all);
@@ -599,17 +831,19 @@ export async function assistantTask(settings, name, input) {
     const rawSource = /(?:```|(?:^|\n)\s*\|\s*|"(?:реплика|ответ|вопрос)"\s*:|^\s*[a-z][\w-]*,[^,]+,[^,]+,)/iu;
     const factualClaim = /(?:стоит(?:\s|$)|действует\s+(?:до|\d)|покрывает\s|включает\s|гарантируем\s|\d+\s*(?:₽|руб))/iu;
     const denial = /(?<!\p{L})не\s+(?:покрыва\p{L}+|возмеща\p{L}+|предусмотрен\p{L}*|входит в покрытие|является страховым случаем)(?!\p{L})/iu;
-    const citedExclusion = dialogue.all.some(({ kind, sourceIndex, quote }) =>
+    const separateCase = caseCited && productName(caseGuide.decision) === 'разобрать отдельно';
+    const citedExclusion = separateCase || dialogue.all.some(({ kind, sourceIndex, quote }) =>
       (kind === 'exclusions' || denial.test(quote)) && supported.some((item) => item.sourceIndex === sourceIndex && item.quote === quote));
-    const missingCoverage = dialogue.fields.some(({ id, risk }) => id === 'coverage' &&
+    const missingCoverage = !separateCase && dialogue.fields.some(({ id, risk }) => id === 'coverage' &&
       !dialogue.facts.some((fact) => fact.field === id && fact.risk === risk));
     const unsafe = [draft, callOpening].some((text) => contact.test(text) || pressure.test(text) || rawSource.test(text) ||
-      numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !supported.length) ||
+      numberedValues(text).some((number) => !numbers.has(number)) || (factualClaim.test(text) && !factualSupport && !separateCase) ||
       (denial.test(text) && (!citedExclusion || missingCoverage)) || mentionsUnsupportedInsuranceTopic(text, dialogue.topic, citedText) ||
       (text.match(names) || []).some((name) => !citedText.includes(name.toLowerCase())));
     const needsEvidence = dialogue.facts.length || (modelContext && dialogue.stage === 'warm' && asksQuestion.test(dialogue.buyer));
     const incompleteRefund = refundCalculation && (!verifiedRefund || !numberedValues(draft).includes(String(refundCalculation.refundRubles)));
-    if (unsafe || incomplete || incompleteRefund || supported.length !== evidence.length || (needsEvidence && !supported.length) || !draft.trim()) {
+    if (unsafe || incomplete || incompleteRefund || (caseRequiresAction(caseGuide) && (!caseCited || !followsCase(draft, callOpening, caseGuide))) ||
+        supported.length !== evidence.length || (needsEvidence && !supported.length) || !draft.trim()) {
       return conversationFallback(data, dialogue, refundCalculation);
     }
     return {

@@ -171,7 +171,53 @@ test('Markdown budget preserves a section for every active source and signals cl
   assert(context.markdown.length <= knowledgeContextLimit);
   assert.equal(context.sourceCount, 100);
   assert.equal(context.truncated, true);
-  for (let index = 0; index < sources.length; index++) assert(context.markdown.includes('Данные документа ' + index + '\n'));
+  for (let index = 0; index < sources.length; index++) assert(context.markdown.includes('## Файл ' + index + '.txt\n'));
+});
+
+test('knowledge map connects versions and product aliases without copying tables or examples', () => {
+  const sources = [
+    { id: 'product-v2', sourceId: 'product', name: 'Тарифы.csv', updated: 1,
+      excerpt: 'tariff_id,Тариф,Цена\nsport,Спортивный полис,7999 ₽' },
+    { id: 'coverage-v1', sourceId: 'coverage', name: 'Условия.md', updated: 2,
+      excerpt: '## Правила отмены\n\nЕсли клиент отменяет договор, уточните дату.\n\n## Список клиентов\n\nИван Тестов, архив заявки 110' },
+    { id: 'cases-v1', sourceId: 'cases', name: 'Ситуации.csv', updated: 3,
+      excerpt: 'case_id,tariff_id,ситуация\nA08,sport,Секретное описание происшествия' }
+  ];
+  const index = [
+    { facts: [{ productId: 'sport', product: 'Спортивный полис', kind: 'price', quote: '7999 ₽',
+      locator: { recordId: 'sport', row: 2, column: 'Цена' } }],
+    aliases: [{ productId: 'sport', alias: 'полис для спортсменов' }] },
+    null,
+    { cases: [{ caseId: 'A08', productId: 'sport', situation: 'Секретное описание происшествия',
+      decision: 'Секретное решение по заявке', locator: { row: 2, recordId: 'A08' } }] }
+  ];
+  const { markdown } = buildKnowledgeContext(sources, index);
+  assert.match(markdown, /## Продукты и источники[\s\S]*«Спортивный полис» \(ID sport\)/u);
+  assert.match(markdown, /полис для спортсменов[\s\S]*цена — «Тарифы\.csv», запись sport/u);
+  assert.match(markdown, /в колонке tariff_id/u);
+  assert.match(markdown, /## Тарифы\.csv · таблица[\s\S]*Версия product-v2/u);
+  assert.match(markdown, /### Правила отмены[\s\S]*уточните дату\./u);
+  assert.match(markdown, /В файле 1 ситуация\. Коды A08\./u);
+  assert.doesNotMatch(markdown, /7999|Секретное|Иван Тестов|архив заявки/u);
+  assert(markdown.length <= 2_450);
+  assert(Buffer.byteLength(markdown) <= 4_900);
+});
+
+test('large catalogs describe the search key instead of listing a distracting prefix of products', () => {
+  const sources = [
+    { id: 'bulk-v1', name: 'Каталог.csv', updated: 1, excerpt: 'tariff_id,Тариф,Цена' },
+    { id: 'few-v1', name: 'Спорт.csv', updated: 2, excerpt: 'tariff_id,Тариф,В покрытии' }
+  ];
+  const facts = Array.from({ length: 251 }, (_, index) => ({
+    productId: 'northern-plus-' + index, product: 'Полис Север Плюс ' + index,
+    kind: 'price', quote: '1900 ₽', locator: { row: index + 2 }
+  }));
+  const { markdown } = buildKnowledgeContext(sources, [{ facts }, {
+    facts: [{ productId: 'sport', product: 'Спортивный полис', kind: 'coverage', quote: 'Травмы на тренировках' }]
+  }]);
+  assert.match(markdown, /Каталог\.csv.+В индексе 251 позиция.+Поиск по колонке tariff_id/u);
+  assert.match(markdown, /«Спортивный полис» \(ID sport\)\. покрытие — «Спорт\.csv»/u);
+  assert.doesNotMatch(markdown, /Север Плюс|1900 ₽|Травмы на тренировках/u);
 });
 
 test('school inquiries stay grounded when the hosted Codex bridge rejects the request', async () => {

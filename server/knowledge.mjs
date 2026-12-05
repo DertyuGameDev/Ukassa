@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { digest } from './config.mjs';
-import { archiveKnowledgeParts, focusTableSource, knowledgeSourceKind, salesEvidence } from './sales-evidence.mjs';
+import { archiveKnowledgeParts, focusTableSource, indexKnowledgeSource, knowledgeSourceKind, salesEvidence } from './sales-evidence.mjs';
 import { factsForSalesProduct, factsForSalesTopic, salesDialogue, salesFactTopic } from './sales-dialogue.mjs';
 import { AppError } from './errors.mjs';
 import { worksheetCheckPrefix, worksheetTitlePrefix, xlsxDocumentSource } from './xlsx-source.mjs';
@@ -12,6 +12,7 @@ import { decodeText, documentByteLimit, documentKind, packagedDocumentKind, port
 import { sqlDocumentSource } from './document-sql.mjs';
 import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix } from './document-tables.mjs';
 import { buildKnowledgeContext, formatKnowledgeText, knowledgeRevision } from './knowledge-context.mjs';
+import { selectKnowledge } from './knowledge-selection.mjs';
 import { zipFiles, zipUploadLimit } from './document-package.mjs';
 import { writingStyleMessageLimit, writingStyleProfile, writingStyleStatistics } from './writing-style.mjs';
 
@@ -33,6 +34,8 @@ const emptyIndex = { text: '', truncated: false };
 const zipName = /\.zip$/iu;
 const tablePrefixes = [worksheetTitlePrefix, worksheetCheckPrefix, sqlTablePrefix, sqliteTablePrefix];
 const contextCacheLimit = 32;
+const sourceIndexCacheLimit = 192;
+const sourceIndexes = new Map();
 const modelSourceLimit = 6_000;
 const styleInputChars = 60_000;
 const styleModelChars = 24_000;
@@ -206,6 +209,16 @@ function conflictingChunk() {
   return new AppError(409, 'file_offset', 'Начните загрузку файла заново.');
 }
 
+function versionIndex(settings, org, source) {
+  const key = JSON.stringify([settings.mode, settings.publicOrigin, org.id, org.storeRef, source.sourceId, source.id, source.updated]);
+  const cached = sourceIndexes.get(key);
+  const index = cached || indexKnowledgeSource(source);
+  if (cached) sourceIndexes.delete(key);
+  sourceIndexes.set(key, index);
+  if (sourceIndexes.size > sourceIndexCacheLimit) sourceIndexes.delete(sourceIndexes.keys().next().value);
+  return index;
+}
+
 export class Knowledge {
   constructor(store, settings, { contexts = new Map(), indexAttempt, styleAttempt } = {}) {
     this.store = store;
@@ -273,7 +286,12 @@ export class Knowledge {
     };
   }
 
-  context(org, status = this.status(org)) {
+  activeIndex(org) {
+    const sources = this.store.all('SELECT s.id AS sourceId, f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef);
+    return { sources, indexes: sources.map((source) => versionIndex(this.settings, org, source)) };
+  }
+
+  context(org, status = this.status(org), active) {
     if (!status.sourceNames.length) return null;
     const key = (revision) => JSON.stringify([this.settings.mode, this.settings.publicOrigin, org.id, org.storeRef, revision]);
     const currentKey = key(status.revision);
@@ -283,7 +301,8 @@ export class Knowledge {
       this.contexts.set(currentKey, cached);
       return cached;
     }
-    const built = buildKnowledgeContext(this.store.all('SELECT f.id, f.updated, f.name, f.excerpt, f.truncated ' + usableSources, org.storeRef));
+    const { sources, indexes } = active || this.activeIndex(org);
+    const built = buildKnowledgeContext(sources, indexes);
     if (!built) return null;
     built.revision = versionWithWritingStyle(built.revision, this.current(org)?.writing_style_version);
     this.contexts.set(key(built.revision), Object.freeze(built));
@@ -651,6 +670,14 @@ export class Knowledge {
 
   modelSources(org, question = '', forSales = false, context = '', productTerms = [], dialogue) {
     return this.sources(org, question, forSales, context, productTerms, { focused: true, requestDialogue: dialogue });
+  }
+
+  conversationMaterial(org, status, { dialogue, question, previousContext, target, fast }) {
+    if (!status.sourceNames.length) return { sources: [] };
+    const active = this.activeIndex(org);
+    const selected = selectKnowledge(active.sources, active.indexes, dialogue, question, previousContext, target);
+    const sources = selected?.sources || this.modelSources(org, question, true, previousContext, [...target], dialogue);
+    return { sources, knowledge: selected?.knowledge, contextMarkdown: fast ? undefined : this.context(org, status, active)?.markdown };
   }
 
   sources(org, question = '', forSales = false, context = '', productTerms = [], { focused = false, requestDialogue } = {}) {

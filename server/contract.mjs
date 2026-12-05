@@ -34,7 +34,8 @@ export const routes = {
   '/api/attachment': z.strictObject({ ...context, attachment: attachmentInput, knowledgeRequired: z.boolean().optional() }),
   '/api/recommendations': z.strictObject({ ...context, messages: historyInput }),
   '/api/conversation': conversationInput.safeExtend({
-    ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional(), latency: fastLatency
+    ...context, phase: z.enum(['digest', 'reply']), includeEvidence: z.boolean().optional(),
+    includeLocators: z.boolean().optional(), latency: fastLatency
   }),
   '/api/telegram/history': z.strictObject({ ...context, ...telegramHistoryFields }),
   '/api/outreach': z.strictObject({ ...context, includeEvidence: z.boolean().optional(), latency: fastLatency }),
@@ -186,8 +187,11 @@ export function openApiDocument(origin) {
         Recommendation: object({ summary: string, recommendation: string, draft: string }),
         Conversation: { oneOf: [object({ summary: { ...string, minLength: 1, maxLength: 1000 } }),
           object({ summary: string, recommendation: string, draft: string, orderRequested: bool },
-            { callOpening: string, correctedText: string, evidence: array(object({ source: string, quote: string })),
-              checks: array(object({ label: string, status: choices('confirmed', 'missing') }, { source: string, quote: string })) })] },
+            { callOpening: string, correctedText: string, evidence: array(object({ source: string, quote: string }, { locator: reference('FactLocator') })),
+              checks: array(object({ label: string, status: choices('confirmed', 'missing') }, { source: string, quote: string,
+                locator: reference('FactLocator') })) })] },
+        FactLocator: object({}, { sourceId: id, versionId: id, section: string, table: string, sheet: string,
+          row: integer, column: string, recordId: string, member: string }),
         TelegramHistory: z.toJSONSchema(telegramHistoryResult, { target: 'draft-2020-12' }),
         Outreach: object({ draft: string, callOpening: string, sources: { ...array(string), maxItems: 3 } },
           { evidence: array(object({ source: string, quote: string })) }),

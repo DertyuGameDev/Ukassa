@@ -395,6 +395,10 @@ function supportsField(id, text) {
   return false;
 }
 
+export function salesFactMatchesField(fact, field) {
+  return fact.kind === (field === 'term' ? 'duration' : field) || supportsField(field, fact.text);
+}
+
 function common(first, second) {
   return [...first].filter((word) => second.has(word)).length;
 }
@@ -506,7 +510,8 @@ function ranked(dialogue, id, candidates, risk) {
     if (productsSeen.size > 1) return [];
   }
   return valid.filter(({ categoryMatch, excluded }) => (!hasInclusion || !excluded) &&
-    (topic || target.size || focus.size || categoryMatch)).sort((a, b) => b.score - a.score);
+    (topic || target.size || focus.size || categoryMatch)).sort((a, b) =>
+    Number(!!b.candidate.indexed) - Number(!!a.candidate.indexed) || b.score - a.score);
 }
 
 function optionFacts(dialogue, candidates) {

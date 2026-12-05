@@ -457,21 +457,23 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const batch = { messages, summaries, complete };
       const dialogue = isDigest ? undefined : salesDialogue(batch);
       const target = dialogue && salesFactTarget(dialogue);
-      const sources = requireReadableSources(isDigest ? knowledge.sources(org) :
-        knowledge.modelSources(org, question, true, previousContext, target ? [...target] : [], dialogue));
-      const contextMarkdown = isDigest || fast ? undefined : knowledge.context(org, knowledgeStatus)?.markdown;
+      const material = isDigest ? { sources: knowledge.sources(org) } : knowledge.conversationMaterial(org, knowledgeStatus,
+        { dialogue, question, previousContext, target: target || new Set(), fast });
+      const sources = requireReadableSources(material.sources);
       const writingStyle = isDigest ? undefined : knowledge.writingStyle(org) || undefined;
       const result = isDigest ? await assistantTask(fast ? fastReplyModel : settings.model, 'conversationDigest', batch)
         : await salesReply((model) => assistantTask(model, 'conversationReply', {
-          ...batch, business: org.name, sources, contextMarkdown, writingStyle
+          ...batch, business: org.name, ...material, writingStyle
         }), fast);
       await checkKnowledgeRevision(org, knowledgeStatus.revision, 'База обновилась. Повторите разбор переписки.', !isDigest);
       if (isDigest) return json(res, result);
       const { evidence, callOpening, ...reply } = result;
       if (!input.includeEvidence) return json(res, reply);
-      const verifiedEvidence = conversationEvidence(sources, evidence);
+      const verifiedEvidence = conversationEvidence(sources, evidence, material.knowledge);
+      const checks = conversationChecks(sources, batch, verifiedEvidence, material.knowledge);
       const correctedText = currentBuyer >= 0 && question !== messages[currentBuyer].text ? question : undefined;
-      return json(res, { ...reply, callOpening, correctedText, evidence: verifiedEvidence, checks: conversationChecks(sources, batch, verifiedEvidence) });
+      const visibleLocations = (records) => input.includeLocators ? records : records.map(({ locator, ...record }) => record);
+      return json(res, { ...reply, callOpening, correctedText, evidence: visibleLocations(verifiedEvidence), checks: visibleLocations(checks) });
     }
     if (path === '/api/outreach') {
       limit('outreach:' + actor.id, 12);

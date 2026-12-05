@@ -86,7 +86,7 @@ test('a late staff offer does not override the buyer choice in a long conversati
     competingSources.push(sourceIndex);
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
       summary: 'Покупатель спрашивает о длительности.', recommendation: 'Ответьте на вопрос.',
-      draft: pottery, callOpening: '', orderRequested: false, evidence: [{ sourceIndex, quote: pottery }]
+      draft: pottery, callOpening: '', orderRequested: false, evidence: [{ sourceIndex: Math.max(sourceIndex, 0), quote: pottery }]
     }));
   });
   let app;
@@ -146,7 +146,7 @@ test('a late staff offer does not override the buyer choice in a long conversati
       }
     }
     assert.equal(competingSources.length, 3);
-    assert(competingSources.every((index) => index >= 0));
+    assert(competingSources.every((index) => index === -1));
 
     for (const history of [
       [offer, followup],

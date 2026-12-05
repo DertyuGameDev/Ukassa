@@ -77,14 +77,26 @@ export interface ConversationInput extends ChatContext {
 
 export interface ConversationDigest { summary: string }
 
+export interface FactLocator {
+  sourceId?: string;
+  versionId?: string;
+  section?: string;
+  table?: string;
+  sheet?: string;
+  row?: number;
+  column?: string;
+  recordId?: string;
+  member?: string;
+}
+
 export interface ConversationReply extends ConversationDigest {
   recommendation: string;
   draft: string;
   orderRequested: boolean;
   correctedText?: string;
   callOpening?: string;
-  evidence?: { source: string; quote: string }[];
-  checks?: { label: string; status: 'confirmed' | 'missing'; source?: string; quote?: string }[];
+  evidence?: { source: string; quote: string; locator?: FactLocator }[];
+  checks?: { label: string; status: 'confirmed' | 'missing'; source?: string; quote?: string; locator?: FactLocator }[];
 }
 
 export interface KnowledgeInput { org: string }
@@ -290,7 +302,8 @@ export class OtmetkaClient {
   session(options?: RequestOptions): Promise<Session>;
   context(payload: ContextInput, options?: RequestOptions): Promise<Context>;
   conversation(payload: ConversationInput & { phase: 'digest' }, options?: RequestOptions): Promise<ConversationDigest>;
-  conversation(payload: ConversationInput & { phase: 'reply'; includeEvidence?: boolean }, options?: RequestOptions): Promise<ConversationReply>;
+  conversation(payload: ConversationInput & { phase: 'reply'; includeEvidence?: boolean; includeLocators?: boolean },
+    options?: RequestOptions): Promise<ConversationReply>;
   createWritingStyle(payload: WritingStyleInput, options?: RequestOptions): Promise<{ writingStyle: WritingStyleProfile }>;
   rewriteInStyle(payload: StyleRewriteInput, options?: RequestOptions): Promise<{ text: string }>;
   knowledge(payload: KnowledgeInput, options?: RequestOptions): Promise<Knowledge>;
