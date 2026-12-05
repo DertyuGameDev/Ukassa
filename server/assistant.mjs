@@ -145,12 +145,25 @@ function fixtureDigest({ messages, summaries }) {
   return { summary: withoutContactDetails([...summaries, ...fresh].join('\n').slice(-1000)) || 'Доступная часть переписки.' };
 }
 
+const fixtureGenericTerms = new Set([
+  'здравствуйте', 'добрый', 'спасибо', 'пожалуйста', 'скажите', 'подскажите', 'расскажите',
+  'можно', 'можете', 'хочу', 'интересно', 'вопрос', 'покупатель', 'менеджер', 'переписка',
+  'сколько', 'какой', 'какая', 'какие', 'какова', 'когда', 'будет', 'время',
+  'длится', 'длительность', 'продолжительность', 'минут', 'минуты', 'минуту', 'секунд', 'часов',
+  'стоимость', 'стоит', 'цена', 'вводное', 'пробное', 'занятие', 'урок', 'курс',
+  'тариф', 'условия', 'формат', 'расписание'
+].map((word) => word.slice(0, 6)));
+
 function fixtureFact(sources, question, summary) {
   const terms = (text) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) || []).map((word) => word.slice(0, 6)));
   const recent = [...terms(question)];
   const earlier = [...terms(summary)].filter((word) => !recent.includes(word));
+  const recentTopic = recent.filter((word) => !fixtureGenericTerms.has(word));
+  const topic = recentTopic.length ? recentTopic : earlier.filter((word) => !fixtureGenericTerms.has(word));
   let best;
   for (const [sourceIndex, { name, excerpt }] of sources.entries()) {
+    const sourceWords = terms(name + ' ' + excerpt);
+    if (topic.length && !topic.some((word) => sourceWords.has(word))) continue;
     for (const sentence of excerpt.split(/[\r\n]+|(?<=[.!?])\s+/u)) {
       const text = withoutContactDetails(sentence);
       if (text.length < 6 || text.length > 260 || text.includes('?') || pressure.test(text)) continue;

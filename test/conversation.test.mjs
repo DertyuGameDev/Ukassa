@@ -78,7 +78,34 @@ test('conversation digest and reply require authorization and a readable active 
     assert.equal(purchase.status, 200);
     assert.equal(purchase.data.orderRequested, true);
 
+    const unrelatedId = randomUUID();
+    const unrelatedFact = 'Вводное занятие по керамике длится 60 минут.';
+    const unrelatedBytes = Buffer.from(unrelatedFact);
+    await knowledge.upload(shop, { id: unrelatedId, name: 'Керамика.txt', mime: 'text/plain',
+      size: unrelatedBytes.length, offset: 0, data: unrelatedBytes.toString('base64') });
     knowledge.manage(shop, { sourceId: id, action: 'disable' });
+
+    const unrelatedReply = await conversation('reply', {
+      history: [{ role: 'buyer', text: 'Сколько минут длится вводное занятие по акварели?' }], includeEvidence: true
+    });
+    assert.equal(unrelatedReply.status, 200);
+    assert.deepEqual(unrelatedReply.data.evidence, []);
+    assert.doesNotMatch(unrelatedReply.data.draft, /керамике|60 минут/u);
+
+    const unrelatedFollowup = await conversation('reply', {
+      history: messages.slice(1), summaries: [digestResponse.data.summary], includeEvidence: true
+    });
+    assert.equal(unrelatedFollowup.status, 200);
+    assert.deepEqual(unrelatedFollowup.data.evidence, []);
+    assert.doesNotMatch(unrelatedFollowup.data.draft, /керамике|60 минут/u);
+
+    const generalQuestion = await conversation('reply', {
+      history: [{ role: 'buyer', text: 'Сколько минут длится вводное занятие?' }], includeEvidence: true
+    });
+    assert.equal(generalQuestion.status, 200);
+    assert.deepEqual(generalQuestion.data.evidence, [{ source: 'Керамика.txt', quote: unrelatedFact }]);
+
+    knowledge.manage(shop, { sourceId: unrelatedId, action: 'disable' });
     for (const phase of ['digest', 'reply']) {
       assert.deepEqual(error(await conversation(phase)), [409, 'knowledge_missing']);
     }
