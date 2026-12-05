@@ -45,7 +45,12 @@ test('the watcher retries publishing, rotates the owned children and releases bo
         organizations: [{ id: 'qa', name: 'QA', catalog: 'catalog.json', storeRef: 'fixture-qa', environment: 'test', tokenEnv: 'WATCHER_SHOP' }],
         staff: [{ id: 'qa', name: 'QA', tokenEnv: 'WATCHER_ADMIN', memberships: { qa: { role: 'admin', chats: '*' } } }]
       })),
-      writeFile(tunnel, String.raw`import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+      writeFile(tunnel, String.raw`import { once } from 'node:events';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
+const probe = createConnection({ host: '127.0.0.1', port: Number(process.argv[2]) });
+await once(probe, 'connect');
+probe.destroy();
 const launches = ${JSON.stringify(launches)};
 const previous = existsSync(launches) ? readFileSync(launches, 'utf8').trim().split('\n').length : 0;
 appendFileSync(launches, process.pid + '\n');

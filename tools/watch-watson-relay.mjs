@@ -53,13 +53,19 @@ async function configuration(envFile, tunnelFile, publicUrl) {
   return { env, key, directory, localPort, publicPort, tunnel, registration: new URL(registerPath, destination) };
 }
 
-function checkPort(port) {
+function bindPort(port) {
   return new Promise((ready, reject) => {
-    const probe = createServer();
-    probe.once('error', () => reject(new WatchError(`Relay port ${port} is unavailable on ${loopback}.`)));
-    probe.listen(port, loopback, () => probe.close(ready));
+    const listener = createServer((socket) => socket.destroy());
+    listener.once('error', () => reject(new WatchError(`Relay port ${port} is unavailable on ${loopback}.`)));
+    listener.listen(port, loopback, () => ready(listener));
   });
 }
+
+async function releasePort(listener) {
+  if (listener.listening) await new Promise((done) => listener.close(done));
+}
+
+const checkPort = async (port) => releasePort(await bindPort(port));
 
 function startChild(args, env, captureOutput = false) {
   const child = spawn(process.execPath, args, { cwd: root, env, stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'ignore'] });
@@ -135,20 +141,25 @@ async function runRelay(settings, shutdown, interval) {
   const { localPort, publicPort } = settings;
   await checkStateDirectory(settings.directory);
   await checkPort(localPort);
-  await checkPort(publicPort);
   shutdown.throwIfAborted();
+  // Tunnelmole requires a listener before assigning the origin needed by the relay.
+  const bootstrap = await bindPort(publicPort);
 
   const generation = new AbortController();
   const signal = AbortSignal.any([shutdown, generation.signal]);
   const startup = AbortSignal.any([signal, AbortSignal.timeout(startupLimit)]);
   const env = Object.fromEntries(tunnelEnvironment.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
-  const tunnel = startChild(['--dns-result-order=ipv4first', settings.tunnel, String(publicPort)], env, true);
-  tunnel.finished.then(() => generation.abort(new WatchError('Tunnelmole exited.')));
+  let tunnel;
   let relay;
   let ready = false;
 
   try {
+    signal.throwIfAborted();
+    tunnel = startChild(['--dns-result-order=ipv4first', settings.tunnel, String(publicPort)], env, true);
+    tunnel.finished.then(() => generation.abort(new WatchError('Tunnelmole exited.')));
     const origin = await assignedOrigin(tunnel.stdout, publicPort, startup);
+    await releasePort(bootstrap);
+    signal.throwIfAborted();
     relay = startChild([resolve(root, 'server/main.mjs')], { ...process.env, ...settings.env, APP_PUBLIC_ORIGIN: origin });
     relay.finished.then(() => generation.abort(new WatchError('The relay exited.')));
     while (!await healthy(origin, startup)) await pause(500, undefined, { signal: startup });
@@ -169,7 +180,7 @@ async function runRelay(settings, shutdown, interval) {
     throw error;
   } finally {
     generation.abort();
-    await Promise.all([tunnel.stop(), relay?.stop()]);
+    await Promise.all([releasePort(bootstrap), tunnel?.stop(), relay?.stop()]);
   }
 }
 
