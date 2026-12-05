@@ -130,7 +130,7 @@ async function oauthStart() {
       url.username || url.password || url.searchParams.get('state') !== state) {
     return { code: 'oauth_url', message: 'Сервер вернул неизвестный адрес входа в ЮKassa.' };
   }
-  await chrome.storage.session.set({ oauthPending: { state, verifier, expires: Date.now() + 10 * 60_000 } });
+  await chrome.storage.session.set({ oauthPending: { state, verifier, authorizeUrl:url.href, expires: Date.now() + 10 * 60_000 } });
   try { await chrome.tabs.create({ url: url.href }); }
   catch (error) {
     await chrome.storage.session.remove('oauthPending');
@@ -192,6 +192,11 @@ async function handle(message, sender) {
   }
   if (options && message.kind === 'oauthStart') return updateAccount(oauthStart);
   if (options && message.kind === 'oauthClaim') return updateAccount(oauthClaim);
+  if (options && message.kind === 'oauthLink') {
+    const pending = await pendingOAuth();
+    return pending?.authorizeUrl && pending.expires > Date.now() ? { data:pending.authorizeUrl }
+      : { code:'oauth_expired', message:'Начните вход заново.' };
+  }
   if (options && message.kind === 'oauthCancel') return updateAccount(async () => {
     await chrome.storage.session.remove('oauthPending');
     return { data: true };

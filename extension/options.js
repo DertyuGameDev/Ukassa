@@ -36,6 +36,7 @@ function showOAuth() {
   el('oauth-start').hidden = oauthPending;
   el('oauth-start').textContent = connected ? 'Подключить магазин ЮKassa' : 'Войти через ЮKassa';
   el('oauth-cancel').hidden = !oauthPending;
+  el('oauth-copy').hidden = !oauthPending;
   el('oauth-cancel').textContent = connected ? 'Отменить подключение' : 'Отменить вход';
 }
 
@@ -200,6 +201,30 @@ el('oauth-cancel').addEventListener('click', async () => {
   el('oauth-start').disabled = false;
   el('oauth-status').textContent = result.data ? 'Подключение отменено.' : result.message;
   el('oauth-start').focus();
+});
+
+el('oauth-copy').addEventListener('click', async () => {
+  const result = await call({ kind:'oauthLink' });
+  if (!result.data) {
+    el('oauth-status').textContent = result.message;
+    return;
+  }
+  try { await navigator.clipboard.writeText(result.data); }
+  catch {
+    const value = document.createElement('textarea');
+    value.value = result.data;
+    value.className = 'sr';
+    document.body.append(value);
+    value.select();
+    const copied = document.execCommand('copy');
+    value.remove();
+    el('oauth-copy').focus();
+    if (!copied) {
+      el('oauth-status').textContent = 'Скопируйте адрес из вкладки входа.';
+      return;
+    }
+  }
+  el('oauth-status').textContent = 'Ссылка скопирована. Откройте её в браузере с вашим аккаунтом ЮKassa.';
 });
 
 el('org').addEventListener('change', async (event) => {
