@@ -156,6 +156,12 @@ try {
   assert.equal(await link.getAttribute('href'), originalUrl);
   step('Фактчек новой входящей реплики показывает содержание тарифа рядом с черновиком');
 
+  await page.evaluate(() => {
+    document.querySelector('.MessageList .Message:not(.own):last-child p').textContent = 'Отказываюсь. Пожалуйста, больше не пишите.';
+  });
+  await panel.locator('#suggestion-next').filter({ hasText: 'Завершите переписку.' }).waitFor();
+  assert.equal(await suggestion.isVisible(), false);
+
   await page.evaluate(() => window.append('buyer', 'Нет, спасибо'));
   await inspectHistory(7);
   assert.equal(await suggestion.isVisible(), false);

@@ -147,6 +147,7 @@
   let lastDispatch;
   let lastSync = 0;
   let syncFailures = 0;
+  let sessionRetryAt = 0;
   let epochOfSession = 0;
   let announcement = '';
   let autoOpen = OT_CONFIG.telegramDemo && !adapter.fixture;
@@ -483,6 +484,7 @@
 
   async function refreshSession() {
     const revision = ++epochOfSession;
+    sessionRetryAt = 0;
     try {
       const session = await api('/api/session');
       if (revision !== epochOfSession) return;
@@ -490,8 +492,13 @@
       state.error = '';
     } catch (error) {
       if (revision !== epochOfSession) return;
-      applySession(null);
-      state.error = error.code === 'access_key' ? '' : error.message;
+      if (error.code === 'access_key') {
+        applySession(null);
+        state.error = '';
+      } else {
+        sessionRetryAt = performance.now() + 5_000;
+        state.error = error.message;
+      }
     }
     render();
     void sync(true);
@@ -503,7 +510,7 @@
     const { epoch, org, selection } = state;
     const trackingPayment = ['unknown', 'pending', 'waiting_for_capture', 'verifying'].includes(state.card?.status);
     const interval = syncFailures ? Math.min(30_000, 2_500 * 2 ** syncFailures) : trackingPayment ? 2_100 : 8_000;
-    if (!org || !frame || (!force && performance.now() - lastSync < interval)) return;
+    if (!org || !frame || (!force && lastSync && performance.now() - lastSync < interval)) return;
     syncing = true;
     lastSync = performance.now();
     try {
@@ -610,6 +617,20 @@
     history.window = window;
     const messages = window.messages.filter(({ id }) => afterHistoryClear(id, history.clearedThrough));
     if (messages.length) {
+      const buyer = window.atEnd && messages.findLast(({ role }) => role === 'buyer');
+      const previous = buyer && buyer.id === history.buyer && history.messages.get(buyer.id);
+      const edited = previous && (previous.text !== buyer.text || previous.media !== buyer.media);
+      if (edited) {
+        if (running?.history === history) {
+          running.controller.abort();
+          running = null;
+        }
+        history.visibleEdit = buyer;
+        history.remote?.messages.set(buyer.id, buyer);
+        Object.assign(history, { cursor: null, failed: null, retry: null, suggestion: null });
+        state.suggestion = null;
+        pausedRead = null;
+      }
       const range = { ids: new Set(messages.map(({ id }) => id)), start: window.atStart, end: window.atEnd };
       history.ranges = history.ranges.filter((old) => {
         if (![...range.ids].some((id) => old.ids.has(id))) return true;
@@ -623,9 +644,9 @@
       if (window.atEnd) {
         const latest = messages.at(-1)?.id;
         if (newerMarker(latest, history.latest)) history.latest = latest;
-        const buyer = messages.findLast(({ role }) => role === 'buyer')?.id;
-        if (buyer && newerMarker(buyer, history.buyer)) history.buyer = buyer;
+        if (buyer && newerMarker(buyer.id, history.buyer)) history.buyer = buyer.id;
       }
+      if (edited) render();
     }
     return { history, atEnd: window.atEnd };
   }
@@ -690,7 +711,8 @@
         const id = String(message.id);
         if (messages.has(id) || !afterHistoryClear(id, run.history.clearedThrough)) continue;
         if (cached?.messages.has(id)) overlaps = true;
-        messages.set(id, { ...message, id });
+        const edit = run.history.visibleEdit;
+        messages.set(id, edit?.id === id ? edit : { ...message, id });
       }
       if (overlaps && cached.complete) {
         const combined = new Map([...cached.messages, ...messages]);
@@ -1126,7 +1148,11 @@
     if (document.visibilityState !== 'visible') return;
     safeTheme();
     if (autoOpen && adapter.current()) toggle(true, { focus: false });
-    if (state.opened) { void sync(); planRead(); }
+    if (state.opened) {
+      if (sessionRetryAt && performance.now() >= sessionRetryAt) void refreshSession();
+      void sync();
+      planRead();
+    }
     else void probeChat();
   }, 750);
   render();
