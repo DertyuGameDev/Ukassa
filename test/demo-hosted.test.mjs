@@ -6,7 +6,9 @@ import { digest, readSettings } from '../server/config.mjs';
 import { createDemoHandler } from '../server/demo-hosted.mjs';
 
 test('Demo login creates isolated fixture sessions and completes a simulated checkout', async () => {
-  const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture' });
+  const safariOrigin = 'safari-web-extension://ab111111-2222-4333-8444-555555555555';
+  const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture',
+    APP_ALLOWED_ORIGINS: safariOrigin.replace('ab', 'AB') });
   const states = new Map();
   let demo;
   const server = createServer((req, res) => {
@@ -29,9 +31,10 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
       };
     }
   });
-  const call = (path, body, token) => fetch(origin + path, {
+  const call = (path, body, token, browserOrigin) => fetch(origin + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
+      ...(browserOrigin && { origin: browserOrigin }),
       ...(token && { authorization: 'Bearer ' + token }),
       ...(body && { 'content-type': body instanceof URLSearchParams ? 'application/x-www-form-urlencoded' : 'application/json' })
     },
@@ -48,7 +51,10 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     assert.deepEqual(await json('/api/demo/config'), { enabled: true });
     const vercelRoute = (path) => '/api/index?' + new URLSearchParams({ __otmetka_path: path });
     assert.deepEqual(await json(vercelRoute('/api/v1/demo/config')), { enabled: true });
-    const first = await json('/api/demo/login', {});
+    const safariLogin = await call('/api/demo/login', {}, undefined, safariOrigin);
+    assert.equal(safariLogin.status, 200);
+    assert.equal(safariLogin.headers.get('access-control-allow-origin'), safariOrigin);
+    const first = await safariLogin.json();
     const second = await json(vercelRoute('/api/v1/demo/login'), {});
     assert.notEqual(first.token, second.token);
     const session = await json('/api/v1/session', undefined, first.token);

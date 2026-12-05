@@ -104,13 +104,13 @@ test('Public ingress uses distinct keys and exposes neither checkout nor MCP sim
   const token = randomBytes(32).toString('hex');
   const publicOrigin = 'https://api.example.test';
   const extensionOrigin = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
-  const safariOrigin = 'safari-web-extension://11111111-2222-4333-8444-555555555555';
+  const safariOrigin = 'safari-web-extension://ab111111-2222-4333-8444-555555555555';
   await writeFile(join(temp, 'businesses.json'), JSON.stringify({
     organizations: [{ id: 'kurs', name: 'Тест', catalog: 'catalog-kurs.json', storeRef: 'sandbox', environment: 'test', tokenEnv: 'SHOP_TEST' }],
     staff: [{ id: 'admin', name: 'Тест', tokenEnv: 'PUBLIC_STAFF', memberships: { kurs: { role: 'admin', chats: '*' } } }]
   }));
   const settings = await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture', DATA_DIR: join(temp, 'data'),
-    APP_PUBLIC_ORIGIN: publicOrigin, APP_ALLOWED_ORIGINS: [extensionOrigin, safariOrigin].join(','),
+    APP_PUBLIC_ORIGIN: publicOrigin, APP_ALLOWED_ORIGINS: [extensionOrigin, safariOrigin.replace('ab', 'AB')].join(','),
     APP_BUSINESSES_FILE: join(temp, 'businesses.json'), PUBLIC_STAFF: token });
   settings.publicPort = 0;
   const app = makeApplication(settings);
@@ -131,6 +131,10 @@ test('Public ingress uses distinct keys and exposes neither checkout nor MCP sim
     assert.equal(safariCors.status, 204);
     assert.equal(safariCors.headers['access-control-allow-origin'], safariOrigin);
     assert.equal((await request('/api/v1/session', { token, origin: safariOrigin })).status, 200);
+    const upperSafari = safariOrigin.replace('ab', 'AB');
+    const upperCors = await request('/api/v1/session', { token, origin: upperSafari });
+    assert.equal(upperCors.status, 200);
+    assert.equal(upperCors.headers['access-control-allow-origin'], upperSafari);
     const otherSafari = 'safari-web-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     assert.equal((await request('/api/v1/session', { token, origin: otherSafari })).status, 403);
     assert.equal((await request('/api/v1/session', { token })).status, 200);

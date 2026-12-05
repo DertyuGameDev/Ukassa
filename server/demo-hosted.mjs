@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { digest, root, tokenPattern } from './config.mjs';
+import { browserOriginKey, digest, root, tokenPattern } from './config.mjs';
 import { AppError } from './errors.mjs';
 import { readBody } from './http.mjs';
 import { createHostedHandler, requestedUrl } from './hosted.mjs';
@@ -73,7 +73,7 @@ export function createDemoHandler(baseSettings, { secret, stateFor } = {}) {
   function allowExtension(request, response) {
     const origin = request.headers.origin;
     if (!origin) return;
-    if (!publicOrigins.has(origin)) throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
+    if (!publicOrigins.has(browserOriginKey(origin))) throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
   }

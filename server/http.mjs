@@ -7,7 +7,7 @@ import { Payments } from './payments.mjs';
 import { Agent } from './agent.mjs';
 import { Fixture } from './fixture.mjs';
 import { readCatalog } from './catalog.mjs';
-import { root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
+import { browserOriginKey, root, digest, telegramBridgePath, tokenPattern, yooKassaCallbackPath } from './config.mjs';
 import { AppError, requireInput } from './errors.mjs';
 import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInput, usageQuery } from './contract.mjs';
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
@@ -270,7 +270,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   function allowOrigin(req, res, external) {
     const origin = req.headers.origin;
     if (!origin) return;
-    if (!(external ? settings.publicOrigins.has(origin) : /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
+    if (!(external ? settings.publicOrigins.has(browserOriginKey(origin)) : /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
       throw new AppError(403, 'origin', 'Этот источник не входит в список доступа к API.');
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
