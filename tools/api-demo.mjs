@@ -13,6 +13,11 @@ if (origin.username || origin.password || origin.pathname !== '/' || origin.sear
 const key = process.env.API_TOKEN || '';
 if (!tokenPattern.test(key)) throw new Error('Set API_TOKEN to the integration key.');
 const options = process.argv.slice(2);
+const verifyOrder = options.includes('--verify-order');
+if (verifyOrder) {
+  assert(!options.includes('--confirm'), '--verify-order demonstrates draft checks without confirming a payment.');
+  assert(!process.env.DEMO_CONVERSATION, '--verify-order requires a new synthetic conversation.');
+}
 const payloadFile = options.find((arg) => !arg.startsWith('-')) || resolve(root, 'config/api-dialogue.json');
 const example = JSON.parse(await readFile(payloadFile, 'utf8'));
 const org = process.env.DEMO_ORG || example.org;
@@ -34,7 +39,12 @@ async function api(path, body, replayKey) {
     ...(body && { body: JSON.stringify(body) })
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(path + ' returned ' + response.status + ' (' + result.code + ')');
+  if (!response.ok) {
+    throw Object.assign(new Error(path.split('?')[0] + ' returned ' + response.status + ' (' + result.code + ')'), {
+      status: response.status, code: result.code
+    });
+  }
+  if (verifyOrder) assert.equal(response.status, 200);
   return result;
 }
 
@@ -44,16 +54,35 @@ assert(business, 'The key must have access to the selected business.');
 publish('session', { mode: session.mode, model: session.model, business });
 
 const input = { ...context, messages: example.messages, targetId: example.targetId };
+const analyzeStarted = performance.now();
 const offer = await api('analyze', input, 'analyze-' + runId);
+const analyzeMs = Math.round(performance.now() - analyzeStarted);
 assert(offer.card?.approval, offer.reason);
 if (org === example.org && example.amountMinor !== undefined) assert.equal(offer.card.snapshot.amountMinor, example.amountMinor);
 const replay = await api('analyze', input, 'analyze-' + runId);
 assert.equal(replay.card.id, offer.card.id);
 assert.equal(replay.card.approval, offer.card.approval);
 publish('analyze', {
+  ...(verifyOrder && { http: 200, model: session.model, milliseconds: analyzeMs, mode: session.mode }),
   order: offer.card.number, version: offer.card.version, amountMinor: offer.card.snapshot.amountMinor,
   currency: offer.card.snapshot.currency, sources: offer.card.snapshot.items.map((item) => item.source), reason: offer.reason
 });
+
+if (verifyOrder) {
+  const path = 'orders/' + encodeURIComponent(offer.card.id);
+  const forChat = (chat) => path + '?' + new URLSearchParams({ org, chat });
+  const saved = await api(forChat(context.chat));
+  assert.equal(saved.id, offer.card.id);
+  assert.equal(saved.version, offer.card.version);
+  assert.equal(saved.snapshot.amountMinor, offer.card.snapshot.amountMinor);
+  assert.equal(saved.status, 'draft');
+  assert.equal(saved.payment, null);
+  publish('getOrder', { http: 200, order: saved.number, status: saved.status, amountMinor: saved.snapshot.amountMinor });
+
+  const otherChat = digest(example.channel + ':' + runId + ':neighbor');
+  await assert.rejects(api(forChat(otherChat)), { status: 404, code: 'order_missing' });
+  publish('getOrderDifferentChat', { http: 404, code: 'order_missing' });
+}
 
 if (options.includes('--confirm')) {
   const accept = { ...context, orderId: offer.card.id, version: offer.card.version, approval: offer.card.approval,
