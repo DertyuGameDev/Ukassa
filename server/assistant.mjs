@@ -143,13 +143,36 @@ function fixtureDigest({ messages, summaries }) {
   return { summary: withoutContactDetails([...summaries, ...fresh].join('\n').slice(-1000)) || 'Доступная часть переписки.' };
 }
 
+function fixtureFact(sources, question, summary) {
+  const terms = (text) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) || []).map((word) => word.slice(0, 6)));
+  const recent = [...terms(question)];
+  const earlier = [...terms(summary)].filter((word) => !recent.includes(word));
+  let best;
+  for (const { name, excerpt } of sources) {
+    for (const sentence of excerpt.split(/[\r\n]+|(?<=[.!?])\s+/u)) {
+      const text = withoutContactDetails(sentence);
+      if (text.length < 6 || text.length > 260 || text.includes('?') || pressure.test(text)) continue;
+      const words = terms(text);
+      const score = 2 * recent.filter((word) => words.has(word)).length
+        + earlier.filter((word) => words.has(word)).length;
+      if (score > (best?.score ?? 0)) best = { name, text, score };
+    }
+  }
+  return best;
+}
+
 function fixtureConversationReply(data) {
   const buyer = lastBuyer(data.messages);
+  const { summary } = fixtureDigest(data);
+  const orderRequested = requestedOrder.test(buyer) && !declinedOrder.test(buyer);
+  const fact = buyer && !orderRequested && fixtureFact(data.sources, buyer, summary);
   return {
-    summary: (withoutContactDetails(buyer) || fixtureDigest(data).summary).slice(0, 350),
-    recommendation: 'Проверьте последний вопрос покупателя по базе магазина.',
-    draft: buyer ? 'Спасибо за ваш вопрос. Подскажите, пожалуйста, какие условия для вас важны?' : '',
-    orderRequested: requestedOrder.test(buyer) && !declinedOrder.test(buyer)
+    summary: summary.slice(-350),
+    recommendation: fact ? 'Сверьте ответ с источником «' + fact.name + '».'
+      : 'Проверьте последний вопрос покупателя по базе магазина.',
+    draft: fact ? 'Здравствуйте! ' + fact.text
+      : buyer ? 'Спасибо за ваш вопрос. Подскажите, пожалуйста, какие условия для вас важны?' : '',
+    orderRequested
   };
 }
 

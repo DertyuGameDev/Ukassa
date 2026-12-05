@@ -18,8 +18,8 @@ test('conversation digest and reply require authorization and a readable active 
     const knowledge = new Knowledge(app.store, settings);
     const shop = settings.orgs.get('kurs');
     const messages = [
-      { role: 'staff', text: 'Здравствуйте! Могу рассказать о вводном занятии по акварели.' },
-      { role: 'buyer', text: 'Подскажите, сколько длится вводное занятие?' }
+      { role: 'buyer', text: 'Мне интересно вводное занятие по акварели.' },
+      { role: 'buyer', text: 'А сколько оно длится?' }
     ];
 
     async function conversation(phase, { key = fixtureKeys.crm, org = shop.id, summaries = [], history = messages } = {}) {
@@ -42,23 +42,27 @@ test('conversation digest and reply require authorization and a readable active 
     }
 
     const id = randomUUID();
-    const bytes = Buffer.from('Вводное занятие по акварели длится 45 минут и подходит для начинающих.');
+    const bytes = Buffer.from('Вводное занятие по керамике длится 60 минут. Вводное занятие по акварели длится 45 минут.');
     await knowledge.upload(shop, { id, name: 'Акварель.txt', mime: 'text/plain',
       size: bytes.length, offset: 0, data: bytes.toString('base64') });
 
-    const digestResponse = await conversation('digest');
+    const digestResponse = await conversation('digest', { history: messages.slice(0, 1) });
     assert.equal(digestResponse.status, 200);
     assert.deepEqual(Object.keys(digestResponse.data), ['summary']);
     assert.equal(typeof digestResponse.data.summary, 'string');
     assert.ok(digestResponse.data.summary.trim());
 
-    const reply = await conversation('reply', { summaries: [digestResponse.data.summary] });
+    const reply = await conversation('reply', { history: messages.slice(1), summaries: [digestResponse.data.summary] });
     assert.equal(reply.status, 200);
     assert.deepEqual(Object.keys(reply.data).sort(), ['draft', 'orderRequested', 'recommendation', 'summary']);
     for (const key of ['draft', 'recommendation', 'summary']) {
       assert.equal(typeof reply.data[key], 'string');
       assert.ok(reply.data[key].trim());
     }
+    assert.match(reply.data.summary, /акварел/u);
+    assert.match(reply.data.summary, /сколько оно длится/u);
+    assert.match(reply.data.draft, /45 минут/u);
+    assert.match(reply.data.recommendation, /Акварель\.txt/u);
     assert.equal(reply.data.orderRequested, false);
 
     const purchase = await conversation('reply', { history: [
