@@ -78,6 +78,7 @@ test('uploads render SQL and SQLite records, and reindex leaves file versions an
     const renamed = await upload('Тарифы.data', database);
     const original = await upload('01-Тарифы.sql', sqlDump);
     await upload('04-Проверки.xlsx', await readFile(new URL('./fixtures/demo-sports-policy.xlsx', import.meta.url)));
+    await upload('Rates.sql', Buffer.from("CREATE TABLE Rates (course TEXT, duration TEXT); INSERT INTO Rates VALUES ('Курс по акварели', 'Пробный урок длится 47 минут.');"));
     await upload('Пустой архив.bin', Buffer.from([1, 0, 3]));
     const details = await call('');
     assert.match(details.context.markdown, /Таблица SQLite: Учебные "тарифы"[\s\S]*Перенос записи возможен за сутки\./u);
@@ -89,6 +90,7 @@ test('uploads render SQL and SQLite records, and reindex leaves file versions an
     const quotes = salesEvidence(knowledge.sources(shop, '', true)).map(({ quote }) => quote);
     assert(quotes.includes('Перенос записи возможен за сутки.'));
     assert(quotes.some((quote) => quote.includes("Курс 'Речь'; вечерний")));
+    assert(quotes.includes('Пробный урок длится 47 минут.'));
     assert(!quotes.some((quote) => quote.includes('любительских тренировках')));
     const corrupt = await portableDocumentText('sqlite', database.subarray(0, 100), 2000);
     assert.equal(corrupt.text, '');

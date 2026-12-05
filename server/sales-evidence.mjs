@@ -13,7 +13,7 @@ const maximumQuote = 260;
 const tablePrefixes = [worksheetTitlePrefix, sqlTablePrefix, sqliteTablePrefix];
 
 const headings = [
-  ['product', /^(?:товар|продукт|услуга|тариф|полис|программа|название|наименование|product|service|plan|name)(?=$|[\s(/])/iu],
+  ['product', /^(?:товар|продукт|услуга|тариф|полис|программа|курс|название|наименование|product|service|plan|course|name)(?=$|[\s(/])/iu],
   ['category', /^(?:категория|вид страхования|тип продукта|category)(?=$|[\s(/])/iu],
   ['description', /^(?:описание|назначение|description|purpose)(?=$|[\s(/])/iu],
   ['audience', /^(?:для кого|кому подходит|возраст|аудитория|условия участия|eligibility|for whom|age)(?=$|[\s(/])/iu],
@@ -94,7 +94,8 @@ function tableFacts(schema, row, fallback, raw) {
     if (!Object.hasOwn(labels, kind) || !usable(quote, value, ['price', 'duration', 'audience'].includes(kind))) return [];
     const heading = schema.kinds[index] === 'value' ? attribute : schema.header[index].value;
     const [labelPart, unit] = heading.split(/,\s*/u, 2);
-    const label = /[?:]/u.test(labelPart) ? labels[kind] : labelPart.charAt(0).toUpperCase() + labelPart.slice(1);
+    const label = /[?:]/u.test(labelPart) || !/\p{Script=Cyrillic}/u.test(labelPart) ? labels[kind]
+      : labelPart.charAt(0).toUpperCase() + labelPart.slice(1);
     const descriptor = product ? ' для «' + product + '»' : '';
     const suffix = (unit ? ' (' + unit + ')' : '') + ' — ' + value + (/[.!]$/u.test(value) ? '' : '.');
     return [{ quote, text: label + descriptor + suffix, context, statement: label + suffix, kind, value, product,
