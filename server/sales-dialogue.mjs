@@ -49,7 +49,14 @@ const generic = new Set((
 const categoryPattern = /(?<!\p{L})(?:заняти[еяиюй]|урок[а-я]*|курс[а-я]*|страхов[а-я]*|полис[а-я]*|тариф[а-я]*|пакет[а-я]*|программ[а-я]*|услуг[а-я]*)(?!\p{L})/giu;
 const topicLabel = /(?:заняти[еяию]|урок(?:а|е)?|курс(?:а|е)?|тариф(?:а|е)?|пакет(?:а|е)?|полис(?:а|е|у)?|программ[аеыу]|страховк[ауеи]|страховани[еяю])\s+(?:(?:по|для|от|на)\s+)?(?![«“"])([\p{L}\p{N}-]+)/giu;
 const freshTopic = /(?:^|\s)(?:по|для)\s+(\p{L}{4,})(?=\s+(?:сколько|каков[ао]?|какой|какая|какие))|(?:цен[ауы]|стоимост[ьи]|срок(?: действия)?)\s+(?:по|для)\s+(\p{L}{4,})/iu;
-const questionBreak = /[.,!?;\n]+|\s+(?:и|а|но)\s+(?=(?:сколько|како[йяе]|какая|какие|каков[ао]?|как долго|до какого|что|когда|для кого|кому|кто|цен[ауы]|стоимост[ьи]|срок[аи]?)(?!\p{L}))/iu;
+const questionStart = /(?:сколько|како[йяе]|какая|какие|каков[ао]?|как долго|до какого|что|когда|для кого|кому|кто|цен[ауы]|стоимост[ьи]|срок[аи]?)(?!\p{L})/iu.source;
+const questionBreak = new RegExp(String.raw`[.,!?;\n]+|\s+(?:и|а|но)\s+(?=${questionStart})`, 'iu');
+const coverageListEnd = new RegExp(String.raw`[.!?;\n]|\s+(?:но|зато)\s+|(?:,\s*(?:(?:и|а)\s+)?|\s+(?:и|а)\s+)(?=${questionStart})`, 'iu');
+const coverageVerb = /(?<!\p{L})(?:покрыва(?:ет(?:ся)?|ют(?:ся)?)|включа(?:ет|ют)|вход(?:ит|ят)|страху(?:ет|ют))(?!\p{L})/iu;
+const compensationRisk = /(?:возмещени[еяию]|компенсаци[яию])[^.!?]*?\s(?:за|при|в\s+случае)\s+(\p{L}{3,})/iu;
+const coverageRestriction = /(?<!\p{L})(?:кроме|за\s+исключением|(?:но|а)\s+не|не\s+(?:страху(?:ет|ют)|возмеща(?:ет|ют)|компенсиру(?:ет|ют)))(?!\p{L})/iu;
+const negativeRisk = /^\s*не\s+|(?<!\p{L})не\s+(?:является|считается)\s+страхов\p{L}*\s+случа\p{L}*/iu;
+const riskSeparator = /,\s*(?:(?:и|или|а также)\s+)?|\s+(?:и|или|а также)\s+/iu;
 const vagueGeneral = new Set((
   'подходит подойдёт подходить подойдет подойдёт ли подходит подходящий сомневаюсь неуверен уверен уверена ' +
   'сможет смогу можем надо нужно нужен нужна нужна необходим возможно удобно получается получится подумаю думать ' +
@@ -107,7 +114,7 @@ function scopeOf(buyer, earlier) {
     }
   }
   const covered = buyer.split(questionBreak).find((part) => part.match(questions.coverage.pattern));
-  const explicitRisk = covered?.match(/(?:возмещени[еяию]|компенсаци[яию])[^.!?]*?\s(?:за|при|в\s+случае)\s+(\p{L}{3,})/iu)?.[1];
+  const explicitRisk = covered?.match(compensationRisk)?.[1];
   const riskTerms = terms(explicitRisk || '');
   const coveredTopic = riskTerms.size ? riskTerms : terms(covered || '');
   for (const word of target) coveredTopic.delete(word);
@@ -119,6 +126,27 @@ function categoryOf(text) {
   const specific = names.find((name) => /^(?:полис|страхов|заняти|урок|курс)/iu.test(name));
   if (specific) return /^(?:полис|страхов)/iu.test(specific) ? 'insurance' : 'lesson';
   return names.length ? stem(names[0]) : '';
+}
+
+function listedCoverageRisks(question, { category, target }) {
+  if (category !== 'insurance') return [];
+  const clause = question.split(coverageListEnd, 1)[0];
+  const compensation = compensationRisk.exec(clause);
+  const verb = coverageVerb.exec(clause);
+  if (!compensation && !verb) return [];
+  const start = compensation && (!verb || compensation.index < verb.index)
+    ? compensation.index + compensation[0].length - compensation[1].length
+    : verb.index + verb[0].length;
+  const list = clause.slice(start).trim().replace(/^(?:ли\s+|:\s*)/iu, '');
+  if (conditional.test(list) || coverageRestriction.test(list)) return [];
+  const distinct = new Map();
+  for (const item of list.split(riskSeparator)) {
+    const risk = item.trim().replace(/\s+/gu, ' ');
+    if (!/^[\p{L}][\p{L} -]{0,69}$/u.test(risk) || negativeRisk.test(risk)) return [];
+    const keywords = [...terms(risk)].filter((word) => !target.has(word));
+    if (keywords.length) distinct.set(keywords.sort().join(' '), risk);
+  }
+  return distinct.size > 1 ? [...distinct.values()] : [];
 }
 
 function requestedFields(buyer, scope) {
@@ -139,7 +167,10 @@ function requestedFields(buyer, scope) {
   if (!found.length && (scope.target.size || scope.category) && /^(?:а\s+)?что\s+это(?:\s+такое)?[\s?.!…]*$/iu.test(buyer)) {
     found.push({ id: 'product', label: scope.category === 'insurance' ? 'Что за страховка' : questions.product.label, index: 0 });
   }
-  return found.sort((first, second) => first.index - second.index).map(({ id, label }) => ({ id, label }));
+  return found.sort((first, second) => first.index - second.index).flatMap(({ id, label, index }) => {
+    const risks = id === 'coverage' ? listedCoverageRisks(buyer.slice(index), scope) : [];
+    return risks.length ? risks.map((risk) => ({ id, label: label + ' · ' + risk, risk })) : [{ id, label }];
+  });
 }
 
 export function salesDialogue({ messages = [], summaries = [] }) {
@@ -197,8 +228,17 @@ function categoryOfFact(candidate) {
     .map((text) => categoryOf(text || '')).find(Boolean) || '';
 }
 
-function ranked(dialogue, id, candidates) {
+function supportsRisk({ text, quote, kind, value }, required) {
+  const marker = coverageVerb.exec(text);
+  const included = kind === 'coverage' && typeof value === 'string' ? value
+    : marker ? text.slice(marker.index + marker[0].length) : quote;
+  return included.split(coverageRestriction, 1)[0].split(riskSeparator).some((item) =>
+    !negativeRisk.test(item) && common(required, terms(item)) === required.size);
+}
+
+function ranked(dialogue, id, candidates, risk) {
   const { target, focus, category, coveredTopic } = stageContext.get(dialogue) || scopeOf(dialogue.buyer, []);
+  const required = risk ? new Set([...terms(risk)].filter((word) => !target.has(word))) : coveredTopic;
   const descriptive = id === 'product' || id === 'audience';
   const valid = [];
   for (const candidate of candidates) {
@@ -217,7 +257,8 @@ function ranked(dialogue, id, candidates) {
     } else if (focus.size && !descriptive) {
       if (quoteProducts.size ? !common(focus, quoteProducts) : !common(focus, joinedTerms)) continue;
     }
-    if (id === 'coverage' && coveredTopic.size && !common(coveredTopic, ownTerms)) continue;
+    if (risk && !supportsRisk(candidate, required)) continue;
+    if (!risk && id === 'coverage' && required.size && !common(required, ownTerms)) continue;
     const named = quoteProducts.size ? quoteProducts : products(text);
     const candidateTopic = named.size ? named : terms((context || '').replace(/\.\w{2,5}$/u, ''));
     const candidateCategory = categoryOfFact(candidate);
@@ -292,9 +333,9 @@ function generalFacts(dialogue, candidates) {
 
 export function selectSalesFacts(dialogue, candidates) {
   if (!dialogue.fields.length) return ['warm', 'hot'].includes(dialogue.stage) ? generalFacts(dialogue, candidates) : [];
-  return dialogue.fields.flatMap(({ id }) => {
+  return dialogue.fields.flatMap(({ id, risk }) => {
     if (id === 'options') return optionFacts(dialogue, candidates).map((fact) => ({ ...fact, field: id }));
-    const [match] = ranked(dialogue, id, candidates);
-    return match ? [{ ...match.candidate, field: id }] : [];
+    const [match] = ranked(dialogue, id, candidates, risk);
+    return match ? [{ ...match.candidate, field: id, ...(risk && { risk }) }] : [];
   });
 }
