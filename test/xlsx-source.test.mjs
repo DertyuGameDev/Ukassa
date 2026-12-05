@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { documentPackage } from '../server/document-package.mjs';
 import { documentArchiveTitle } from '../server/document-tables.mjs';
 import { xlsxDocumentSource, xlsxSource } from '../server/xlsx-source.mjs';
 import { portableDocumentText } from '../server/document-text.mjs';
@@ -106,6 +107,31 @@ test('bounds extracted XML and writes only complete rows within the TSV limit', 
   assert(rows.length > 1 && rows.length < 11);
   assert(rows.slice(1).every((row) => row.endsWith('\t' + sample)));
   assert(excerpt.length <= 4800);
+});
+
+test('large XLSX parts return a bounded prefix with shared strings and still validate complete parts', () => {
+  const shared = (cell, index) => `<c r="${cell}" t="s"><v>${index}</v></c>`;
+  const firstRows = '<row>' + shared('A1', 0) + shared('B1', 1) + '</row><row>' + shared('A2', 2) +
+    shared('B2', 3) + '<c r="C2"><f>1+1</f><v>9999</v></c></row>';
+  const filler = Array.from({ length: 10_000 }, (_, index) =>
+    '<row hidden="1">' + inline('A' + (index + 3), 'x'.repeat(440)) + '</row>').join('');
+  const xml = '<worksheet><sheetData>' + firstRows + filler + '<row>' + inline('A10003', 'Строка за бюджетом') +
+    '</row></sheetData></worksheet>';
+  const strings = '<sst><si><t>Тариф</t></si><si><t>Цена</t></si><si><t>Стандарт</t></si><si><t>750 ₽</t></si>' +
+    ('<si><t>' + 'x'.repeat(320) + '</t></si>').repeat(4000) + '</sst>';
+  const target = 'worksheets/large.xml';
+  const largeWorkbook = (worksheet) => workbook([{ name: 'Прайс', target, xml: worksheet }], strings);
+  const bytes = largeWorkbook(xml);
+  assert.deepEqual(xlsxDocumentSource(bytes, 4800), {
+    text: 'Лист XLSX: Прайс\nТариф\tЦена\nСтандарт\t750 ₽', truncated: true
+  });
+  assert.equal(documentPackage(bytes).read('xl/' + target, 'worksheet'), '');
+  assert.equal(documentPackage(bytes).read('xl/strings.xml', 'sharedStrings'), '');
+  const damaged = Buffer.from(bytes);
+  const centralName = damaged.lastIndexOf('xl/' + target);
+  damaged[centralName - 46 + 16] ^= 1;
+  assert.equal(xlsxDocumentSource(damaged, 4800).text, '');
+  assert.equal(xlsxDocumentSource(largeWorkbook(xml.replace('</worksheet>', '<!DOCTYPE worksheet></worksheet>')), 4800).text, '');
 });
 
 test('workbook context includes visible check sheets but keeps only business citations', () => {

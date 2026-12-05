@@ -4,6 +4,8 @@ const archiveLimit = 8_000_000;
 export const zipUploadLimit = archiveLimit;
 const entryLimit = 256;
 const partLimit = 1_000_000;
+const spreadsheetPartLimits = new Map([['worksheet', 48_000_000], ['sharedStrings', 10_000_000]]);
+const spreadsheetBudget = 60_000_000;
 const localSignature = 0x04034b50;
 const centralSignature = 0x02014b50;
 const endSignature = 0x06054b50;
@@ -60,9 +62,10 @@ function xmlText(bytes) {
 
 function packageParts(bytes, directory, maxSize = partLimit, budget = 3 * partLimit) {
   let remaining = budget;
-  return (name) => {
+  return (name, kind) => {
     const part = directory.entries.get(name);
-    if (!part || !part.size || part.size > maxSize || part.size > remaining || (part.flags & 0x2041) ||
+    const maximum = typeof maxSize === 'number' ? maxSize : maxSize(kind);
+    if (!part || !part.size || part.size > maximum || part.size > remaining || (part.flags & 0x2041) ||
         ![0, 8].includes(part.method) || part.offset + 30 > directory.start ||
         bytes.readUInt32LE(part.offset) !== localSignature || bytes.readUInt16LE(part.offset + 6) !== part.flags ||
         bytes.readUInt16LE(part.offset + 8) !== part.method) return null;
@@ -93,15 +96,21 @@ export function decodeXmlText(text) {
   });
 }
 
-export function documentPackage(bytes) {
+function readDocumentPackage(bytes, maxSize, budget) {
   if (!Buffer.isBuffer(bytes) || bytes.length > archiveLimit) return null;
   const directory = zipDirectory(bytes);
   if (!directory) return null;
-  const read = packageParts(bytes, directory);
-  return { names: [...directory.entries.keys()], read(name) {
-    const data = read(name);
+  const read = packageParts(bytes, directory, maxSize, budget);
+  return { names: [...directory.entries.keys()], read(name, kind) {
+    const data = read(name, kind);
     try { return data ? xmlText(data) : ''; } catch { return ''; }
   } };
+}
+
+export function documentPackage(bytes) { return readDocumentPackage(bytes); }
+
+export function spreadsheetPackage(bytes) {
+  return readDocumentPackage(bytes, (kind) => spreadsheetPartLimits.get(kind) ?? partLimit, spreadsheetBudget);
 }
 
 export function zipFiles(bytes) {

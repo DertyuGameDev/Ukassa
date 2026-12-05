@@ -1,8 +1,10 @@
-import { decodeXmlText as decode, documentPackage } from './document-package.mjs';
+import { decodeXmlText as decode, spreadsheetPackage } from './document-package.mjs';
 const sharedStringLimit = 20_000;
 const excerptLimit = 4800;
 const rowLimit = 80;
 const columnLimit = 48;
+const worksheetPrefixLimit = 4_000_000;
+const cellMarkupLimit = 256_000;
 export const worksheetTitlePrefix = 'Лист XLSX: ';
 export const worksheetCheckPrefix = 'Проверочный лист XLSX: ';
 const prefix = '(?:[A-Za-z_][\\w.-]*:)?';
@@ -47,6 +49,8 @@ const stringsPath = /^xl\/[A-Za-z0-9._-]+\.xml$/u;
 const scaffolding = /(?:^|[^\p{L}\p{N}])(?:тест(?:ы|ов(?:ый|ая|ые)|[-_ ]?кейсы?)?|сценари[ийяев]+|оглавление|содержание|проверки|шаблоны?|примеры?|tests?|test[-_ ]?cases?|scenarios?|templates?|contents|fixtures?)(?=$|[^\p{L}\p{N}])/iu;
 const scenarioField = /^(?:case[-_ ]?id|test[-_ ]?case|сценарий|реплика|ожидаемый\s+(?:ответ|результат)|шаги\s+теста|expected\s+(?:answer|result))$/iu;
 const formula = new RegExp(`<${prefix}f(?=[\\s/>])`, 'u');
+const sheetDataOpen = new RegExp(`<${prefix}sheetData(?=[\\s>])${attributesPattern}>`, 'u');
+const sheetDataClose = new RegExp(`</${prefix}sheetData\\s*>`, 'u');
 
 function partPath(target) { return target.startsWith('/') ? target.slice(1) : 'xl/' + target; }
 
@@ -62,7 +66,7 @@ function cellValue(type, markup, strings) {
   if (formula.test(markup)) return '';
   if (type === 'inlineStr') return richText(body(markup, 'is'));
   const value = body(markup, 'v').trim();
-  if (type === 's') return /^\d{1,7}$/u.test(value) ? strings[Number(value)] || '' : '';
+  if (type === 's') return /^\d{1,7}$/u.test(value) ? strings[Number(value)] ?? null : '';
   if (type === 'str') return decode(value);
   if (type === 'd') return /^\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?$/u.test(value) ? value : '';
   if (type === 'b') return value === '1' ? 'TRUE' : value === '0' ? 'FALSE' : '';
@@ -72,27 +76,48 @@ function cellValue(type, markup, strings) {
 function parseRow(markup, strings) {
   const row = [];
   const used = new Set();
+  let truncated = false;
   let next = 0;
   for (const cell of elements(markup, 'c')) {
     const { r, t } = attributes(cell.attributes);
     const index = r ? column(r) : next;
     next = index + 1;
     if (index >= columnLimit) continue;
-    if (used.has(index)) return [];
+    if (used.has(index)) return { row: [], truncated };
     used.add(index);
-    const value = cellValue(t, cell.body, strings).replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, 1000);
-    if (value) row[index] = value;
+    if (cell.body.length > cellMarkupLimit) {
+      truncated = true;
+      continue;
+    }
+    const raw = cellValue(t, cell.body, strings);
+    if (raw === null) {
+      truncated = true;
+      continue;
+    }
+    const value = raw.replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim();
+    truncated ||= value.length > 1000;
+    if (value) row[index] = value.slice(0, 1000).replace(/[\uD800-\uDBFF]$/u, '');
   }
-  return row;
+  return { row, truncated };
 }
 
 function worksheetTsv(xml, strings, limit, includeChecks) {
+  // The XML part has already passed complete ZIP integrity and declaration checks.
+  // Scan only an initial window and accept rows with their closing tags present.
+  const window = xml.slice(0, worksheetPrefixLimit);
+  const clipped = window.length < xml.length;
+  const sheetStart = sheetDataOpen.exec(window);
+  const data = sheetStart ? window.slice(sheetStart.index + sheetStart[0].length) : '';
+  const sheetEnd = data.search(sheetDataClose);
+  const markup = sheetEnd >= 0 ? data.slice(0, sheetEnd) : clipped ? data : '';
   const rows = [];
   let columns = 0;
   let review = false;
-  for (const entry of elements(body(xml, 'sheetData'), 'row')) {
+  let truncated = clipped && sheetEnd < 0;
+  for (const entry of elements(markup, 'row')) {
     if (/^(?:true|1)$/u.test(attributes(entry.attributes).hidden || '')) continue;
-    const row = parseRow(entry.body, strings);
+    const { row, truncated: shortened } = parseRow(entry.body, strings);
+    truncated ||= shortened;
     const values = row.filter(Boolean);
     if (!values.length) continue;
     review ||= values.some((value) => scenarioField.test(value)) || (values.length === 1 && scaffolding.test(values[0]));
@@ -110,11 +135,11 @@ function worksheetTsv(xml, strings, limit, includeChecks) {
     result.push(line);
     available -= line.length + 1;
   }
-  return { text: result.join('\n'), truncated: result.length < rows.length || rows.length === rowLimit, review };
+  return { text: result.join('\n'), truncated: truncated || result.length < rows.length || rows.length === rowLimit, review };
 }
 
 function workbookSources(bytes, limit, includeChecks = false) {
-  const bundle = documentPackage(bytes);
+  const bundle = spreadsheetPackage(bytes);
   if (!bundle) return [];
   const { read: readPart } = bundle;
   const workbook = readPart('xl/workbook.xml');
@@ -136,8 +161,8 @@ function workbookSources(bytes, limit, includeChecks = false) {
   }
   const strings = [];
   if (stringsFile) {
-    for (const { body } of elements(readPart(stringsFile), 'si')) {
-      strings.push(richText(body));
+    for (const { body } of elements(readPart(stringsFile, 'sharedStrings'), 'si')) {
+      strings.push(body.length > cellMarkupLimit ? undefined : richText(body));
       if (strings.length === sharedStringLimit) break;
     }
   }
@@ -151,7 +176,7 @@ function workbookSources(bytes, limit, includeChecks = false) {
     if (!relation) continue;
     const path = sheets.get(fields[relation]);
     if (!path) continue;
-    const xml = readPart(path);
+    const xml = readPart(path, 'worksheet');
     const table = worksheetTsv(xml, strings, limit, includeChecks);
     if (table.text || table.truncated || !xml) {
       found.push({ ...table, title: fields.name.replace(/\s+/gu, ' ').slice(0, 100),
