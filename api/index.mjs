@@ -6,16 +6,17 @@ import { blobState } from '../server/blob-state.mjs';
 
 let application;
 const knowledgePath = (shop, file, offset) => `watson/knowledge/${shop}/${file}/${offset}`;
+const privateBlob = { access:'private', ...(process.env.BLOB_READ_WRITE_TOKEN && { token:process.env.BLOB_READ_WRITE_TOKEN }) };
 
 async function loadKnowledgeChunk(shop, file, offset) {
-  const blob = await get(knowledgePath(shop, file, offset), { access:'private', useCache:false,
+  const blob = await get(knowledgePath(shop, file, offset), { ...privateBlob, useCache:false,
     abortSignal:AbortSignal.timeout(8000) });
   return blob?.stream ? Buffer.from(await new Response(blob.stream).arrayBuffer()) : null;
 }
 
 async function saveKnowledgeChunk(shop, file, offset, bytes) {
   try {
-    await put(knowledgePath(shop, file, offset), bytes, { access:'private', allowOverwrite:false,
+    await put(knowledgePath(shop, file, offset), bytes, { ...privateBlob, allowOverwrite:false,
       contentType:'application/octet-stream', abortSignal:AbortSignal.timeout(8000) });
   } catch (error) {
     const stored = await loadKnowledgeChunk(shop, file, offset).catch(() => null);

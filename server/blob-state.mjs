@@ -3,22 +3,30 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 import { AppError } from './errors.mjs';
 
-const options = { access: 'private' };
 const bareTag = (tag) => tag?.replace(/^W\//, '').replace(/^"|"$/g, '');
 
 export function blobState(mode) {
   const live = mode === 'live';
   const path = live ? 'official-test/state.json' : 'fixture/otmetka.sqlite';
+  const credentials = process.env.BLOB_READ_WRITE_TOKEN ? { token:process.env.BLOB_READ_WRITE_TOKEN } : {};
+  const options = { ...credentials, access: 'private' };
 
   async function read() {
     for (let attempt = 0; attempt < 3; attempt++) {
       let metadata;
-      try { metadata = await head(path, { abortSignal: AbortSignal.timeout(6000) }); }
+      try { metadata = await head(path, { ...credentials, abortSignal: AbortSignal.timeout(6000) }); }
       catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
       }
-      const blob = await get(path, { ...options, useCache: false, abortSignal: AbortSignal.timeout(6000) });
+      let blob;
+      try {
+        blob = await get(metadata.url, { ...options, useCache: false, abortSignal: AbortSignal.timeout(6000) });
+      } catch (error) {
+        if (attempt === 2 || !/Failed to fetch blob: (429|50[0234])\b/.test(error.message || '')) throw error;
+        await pause(150 * (attempt + 1));
+        continue;
+      }
       const { etag } = metadata;
       if (!etag || !blob?.stream || bareTag(etag) !== bareTag(blob.blob?.etag)) {
         await blob?.stream?.cancel();

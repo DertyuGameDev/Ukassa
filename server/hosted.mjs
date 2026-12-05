@@ -59,6 +59,7 @@ function failure(output, error, stage) {
         : /permission|forbidden|unauthorized/i.test(message) ? 'access' : undefined;
     const frame = String(error.stack || '').split('\n').slice(1).find((line) => /\/server\/[a-z-]+\.mjs:\d+/.test(line));
     console.error(JSON.stringify({ event:'hosted_request', stage, kind:error.constructor?.name || error.name, reason,
+      upstreamStatus:message.match(/Failed to fetch blob: (\d{3})/)?.[1],
       code:/^[A-Z_\d]{1,48}$/.test(error.code || '') ? error.code : undefined,
       detail:typeof error.errcode === 'number' ? error.errcode : undefined,
       frame:frame?.match(/\/server\/[a-z-]+\.mjs:\d+/)?.[0] }));
