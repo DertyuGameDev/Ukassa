@@ -1,4 +1,10 @@
 (() => {
+  if (location.pathname === '/style-bridge.html') {
+    try {
+      if (window.parent === window || window.parent.location.origin !== location.origin ||
+          window.parent.location.pathname !== '/options.html') return;
+    } catch { return; }
+  }
   const limit = 10_000;
   const bodyLimit = 3_800_000;
   const encoder = new TextEncoder();
@@ -28,7 +34,7 @@
     });
   }
 
-  function read({ signal, progress }) {
+  function readNative({ signal, progress }) {
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
       let port;
@@ -86,6 +92,32 @@
       try { port.postMessage({ kind: 'collectStyle', limit }); }
       catch { finish(new Error(disconnected)); }
     });
+  }
+
+  async function read(options) {
+    if (typeof chrome.runtime.connectNative === 'function') return readNative(options);
+    if (location.pathname === '/style-bridge.html') throw new Error(disconnected);
+    const { signal } = options;
+    signal.throwIfAborted();
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.title = 'Подключение к Bratan';
+    const loaded = Promise.withResolvers();
+    const abort = () => loaded.reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    frame.addEventListener('load', loaded.resolve, { once: true });
+    frame.src = chrome.runtime.getURL('style-bridge.html');
+    document.body.append(frame);
+    try {
+      await loaded.promise;
+      signal.throwIfAborted();
+      const reader = frame.contentDocument && frame.contentWindow.watsonTelegramStyle;
+      if (!reader) throw new Error(disconnected);
+      return await reader.read(options);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      frame.remove();
+    }
   }
 
   globalThis.watsonTelegramStyle = { read, toRequestSamples };
