@@ -139,6 +139,9 @@
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
   const transientAnalysisErrors = new Set(['offline', 'storage', 'storage_busy', 'model_timeout', 'codex_unavailable', 'codex_output']);
   const analysisRetryDelay = 2_000;
+  const recentReplyDelay = 240;
+  const recentReplyLimit = 36;
+  const bratanRetryDelay = 1_500;
   const dismissed = new Set();
   let running;
   let pausedRead;
@@ -422,7 +425,8 @@
     let status = 'Ждём сообщения';
     if (summary?.phase === 'reading') status = summary.count ? `Читаем историю · ${numberOfMessages.format(summary.count)}` : 'Читаем историю…';
     if (summary?.phase === 'model') status = summary.first ? 'Готовим первое сообщение…' : 'Сверяем с базой…';
-    if (summary?.phase === 'ready') status = summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
+    if (summary?.phase === 'ready') status = summary.preview ? 'Ответ по последним сообщениям · Уточняем…'
+      : summary.first ? '' : (summary.complete ? 'Прочитано · ' : 'Доступная часть · ') + numberOfMessages.format(summary.count);
     if (summary?.phase === 'failed') status = 'Сверка недоступна';
     write('conversation-status', status);
     const hasVersions = !!(hasDraft && factsVersion(result));
@@ -608,9 +612,14 @@
     if (!state.opened || !eligible(state.knowledge)) return;
     const observed = rememberHistory();
     if (running && observed?.atEnd && observed.history === running.history && observed.history.buyer &&
-        ['reading', 'model'].includes(state.suggestion?.phase) && newerMarker(observed.history.buyer, state.suggestion.marker)) {
+        (state.suggestion?.preview || ['reading', 'model'].includes(state.suggestion?.phase)) &&
+        newerMarker(observed.history.buyer, state.suggestion.marker)) {
       running.controller.abort();
       running = null;
+      if (state.suggestion.preview) {
+        state.suggestion = observed.history.suggestion || null;
+        render();
+      }
     }
     if (pendingRead || running) return;
     pendingRead = setTimeout(() => {
@@ -701,14 +710,18 @@
     return { history, atEnd: window.atEnd };
   }
 
-  async function conversation(run, messages, complete) {
+  async function conversation(run, messages, complete, fast = false) {
     const rows = cleanMessages(messages);
     if (!rows.length) return null;
-    const base = { org: run.org, chat: run.chat, complete };
+    const base = { org: run.org, chat: run.chat, complete, ...(fast && { latency: 'fast' }) };
     const send = async (phase, messages, summaries) => {
       if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
       return api('/api/conversation', { ...base, phase, messages, summaries, ...(phase === 'reply' && { includeEvidence: true }) });
     };
+    if (fast) {
+      const reply = await send('reply', rows.slice(-recentReplyLimit), []);
+      return { ...reply, orderSummaries: [] };
+    }
     const digests = new Map();
     async function digest(messages, summaries) {
       const key = JSON.stringify([complete, messages, summaries]);
@@ -756,7 +769,7 @@
     showCard(card);
   }
 
-  async function telegramHistory(run, peer, progress, signal) {
+  async function telegramHistory(run, peer, progress, signal, onRecent) {
     const cached = run.history.remote;
     const messages = new Map();
     let beforeId;
@@ -784,12 +797,13 @@
         return { messages, complete: false };
       }
       if (next !== null && !afterHistoryClear(String(next), run.history.clearedThrough)) break;
+      if (!beforeId && next !== null) onRecent(orderedHistory(messages));
       beforeId = next;
     } while (beforeId);
     return { messages, complete: true };
   }
 
-  async function collectChatHistory(run, peer, onProgress) {
+  async function collectChatHistory(run, peer, onProgress, onRecent) {
     const history = run.history;
     const newestBeforeRead = history.buyer;
     if (peer) {
@@ -802,11 +816,12 @@
         });
       });
       try {
-        const remote = await Promise.race([telegramHistory(run, peer, onProgress, signal), interruption]);
+        const remote = await Promise.race([telegramHistory(run, peer, onProgress, signal, onRecent), interruption]);
         if (remote.interrupted) return remote;
         if (run.current()) {
           history.remote = remote;
           history.remoteTried = true;
+          history.remoteRetryAt = 0;
         }
         const messages = orderedHistory(remote.messages);
         const remoteBuyer = messages.findLast(({ role }) => role === 'buyer')?.id;
@@ -815,6 +830,7 @@
       } catch (error) {
         if (!run.current() || !['telegram_unavailable', 'telegram_disabled'].includes(error.code)) throw error;
         history.remoteTried = true;
+        if (error.code === 'telegram_unavailable') history.remoteRetryAt = performance.now() + bratanRetryDelay;
       } finally {
         waiting.abort();
       }
@@ -832,6 +848,17 @@
     }
     const complete = read.complete || history.ranges.some(({ ids, start, end }) => start && end && ids.has(history.latest));
     return { messages: orderedHistory(messages), complete };
+  }
+
+  function reusablePreview(preview, messages, buyer) {
+    const result = preview?.result;
+    if (!result?.draft || result.orderRequested || preview.buyer.id !== buyer.id ||
+        result.checks?.some(({ status }) => status !== 'confirmed') ||
+        !(result.checks?.length || result.evidence?.length)) return false;
+    const recent = cleanMessages(preview.messages).slice(-recentReplyLimit);
+    const complete = cleanMessages(messages);
+    return recent.length === complete.length && recent.every(({ role, text }, index) =>
+      role === complete[index].role && text === complete[index].text);
   }
 
   async function processHistory() {
@@ -853,7 +880,8 @@
       if (!newerMarker(marker, pausedRead.marker)) return;
       pausedRead = null;
     }
-    const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
+    const peer = state.telegramHistory && performance.now() >= (history.remoteRetryAt || 0) &&
+      /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
     const prior = state.suggestion || history.suggestion;
     if (!state.suggestion && prior) {
       state.suggestion = prior;
@@ -870,6 +898,32 @@
     state.suggestion = record;
     state.message = '';
     running = run;
+    let preview;
+    let previewTimer;
+    const previewReply = (messages) => {
+      const recent = messages.slice(-recentReplyLimit);
+      const buyer = recent.findLast(({ role }) => role === 'buyer');
+      if (preview || !run.current() || !buyer?.text || buyer.media ||
+          (record.marker && buyer.id !== record.marker) || !newerMarker(buyer.id, history.cursor)) return;
+      preview = { messages: recent, buyer, result: null };
+      void conversation(run, recent, false, true).then((result) => {
+        if (!run.current() || state.suggestion !== record || record.phase === 'ready' || !result ||
+            (record.marker && buyer.id !== record.marker) ||
+            (history.buyer && newerMarker(history.buyer, buyer.id))) return;
+        preview.result = result;
+        if (!result.draft) return;
+        Object.assign(record, result, { phase: 'ready', preview: true, marker: buyer.id, complete: false,
+          question: questionPreview(result.correctedText || buyer.text) });
+        render();
+        announce('Черновик готов');
+      }).catch(() => {});
+    };
+    const keepPreview = () => {
+      if (!record.preview) return;
+      Object.assign(record, { preview: false, complete: false, count: preview.messages.length });
+      history.read ??= { messages: preview.messages, complete: false, buyer: record.marker };
+      Object.assign(history, { cursor: record.marker, suggestion: record, recheck: false, retry: null, failed: null });
+    };
     render();
     try {
       if (!(await rpc({ kind: 'active', href: location.href }))?.data || !run.current()) return;
@@ -896,11 +950,18 @@
             render();
           }
         };
+        const onRecent = (messages) => {
+          previewTimer = setTimeout(() => previewReply(savedHistory(history, { messages, complete: false }).messages), recentReplyDelay);
+        };
         const { messages, complete, interrupted, newestBeforeRead } = replay ? savedHistory(history, replay) :
-          await collectChatHistory(run, peer, onProgress);
+          await collectChatHistory(run, peer, onProgress, onRecent);
+        clearTimeout(previewTimer);
         if (!run.current()) return;
         if (interrupted) {
-          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || history.buyer };
+          if (interrupted === 'user') {
+            pausedRead = { marker: newestBeforeRead || history.buyer };
+            keepPreview();
+          }
           return;
         }
         if (!messages.length) {
@@ -912,8 +973,9 @@
         if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
         history.read = { messages, complete, buyer: buyer.id };
         const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
-        Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id,
-          question: questionPreview(buyer.text) });
+        const showingPreview = record.preview && record.marker === buyer.id;
+        Object.assign(record, { preview: showingPreview, phase: showingPreview ? 'ready' : 'model', count: messages.length,
+          complete, marker: buyer.id, question: questionPreview(buyer.text) });
         render();
         let contextMessages = messages;
         if (attachment && buyer.id === mediaId) {
@@ -928,9 +990,13 @@
           }
         }
         if (!run.current() || superseded()) return;
-        const result = await conversation(run, contextMessages, complete);
+        if (contextMessages.length > 100) previewReply(contextMessages);
+        const result = reusablePreview(preview, contextMessages, buyer) ? preview.result :
+          await conversation(run, contextMessages, complete);
         if (!run.current() || superseded() || !result) return;
-        Object.assign(record, result, { phase: 'ready', ...(result.correctedText && { question: questionPreview(result.correctedText) }) });
+        const editedPreview = record.preview && editedDraftKey === draftKey() && draftEdits.size > 0;
+        Object.assign(record, result, { phase: 'ready', preview: false, complete, ...(editedPreview && { draft: record.draft }),
+          ...(result.correctedText && { question: questionPreview(result.correctedText) }) });
         Object.assign(history, { cursor: buyer.id, failed: null, retry: null, suggestion: record, recheck: false });
         render();
         if (result.orderRequested) await prepareOrder(run, contextMessages, result);
@@ -945,7 +1011,8 @@
           state.knowledge = null;
           lastSync = 0;
         } else {
-          if (record.phase !== 'ready') {
+          if (record.preview && (transientAnalysisErrors.has(error.code) || error.code === 'rate_limit')) keepPreview();
+          if (record.phase !== 'ready' || record.preview) {
             if (record.marker && transientAnalysisErrors.has(error.code) && history.retry?.marker !== record.marker) {
               history.retry = { marker: record.marker, at: performance.now() + analysisRetryDelay };
             } else if (record.marker) history.failed = record.marker;
@@ -956,9 +1023,11 @@
         }
       }
     } finally {
+      clearTimeout(previewTimer);
       if (running === run) {
         running = null;
-        if (state.suggestion === record && ['reading', 'model'].includes(record.phase)) state.suggestion = prior || null;
+        if (state.suggestion === record && (['reading', 'model'].includes(record.phase) ||
+            record.preview && record.phase !== 'failed')) state.suggestion = prior || null;
         render();
         if (record.marker && newerMarker(history.buyer, record.marker)) planRead();
       }

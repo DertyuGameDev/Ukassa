@@ -200,6 +200,7 @@ try {
   assert.equal(requests.length, 2);
 
   provider = 'initial';
+  await page.waitForTimeout(1_500);
   await setWindow([...standard, outgoing, incoming, newBuyer], true);
   await status('Прочитано · 13');
   assert.deepEqual(pages, [null, null, null, 20]);
@@ -255,6 +256,7 @@ try {
 
   const otherFollowUp = { id: 41, role: 'buyer', text: 'Как проходит консультация?' };
   remoteAddOnHistory = [sentAddOn, otherFollowUp];
+  await page.waitForTimeout(1_500);
   await setWindow([otherBuyer, otherFollowUp], true);
   await status('Прочитано · 2');
   assert.equal(await list.locator('[data-message-id="34"]').count(), 0);
