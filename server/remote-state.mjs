@@ -54,8 +54,13 @@ export function remoteState(base, key, mode, { demo } = {}) {
   async function read() {
     const response = await send(snapshotPath, 'GET', 404);
     if (response.status === 404) {
-      await response.body?.cancel().catch(() => {});
-      return null;
+      if (/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
+        const problem = await decode(response).catch(() => null);
+        if (problem?.code === 'snapshot_missing') return null;
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+      throw remoteError('REMOTE_STATE_HTTP_404');
     }
     const value = await decode(response);
     if (!hasTag(value)) throw remoteError('REMOTE_STATE_INVALID_RESPONSE');
