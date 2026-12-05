@@ -8,7 +8,9 @@
 
 ## Проверить в Telegram WebA на Mac
 
-Облачную сборку 0.1.5 можно загрузить из приватного релиза. Распакуйте `watson-ai-extension.zip`, загрузите папку через `chrome://extensions` и откройте настройки. Войдите через ЮKassa и выберите подключённый тестовый магазин. В Telegram WebA нажмите «Watson.ai». После подключения базы можно выбрать «Новый заказ», открыть «Тестовые примеры» и запустить «Тестовое пробное занятие» на 19,90 ₽. [Релиз](https://github.com/DertyuGameDev/Ukassa/releases/tag/v0.1.5) · [Telegram WebA](https://web.telegram.org/a/)
+Облачную сборку 0.1.5 можно загрузить из приватного релиза. Распакуйте `watson-ai-extension.zip`, загрузите папку через `chrome://extensions` и откройте настройки. Нажмите «Войти в демо». В Telegram WebA откройте Watson.ai, выберите «Новый заказ» и разберите пример «Тестовое пробное занятие» на 19,90 ₽. Подтвердите сумму и завершите платёж в симуляторе. [Релиз](https://github.com/DertyuGameDev/Ukassa/releases/tag/v0.1.5) · [Telegram WebA](https://web.telegram.org/a/)
+
+Демо-вход даёт отдельный профиль на семь дней с учебным каталогом, симулированной оплатой и собственной базой. В демо-базу можно загрузить до шести версий тестовых файлов размером до 128 КБ каждая. Для доступа к официальному тестовому магазину используйте вход через ЮKassa или ключ сотрудника.
 
 ### Настроить источники компании
 
@@ -72,6 +74,8 @@ npm run demo:api -- --confirm --wait
 Задайте `APP_PUBLIC_ORIGIN`, `APP_ALLOWED_ORIGINS`, ключи сотрудников и интеграций и конфигурацию бизнеса через `APP_BUSINESSES_FILE` или `APP_BUSINESSES_JSON`. Для официального тестового магазина установите `APP_MODE=live` и храните токен как секрет Vercel. Параметры `MODEL_PROVIDER=codex`, `MODEL_CODEX_URL` и `MODEL_API_KEY` подключают авторизованный HTTPS-маршрут к Codex CLI на Mac. Для облачного разбора нужны работающие Mac и туннель. [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode)
 
 Для входа через ЮKassa настройте `YOOKASSA_OAUTH_CLIENT_ID` и `YOOKASSA_OAUTH_CLIENT_SECRET` в Vercel и зарегистрируйте callback `/auth/yookassa/callback` на HTTPS-адресе интегратора. База может использовать приватный Vercel Blob или свой HTTPS-сервис состояния. Для сервиса задайте `WATSON_STATE_URL` в Vercel, `WATSON_STATE_DIRECTORY` на Mac и одинаковый серверный `WATSON_STATE_BRIDGE_KEY` в обоих окружениях. [OAuth ЮKassa](https://yookassa.ru/developers/solutions-for-platforms/partners-api/oauth/basics) · [Vercel Blob](https://vercel.com/docs/vercel-blob/private-storage)
+
+Для демо на Vercel добавьте случайный секрет `APP_DEMO_SECRET` длиной от 32 символов и подключите HTTPS-сервис состояния. Для каждой демо-сессии сервис ведёт отдельный снимок. В промышленном режиме ключи ЮKassa и Codex используются только в авторизованном профиле магазина.
 
 Соберите расширение через `npm run build:extension -- --origin=https://ukassa-otmetka.vercel.app`. В настройках можно ввести ключ или выбрать выданный администратором файл доступа с полями `origin` и `key`. Для официального прогона используйте `npm run demo:api -- config/api-dialogue-official.json --confirm --wait`. Пример создаёт тестовый платёж на 19,90 ₽. Проведите его на странице ЮKassa тестовой картой. Статус доступен через `check` и карточку в Telegram WebA. [Готовность облачного стенда](https://ukassa-otmetka.vercel.app/healthz) · [OpenAPI](https://ukassa-otmetka.vercel.app/openapi.json) · [Тестовые карты ЮKassa](https://yookassa.ru/developers/payment-acceptance/testing-and-going-live/testing)
 

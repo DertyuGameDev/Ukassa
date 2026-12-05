@@ -40,6 +40,10 @@ curl -fsS "$BASE_URL/api/v1/analyze" \
   ]}"</code></pre>
       <p>На тестовом стенде этот пример даёт <code>1990</code> копеек. Возьмите <code>card.id</code>, <code>card.version</code> и <code>card.approval</code> для подтверждения. Ссылка появится в <code>payment.url</code>, факт завершения — в <code>payment.completion</code>.</p>
     </section>
+    <section aria-labelledby="demo-login"><h2 id="demo-login">Демо-профиль</h2>
+      <p>В настройках расширения нажмите «Войти в демо». На семь дней откроется отдельный магазин с учебным каталогом. В нём можно разобрать пробное занятие на 19,90 ₽, подтвердить заказ, оплатить в симуляторе и проверить статус. Для базы используйте тестовые файлы до 128 КБ.</p>
+      <p>API-клиент может проверить <code>GET /api/v1/demo/config</code> и отправить <code>POST /api/v1/demo/login</code> с пустым JSON-объектом. Передавайте выданный <code>token</code> как Bearer и берите <code>org</code> из <code>/api/v1/session</code>. В демо работают учебный разбор и симулятор платежей.</p>
+    </section>
     <section aria-labelledby="routes"><h2 id="routes">Методы</h2>
       <div class="table-wrap"><table><thead><tr><th scope="col">Метод</th><th scope="col">Назначение</th></tr></thead><tbody>
         <tr><td><code>GET /healthz</code></td><td>Готовность и режим. Доступен без ключа.</td></tr>
