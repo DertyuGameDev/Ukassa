@@ -23,6 +23,24 @@ test('sales evidence ignores indexes, tests and scenario rows and retains prose 
   ]);
 });
 
+test('plain-text contents entries are excluded and the first policy rule is retained', () => {
+  const coverage = 'Полис Маяк покрывает повреждение учебного оборудования.';
+  const quote = 'Страховая премия за полис составляет 1 490 ₽.';
+  for (const heading of ['Оглавление', 'Содержание:']) {
+    const excerpt = [
+      heading,
+      'Условия полиса ............ 2',
+      'Кража и возмещение по полису Маяк — 4',
+      'Исключения \t8',
+      '',
+      coverage,
+      quote
+    ].join('\n');
+    const facts = salesEvidence([{ name: 'Правила полиса Маяк.txt', excerpt }]);
+    assert.deepEqual(facts.map((fact) => fact.quote), [coverage, quote]);
+  }
+});
+
 test('recognizable CSV and Markdown table cells become readable facts with verbatim citations', () => {
   const sources = [
     { name: 'Прайс.csv', excerpt: [
@@ -37,19 +55,35 @@ test('recognizable CSV and Markdown table cells become readable facts with verba
     { name: 'Заготовка.md', excerpt: '{"coverage":"Полис действует 365 дней."}' }
   ];
   const facts = salesEvidence(sources);
-  assert.deepEqual(facts.map(({ text, context }) => [text, context]), [
+  const conditions = facts.filter(({ kind }) => kind !== 'product');
+  assert.deepEqual(conditions.map(({ text, context }) => [text, context]), [
     ['Покрытие для «Спортивный полис» — Травмы, включая переломы, на любительских тренировках.', 'Спортивный полис'],
     ['Цена для «Спортивный полис» (₽) — 1200.', 'Спортивный полис'],
     ['Срок для «Полис для поездок» — 30 дней.', 'Полис для поездок'],
     ['Исключения для «Полис для поездок» — Профессиональные соревнования.', 'Полис для поездок']
   ]);
-  assert.equal(facts[0].quote, 'Травмы, включая переломы,\r\nна любительских тренировках');
-  assert.equal(facts[2].quote, '**30 дней**');
-  assert.deepEqual(facts.map(({ statement }) => statement), [
+  assert.equal(conditions[0].quote, 'Травмы, включая переломы,\r\nна любительских тренировках');
+  assert.equal(conditions[2].quote, '**30 дней**');
+  assert.deepEqual(conditions.map(({ statement }) => statement), [
     'Покрытие — Травмы, включая переломы, на любительских тренировках.',
     'Цена (₽) — 1200.',
     'Срок — 30 дней.',
     'Исключения — Профессиональные соревнования.'
+  ]);
+  assert.deepEqual(facts.filter(({ kind }) => kind === 'product').map(({ quote }) => quote), ['Спортивный полис', 'Полис для поездок']);
+  assert(facts.every(({ sourceIndex, quote }) => sources[sourceIndex].excerpt.includes(quote)));
+});
+
+test('tabular excerpts from XLSX preserve cell quotes and exclude test workbooks', () => {
+  const excerpt = 'Продукт\tПокрытие\tЦена\r\nПолис Маяк\t"Травмы на тренировках,\r\nвключая переломы"\t1250 ₽';
+  const sources = [
+    { name: '04-Проверки.xlsx', excerpt },
+    { name: 'Архив.xlsx', excerpt: 'Продукт\tПокрытие\tТест-кейс\nПолис Маяк\tТравмы\tНет выплаты' },
+    { name: 'Полисы.XLSX', excerpt }
+  ];
+  const facts = salesEvidence(sources);
+  assert.deepEqual(facts.map(({ sourceIndex, kind, quote }) => [sourceIndex, kind, quote]), [
+    [2, 'coverage', 'Травмы на тренировках,\r\nвключая переломы'], [2, 'price', '1250 ₽'], [2, 'product', 'Полис Маяк']
   ]);
   assert(facts.every(({ sourceIndex, quote }) => sources[sourceIndex].excerpt.includes(quote)));
 });

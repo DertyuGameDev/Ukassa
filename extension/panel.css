@@ -14,10 +14,20 @@
   --danger: #a32135;
   --brand-blue: #156abd;
   --chrome: #f3f7fc;
-  --glass-fill: rgb(236 245 255 / 68%);
-  --glass-edge: rgb(177 201 231 / 74%);
-  --glass-reflection: rgb(255 255 255 / 76%);
+  --glass-fill: rgb(234 245 255 / 56%);
+  --glass-edge: rgb(177 201 231 / 63%);
+  --glass-reflection: rgb(255 255 255 / 84%);
+  --glass-sheen: rgb(255 255 255 / 23%);
+  --glass-rim: rgb(93 157 226 / 35%);
   --glass-shadow: 0 14px 36px rgb(21 46 79 / 15%), 0 3px 8px rgb(21 46 79 / 6%);
+  --glass-blur: 13px;
+  --glass-brightness: 1.04;
+  --glass-tile: rgb(248 250 253 / 43%);
+  --glass-accent: rgb(211 229 252 / 52%);
+  --segment-track: rgb(153 182 218 / 19%);
+  --segment-fill: rgb(237 249 255 / 46%);
+  --segment-sheen: rgb(255 255 255 / 75%);
+  --segment-edge: rgb(119 169 225 / 55%);
   --watson-fill: rgb(222 235 253 / 66%);
   --watson-edge: rgb(41 97 177 / 18%);
   --watson-hover: #e3eeff;
@@ -47,7 +57,7 @@
   --surface: #222b38;
   --selected: #2a3749;
   --text: #f1f5fb;
-  --muted: #bbc8da;
+  --muted: #c6d3e4;
   --border: #465368;
   --accent: #90b8ff;
   --link: #b8d7ff;
@@ -58,10 +68,19 @@
   --danger: #ff9aa7;
   --brand-blue: #81c5ff;
   --chrome: #1e2735;
-  --glass-fill: rgb(18 27 43 / 73%);
-  --glass-edge: rgb(164 194 233 / 36%);
-  --glass-reflection: rgb(194 216 248 / 24%);
+  --glass-fill: rgb(12 19 34 / 29%);
+  --glass-edge: rgb(154 195 232 / 35%);
+  --glass-reflection: rgb(222 241 255 / 55%);
+  --glass-sheen: rgb(160 213 251 / 12%);
+  --glass-rim: rgb(107 172 239 / 36%);
   --glass-shadow: 0 14px 38px rgb(5 12 23 / 40%), 0 3px 9px rgb(5 12 23 / 22%);
+  --glass-brightness: .75;
+  --glass-tile: rgb(17 24 40 / 34%);
+  --glass-accent: rgb(42 83 134 / 36%);
+  --segment-track: rgb(10 16 32 / 32%);
+  --segment-fill: rgb(109 166 232 / 30%);
+  --segment-sheen: rgb(219 242 255 / 40%);
+  --segment-edge: rgb(164 204 252 / 45%);
   --watson-fill: rgb(43 75 119 / 72%);
   --watson-edge: rgb(139 179 231 / 26%);
   --watson-hover: #304c73;
@@ -128,10 +147,26 @@
 }
 @supports (backdrop-filter: blur(1px)) {
   .ot-root :is(.panel, .launcher) {
+    --tile: var(--glass-tile);
+    --watson-fill: var(--glass-accent);
     border-color: var(--glass-edge);
-    background: linear-gradient(165deg, color-mix(in srgb, var(--glass-reflection) 28%, transparent), transparent 43%), var(--glass-fill);
-    backdrop-filter: blur(26px) saturate(155%);
-    box-shadow: inset 0 1px 0 var(--glass-reflection), var(--glass-shadow);
+    background: radial-gradient(120% 85% at 2% 0%, var(--glass-sheen), transparent 64%), var(--glass-fill);
+    backdrop-filter: blur(var(--glass-blur)) saturate(155%) brightness(var(--glass-brightness));
+  }
+  .ot-root .panel .field { background: color-mix(in srgb, var(--bg) 63%, transparent); }
+}
+@supports (backdrop-filter: blur(1px)) and (mask-composite: exclude) {
+  .ot-root :is(.panel, .launcher)::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    inset: 1px;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(146deg, var(--glass-reflection), transparent 28% 65%, var(--glass-rim));
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
   }
 }
 .ot-root .launcher {
@@ -146,7 +181,7 @@
   transition: background-color 140ms, transform 140ms;
 }
 .ot-root .launcher .mark { border-radius: 50%; }
-.ot-root .launcher:hover { background-color: var(--bg); }
+.ot-root .launcher:hover { box-shadow: inset 0 0 0 1px var(--glass-edge), var(--glass-shadow); }
 .ot-root .launcher:active { transform: translateY(1px); }
 .ot-root .panel {
   display: flex;
@@ -226,8 +261,8 @@
   grid-template-columns: repeat(2, var(--icon-size));
   margin-inline-end: 3px;
   border-radius: 100px;
-  background: color-mix(in srgb, var(--selected) 72%, transparent);
-  box-shadow: inset 0 0 0 1px var(--watson-edge);
+  background: var(--segment-track);
+  box-shadow: inset 0 1px 3px rgb(6 18 40 / 19%), inset 0 0 0 1px var(--watson-edge);
 }
 .ot-root .dock-positions::before {
   content: '';
@@ -236,10 +271,10 @@
   inset-block: 2px;
   inset-inline-start: 2px;
   inline-size: calc(var(--icon-size) - 4px);
-  border: 1px solid var(--watson-edge);
+  border: 1px solid var(--segment-edge);
   border-radius: inherit;
-  background: color-mix(in srgb, var(--bg) 62%, var(--watson-fill));
-  box-shadow: inset 0 1px 0 var(--glass-reflection), 0 1px 3px color-mix(in srgb, var(--watson-text) 16%, transparent);
+  background: linear-gradient(145deg, var(--segment-sheen), transparent 68%), var(--segment-fill);
+  box-shadow: inset 0 -1px 1px var(--glass-rim), 0 1px 4px rgb(7 20 39 / 25%);
   transform: translateX(var(--icon-size));
   transition: transform 165ms var(--arrival);
   pointer-events: none;
@@ -305,6 +340,20 @@
   margin-block-end: 3px;
   padding-block-end: 8px;
   border-block-end: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+}
+.ot-root .factcheck-question {
+  display: -webkit-box;
+  padding: 5px 8px;
+  border-inline-start: 1px solid var(--glass-edge);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--watson-fill) 55%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.42;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .ot-root #factcheck-empty { font-size: 12px; }
 .ot-root .suggestion-draft {
@@ -450,7 +499,7 @@
 .ot-root .settings-layout pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px; background: var(--surface); border-radius: var(--radius); }
 
 @media (max-width: 555px) {
-  .ot-root { --gutter: 8px; --anchor-top: max(60px, env(safe-area-inset-top)); }
+  .ot-root { --gutter: 8px; --anchor-top: max(60px, env(safe-area-inset-top)); --glass-blur: 10px; }
   .ot-root :is(.dock-positions, .dock-resize) { display: none; }
   .ot-root .panel, .ot-root[data-dock-side=left] .panel {
     inset-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right));
@@ -475,4 +524,7 @@
 }
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .ot-root :is(.panel, .launcher) { background: var(--bg); backdrop-filter: none; border-color: var(--outline); }
+  .ot-root :is(.panel, .launcher)::before { content: none; }
+  .ot-root .panel .field { background: var(--bg); }
+  .ot-root .dock-positions::before { background: var(--selected); border-color: currentColor; box-shadow: none; }
 }

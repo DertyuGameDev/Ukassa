@@ -118,6 +118,22 @@ test('a short request to clarify every condition retains the coverage from the c
   ]);
 });
 
+test('compensation questions require an explicitly requested risk in the citation', () => {
+  const damaged = candidate(0, 'Полис Маяк покрывает повреждение учебного оборудования.', 'Маяк');
+  const theft = candidate(0, 'Полис Маяк покрывает кражу оборудования с выплатой до 50 000 ₽.', 'Маяк');
+  for (const question of [
+    'Какое возмещение по полису Маяк за кражу?',
+    'Какое возмещение по полису Маяк за кражу учебного оборудования?'
+  ]) {
+    const dialogue = salesDialogue({ messages: [buyer(question)] });
+    assert.deepEqual(dialogue.fields, [{ id: 'coverage', label: 'Покрытие' }]);
+    assert.deepEqual(selectSalesFacts(dialogue, [damaged]), []);
+    assert.deepEqual(selectSalesFacts(dialogue, [damaged, theft]), [{ ...theft, field: 'coverage' }]);
+  }
+  const exclusions = salesDialogue({ messages: [buyer('Когда нет возмещения по полису Маяк?')] });
+  assert.deepEqual(exclusions.fields, [{ id: 'exclusions', label: 'Исключения' }]);
+});
+
 test('general follow-ups select literal facts about the current product and newest question', () => {
   const proposal = staff('Предлагаю курс «Акварель».');
   const pottery = candidate(0, 'Курс «Керамика» подходит детям.', 'Акварель.txt');

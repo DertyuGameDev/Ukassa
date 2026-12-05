@@ -57,7 +57,7 @@ try {
       size: bytes.length, offset: 0, data: bytes.toString('base64') });
     return id;
   }
-  const sourceId = await addSource(courses, 'Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.');
+  const sourceId = await addSource(courses, 'Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место. Тариф «Стандарт» включает две встречи с преподавателем.');
   await addSource(studio, 'Прайс ателье. Тариф «Стандарт» стоит 1650 ₽ за место.');
   knowledge.manage(courses, { sourceId, action: 'disable' });
   await page.reload();
@@ -117,8 +117,19 @@ try {
   step('Повторная просьба возвращает ту же ссылку, слова клиента оставляют pending');
   await hold();
 
-  await page.evaluate(() => window.append('buyer', 'Нет, спасибо'));
+  const question = 'Что входит в тариф «Стандарт»?';
+  await page.evaluate((text) => window.append('buyer', text), question);
   await inspectHistory(6);
+  const factcheck = panel.locator('#factcheck');
+  assert.equal(await factcheck.locator('#factcheck-question').textContent(), question);
+  assert.match(await factcheck.locator('#verified-sources').textContent(), /две встречи с преподавателем/u);
+  assert.match(await suggestion.textContent(), /две встречи с преподавателем/u);
+  assert.doesNotMatch(await suggestion.textContent(), /Ссылка на оплату/u);
+  assert.equal(await link.getAttribute('href'), originalUrl);
+  step('Фактчек новой входящей реплики показывает содержание тарифа рядом с черновиком');
+
+  await page.evaluate(() => window.append('buyer', 'Нет, спасибо'));
+  await inspectHistory(7);
   await inspectPayment('Платёж ожидается');
   assert.equal(await suggestion.isVisible(), false);
   assert.equal(await panel.locator('#draft-actions').isVisible(), false);

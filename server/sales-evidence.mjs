@@ -1,5 +1,7 @@
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
+const contentsTitle = /^(?:оглавление|содержание|table of contents)\s*:?$/iu;
+const contentsEntry = /(?:[.…]{2,}|[-–—]|\t|\s(?:стр\.?|страница|page))\s*\d+(?:\s*[-–—]\s*\d+)?$/iu;
 const scenarioHeader = /(?:^|[^\p{L}])(?:сценари[ийяев]+|тест[-_ ]?кейс[ыаов]*|пример[ыа]?|ожидаемый результат|шаги теста|scenario|test case|case description|expected result|fixture)(?=$|[^\p{L}])/iu;
 const placeholder = /\{\{|\$\{|\[\s*(?:укажите|вставьте|заполните|ваш\s|placeholder)|<(?:название|товар|укажите|значение|placeholder)[^>]*>|^(?:todo|tbd|placeholder|заполнить|указать|вставить|описать|пример|сценарий)(?=$|[\s:])/iu;
 const contact = /(?:https?:\/\/|www\.|mailto:|tel:)|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/iu;
@@ -8,6 +10,9 @@ const maximumQuote = 260;
 
 const headings = [
   ['product', /^(?:товар|продукт|услуга|тариф|полис|программа|название|наименование|product|service|plan|name)(?=$|[\s(/])/iu],
+  ['category', /^(?:категория|вид страхования|тип продукта|category)(?=$|[\s(/])/iu],
+  ['description', /^(?:описание|назначение|description|purpose)(?=$|[\s(/])/iu],
+  ['audience', /^(?:для кого|кому подходит|возраст|аудитория|условия участия|eligibility|for whom|age)(?=$|[\s(/])/iu],
   ['coverage', /^(?:покрытие|страховое покрытие|что покрывается|что входит|включено|coverage|covered|benefits)(?=$|[\s(/?])/iu],
   ['duration', /^(?:срок|период|длительность|продолжительность|duration|term|period)(?=$|[\s(,/])/iu],
   ['exclusions', /^(?:исключени[ея]|ограничени[ея]|не покрывается|что не покрывается|exclusions?|limitations?)(?=$|[\s(/?])/iu],
@@ -17,7 +22,8 @@ const headings = [
   ['note', /^(?:код|артикул|id|sku|примечани[ея]|note|единица измерения|валюта|currency)$/iu]
 ];
 const labels = {
-  coverage: 'Покрытие', duration: 'Срок', exclusions: 'Исключения', price: 'Стоимость'
+  description: 'Описание', audience: 'Кому подходит', coverage: 'Покрытие', duration: 'Срок',
+  exclusions: 'Исключения', price: 'Стоимость'
 };
 
 function clean(value) {
@@ -66,26 +72,37 @@ function tableSchema(header) {
   if (names.some((name) => scenarioHeader.test(name))) return null;
   const kinds = names.map(column);
   const attributes = kinds.includes('attribute') && kinds.includes('value');
-  if (!attributes && (!kinds.some((kind) => Object.hasOwn(labels, kind)) || kinds.filter(Boolean).length < 2)) return null;
+  const catalog = kinds.includes('product') && kinds.includes('category');
+  if (!attributes && !catalog && (!kinds.some((kind) => Object.hasOwn(labels, kind)) || kinds.filter(Boolean).length < 2)) return null;
   return { header, kinds };
 }
 
 function tableFacts(schema, row, fallback, raw) {
   if (!row || row.length !== schema.kinds.length) return [];
-  const product = row[schema.kinds.indexOf('product')]?.value;
-  const context = product && !placeholder.test(product) && !contact.test(product) ? product : fallback;
+  const item = row[schema.kinds.indexOf('product')];
+  const product = item?.value && !placeholder.test(item.value) && !contact.test(item.value) ? item.value : '';
+  const context = product || fallback;
+  const category = row[schema.kinds.indexOf('category')]?.value;
   const attribute = row[schema.kinds.indexOf('attribute')]?.value;
-  return row.flatMap(({ quote: cellQuote, value }, index) => {
+  const facts = row.flatMap(({ quote: cellQuote, value }, index) => {
     const kind = schema.kinds[index] === 'value' ? column(attribute || '') : schema.kinds[index];
     const quote = cellQuote.length >= 5 ? cellQuote : raw.trim();
-    if (!Object.hasOwn(labels, kind) || !usable(quote, value, kind === 'price' || kind === 'duration')) return [];
+    if (!Object.hasOwn(labels, kind) || !usable(quote, value, ['price', 'duration', 'audience'].includes(kind))) return [];
     const heading = schema.kinds[index] === 'value' ? attribute : schema.header[index].value;
     const [labelPart, unit] = heading.split(/,\s*/u, 2);
     const label = /[?:]/u.test(labelPart) ? labels[kind] : labelPart.charAt(0).toUpperCase() + labelPart.slice(1);
-    const descriptor = context === product && product ? ' для «' + product + '»' : '';
+    const descriptor = product ? ' для «' + product + '»' : '';
     const suffix = (unit ? ' (' + unit + ')' : '') + ' — ' + value + (/[.!]$/u.test(value) ? '' : '.');
-    return [{ quote, text: label + descriptor + suffix, context, statement: label + suffix }];
+    return [{ quote, text: label + descriptor + suffix, context, statement: label + suffix, kind, value, product,
+      category, section: fallback }];
   });
+  const quote = item?.quote.length >= 5 ? item.quote : raw.trim();
+  if (product && (facts.length || category) && usable(quote, product)) {
+    const description = facts.find(({ kind }) => kind === 'description')?.value;
+    facts.push({ quote, text: 'В каталоге есть «' + product + '».', context, kind: 'product', product,
+      category, section: [description, fallback].filter(Boolean).join(' ') });
+  }
+  return facts;
 }
 
 function csvFacts(excerpt, name) {
@@ -117,6 +134,7 @@ function proseFacts(excerpt, name) {
   const sections = [];
   let context = name;
   let skippedLevel = 0;
+  let inPlainContents = false;
   let fence;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
@@ -130,6 +148,7 @@ function proseFacts(excerpt, name) {
     const heading = /^(#{1,6})\s+(.+?)\s*#*$/u.exec(line);
     const underline = /^(?:={3,}|-{3,})\s*$/u.exec(lines[index + 1] || '');
     if (heading || underline) {
+      inPlainContents = false;
       const level = heading ? heading[1].length : underline[0].startsWith('=') ? 1 : 2;
       const title = clean(heading?.[2] || line);
       if (underline && !heading) index++;
@@ -140,6 +159,12 @@ function proseFacts(excerpt, name) {
       context = sections.at(-1)?.title || name;
       continue;
     }
+    if (contentsTitle.test(clean(line))) {
+      inPlainContents = true;
+      continue;
+    }
+    if (inPlainContents && contentsEntry.test(line)) continue;
+    inPlainContents = false;
     if (skippedLevel || /^[-*]\s+\[[ xX]\]/u.test(line) || /^[{\[}<]/u.test(line) ||
         /^"(?:[^"\\]|\\.)+"\s*[:,\]}]/u.test(line) || /^\w[\w.-]*\s*[,;\t][^,;\t]+[,;\t]/u.test(line)) continue;
 
@@ -167,7 +192,7 @@ function proseFacts(excerpt, name) {
       const text = clean(quote);
       if (!usable(quote, text) || sectionScaffolding.test(text) || !/\s/u.test(text) ||
           !(/[.!]$/u.test(text) || /\d/u.test(text) ||
-            /(?<!\p{L})(?:действу|покрыва|защища|включа|предусмотр|проход|провод|доступ|стои|дли|работа|возмеща|компенсиру)\p{L}*/iu.test(text))) continue;
+            /(?<!\p{L})(?:действу|покрыва|защища|включа|предусмотр|проход|провод|доступ|стои|дли|работа|возмеща|компенсиру|подход|предназнач|рассчитан|предлага)\p{L}*/iu.test(text))) continue;
       facts.push({ quote, text, context });
     }
   }
@@ -178,7 +203,7 @@ export function salesEvidence(sources) {
   return sources.flatMap(({ name, excerpt }, sourceIndex) => {
     const file = name.split(/[\\/]/u).at(-1);
     if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(excerpt)) return [];
-    const facts = /\.(?:csv|tsv)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
+    const facts = /\.(?:csv|tsv|xlsx)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
     return facts.map((fact) => ({ sourceIndex, ...fact }));
   });
 }
