@@ -7,16 +7,21 @@ import { AppError } from './errors.mjs';
 import { makeApplication } from './http.mjs';
 import { digest, tokenPattern } from './config.mjs';
 import { attachmentBodyLimit, historyBodyLimit } from './assistant.mjs';
+import { KB_REQUEST_BYTES } from './knowledge.mjs';
 
 const database = 'otmetka.sqlite';
 const stateless = new Set(['/', '/docs', '/docs.css', '/openapi.json', '/api/session', '/api/v1/session',
-  '/api/attachment', '/api/v1/attachment', '/api/recommendations', '/api/v1/recommendations']);
+  '/api/attachment', '/api/v1/attachment']);
+const readOnlyPosts = new Set(['/api/recommendations', '/api/v1/recommendations', '/api/knowledge', '/api/v1/knowledge']);
 
 function requestedUrl(request) {
   const url = new URL(request.url, 'https://request.invalid');
   const route = url.searchParams.get('__otmetka_path');
   url.searchParams.delete('__otmetka_path');
-  return (route && url.pathname === '/api/index' ? route : url.pathname) + url.search;
+  const path = route && url.pathname === '/api/index' ? route : url.pathname;
+  const capture = url.searchParams.get('path');
+  if (capture && '/' + capture.replace(/^\//, '') === path) url.searchParams.delete('path');
+  return path + url.search;
 }
 
 async function requestBody(request, sizeLimit = 12_000) {
@@ -66,7 +71,8 @@ export function createHostedHandler(settings, state) {
       const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
       const authorized = tokenPattern.test(bearer) && settings.credentials.has(digest(bearer));
       const bodyLimit = authorized && path.endsWith('/attachment') ? attachmentBodyLimit
-        : authorized && path.endsWith('/recommendations') ? historyBodyLimit : undefined;
+        : authorized && path.endsWith('/recommendations') ? historyBodyLimit
+        : authorized && path.endsWith('/knowledge/file') ? KB_REQUEST_BYTES : undefined;
       const raw = await requestBody(request, bodyLimit);
       const useSnapshot = !stateless.has(path) && (!api || authorized);
       for (let attempt = 0; attempt < 4; attempt++) {
@@ -78,7 +84,7 @@ export function createHostedHandler(settings, state) {
         let next;
         const response = bufferResponse();
         try {
-          if (official && api && useSnapshot && request.method === 'POST') lease = await state.acquire();
+          if (official && api && useSnapshot && request.method === 'POST' && !readOnlyPosts.has(path)) lease = await state.acquire();
           previous = lease || (useSnapshot ? await state.read() : null);
           if (previous?.data) await writeFile(file, previous.data, { mode: 0o600 });
           async function snapshot() {
