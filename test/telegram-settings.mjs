@@ -7,7 +7,9 @@ const env = await launchFixture({ fixtureExtension: false, inspectPanel: true })
 const { page, context, extensionId } = env;
 const optionsUrl = 'chrome-extension://' + extensionId + '/options.html';
 const entry = page.locator('#watson-telegram-settings-entry');
-const dialog = page.locator('#watson-telegram-settings-dialog');
+const settings = page.locator('#watson-telegram-settings-page');
+const heading = page.locator('#watson-telegram-settings-header');
+const sidebar = page.locator('#LeftColumn');
 const frameFor = (prefix) => {
   const matches = (frame) => frame.url().startsWith(prefix);
   return page.frames().find(matches) || page.waitForEvent('framenavigated', { predicate: matches, timeout: 12_000 });
@@ -19,11 +21,28 @@ try {
     <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>WebA settings fixture</title>
     <style>
-      body { margin: 0; font: 16px system-ui; }
+      :root { --color-background: #fff; --color-background-secondary: #e9eff4; --color-text: #162238;
+        --color-text-secondary: #526170; --color-primary: #2355a8; --color-primary-foreground: #fff; }
+      :root.theme-dark { --color-background: #192129; --color-background-secondary: #121b22;
+        --color-text: #f0f3f5; --color-text-secondary: #adb8c6; --color-primary: #9ac0ff;
+        --color-primary-foreground: #162238; color-scheme: dark; }
+      body { margin: 0; color: var(--color-text); font: 16px system-ui; }
       #Main { display: flex; height: 100dvh; }
-      #LeftColumn { width: min(320px, 100vw); }
+      #LeftColumn { width: min(320px, 100vw); height: 100%; background: var(--color-background-secondary); }
+      #Settings, #LeftColumn .Transition_slide { height: 100%; }
+      #MiddleColumn { flex: 1; background: var(--color-background); }
       .Transition_slide-inactive { display: none; }
-      .settings-main-scroll { min-height: 120px; }
+      .left-header { height: 56px; padding-inline: 8px; box-sizing: border-box; display: flex; align-items: center;
+        flex: none; background: var(--color-background); }
+      .settings-main-scroll, .settings-content { height: calc(100% - 56px); overflow: auto; }
+      .settings-main-scroll .profile { height: 260px; }
+      .settings-main-scroll .other-options { height: 920px; }
+      .settings-main-scroll .island { margin: 12px; padding: 6px; border-radius: 12px; background: var(--color-background); }
+      .settings-main-scroll [data-list-row] { min-height: 52px; width: 100%; }
+      @media (max-width: 600px) {
+        #LeftColumn { position: fixed; inset: 0; width: 100vw; }
+        #Main.chat-open #LeftColumn { transform: translateX(-100%); }
+      }
     </style>
     <main id="Main" style="width: 100%">
       <div id="LeftColumn" class="Transition">
@@ -33,22 +52,32 @@ try {
         <div id="settings-slide" class="Transition_slide Transition_slide-inactive">
           <div id="Settings" class="Transition">
             <section id="main-settings" class="Transition_slide Transition_slide-active">
-              <h1>Настройки</h1>
+              <div class="left-header" data-testid="settings-header">
+                <button type="button" data-testid="settings-back" aria-label="Назад">←</button>
+                <h3 id="settings-title">Настройки</h3>
+              </div>
               <div class="settings-main-scroll custom-scroll">
-                <div><button id="profile">Редактировать профиль</button></div>
-                <div><button id="privacy">Конфиденциальность</button></div>
+                <div class="profile"><button id="profile">Редактировать профиль</button></div>
+                <div id="account-group" class="island">
+                  <button type="button" data-list-row data-testid="settings-account">Аккаунт</button>
+                  <button type="button" data-list-row data-testid="settings-general">Общие настройки</button>
+                  <button type="button" data-list-row data-testid="settings-privacy" id="privacy">Конфиденциальность</button>
+                </div>
+                <div class="island other-options">Другие настройки</div>
               </div>
             </section>
             <section id="sub-settings" class="Transition_slide Transition_slide-inactive">
-              <div class="settings-content custom-scroll">
-                <h1>Конфиденциальность</h1><button id="back">Назад</button>
+              <div class="left-header" data-testid="settings-header">
+                <button id="back" type="button">Назад</button><h3>Конфиденциальность</h3>
               </div>
+              <div class="settings-content custom-scroll">Кто может видеть профиль</div>
             </section>
           </div>
         </div>
       </div>
-      <aside id="UserInfo"><div class="settings-main-scroll">Информация о пользователе</div></aside>
+      <section id="MiddleColumn">Переписка</section>
     </main>
+    <aside id="UserInfo"><div class="settings-main-scroll">Информация о пользователе</div></aside>
     <script>
       function route(from, to) {
         document.getElementById(from).className = 'Transition_slide Transition_slide-inactive';
@@ -62,27 +91,51 @@ try {
   const launcher = page.getByRole('button', { name: 'Watson.ai', exact: true });
   await launcher.waitFor();
   assert.equal(await entry.count(), 0);
-  const hostLayout = () => page.locator('#Main').evaluate((main) =>
-    ({ rect: main.getBoundingClientRect().toJSON(), style: main.getAttribute('style') }));
+  const hostLayout = () => page.locator('#Main').evaluate((main) => ({ style: main.getAttribute('style'),
+    sidebar: main.querySelector('#LeftColumn').getBoundingClientRect().toJSON(),
+    chat: main.querySelector('#MiddleColumn').getBoundingClientRect().toJSON() }));
   const desktop = await hostLayout();
 
   await page.getByRole('button', { name: 'Настройки Telegram' }).click();
-  await page.locator('#Settings .settings-main-scroll #watson-telegram-settings-entry').waitFor();
+  await page.locator('#Settings #account-group > #watson-telegram-settings-entry').waitFor();
+  assert.equal(await entry.evaluate((element) => element.previousElementSibling.id), 'privacy');
   await page.locator('#privacy').click();
   await entry.waitFor({ state: 'detached' });
+  await page.locator('#account-group').evaluate((group) => {
+    for (const nativeRow of group.children) nativeRow.removeAttribute('data-testid');
+  });
   await page.locator('#back').click();
-  await entry.waitFor();
+  await page.locator('#Settings #account-group > #watson-telegram-settings-entry').waitFor();
 
   const tabsBefore = context.pages().length;
-  await page.locator('#profile').focus();
+  const list = page.locator('#main-settings .settings-main-scroll');
+  await list.evaluate((element) => { element.scrollTop = 190; });
+  await page.locator('#privacy').focus();
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'watson-telegram-settings-entry');
+  const scrollBefore = await list.evaluate((element) => element.scrollTop);
+  assert(scrollBefore > 0);
   await page.keyboard.press('Enter');
-  await dialog.waitFor({ state: 'attached' });
+  await page.locator('#main-settings [data-testid="settings-header"] > #watson-telegram-settings-header').waitFor();
+  await page.locator('#main-settings > #watson-telegram-settings-page').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'watson-telegram-settings-header');
   const embedded = await frameFor(optionsUrl + '#telegram=');
   await embedded.locator('#settings-view').waitFor();
+  assert.equal(await page.locator('#settings-title').isVisible(), false);
+  assert.equal(await page.locator('dialog[open], #watson-telegram-settings-dialog').count(), 0);
   assert.equal(context.pages().length, tabsBefore);
   assert.deepEqual(await hostLayout(), desktop);
+  const within = await settings.boundingBox();
+  assert.equal(within.width, desktop.sidebar.width);
+  assert.equal(within.y, desktop.sidebar.y + 56);
+  assert.equal(within.height, desktop.sidebar.height - 56);
+  assert(await embedded.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  await embedded.locator('body[data-scheme=light][data-telegram-theme=true]').waitFor();
+  assert.equal(await embedded.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(233, 239, 244)');
+  await page.evaluate(() => document.documentElement.classList.add('theme-dark'));
+  await embedded.locator('body[data-scheme=dark][data-telegram-theme=true]').waitFor();
+  assert.equal(await embedded.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(18, 27, 34)');
 
   await page.evaluate((url) => {
     const rogue = document.createElement('iframe');
@@ -113,8 +166,10 @@ try {
   assert(mobile.width <= 390 && mobile.height <= 700 && mobile.scrollWidth === mobile.width);
   await embedded.getByRole('button', { name: 'Выйти', exact: true }).focus();
   await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
+  await settings.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'watson-telegram-settings-entry');
+  assert.equal(await page.locator('#settings-title').isVisible(), true);
+  assert.equal(await list.evaluate((element) => element.scrollTop), scrollBefore);
 
   await entry.click();
   const reopened = await frameFor(optionsUrl + '#telegram=');
@@ -124,22 +179,27 @@ try {
     document.getElementById('chats').className = 'Transition_slide Transition_slide-active';
   });
   await entry.waitFor({ state: 'detached' });
-  await dialog.waitFor({ state: 'detached' });
+  await settings.waitFor({ state: 'detached' });
 
+  await page.evaluate(() => document.getElementById('Main').classList.add('chat-open'));
   await launcher.click();
   const gear = page.getByRole('button', { name: 'Настройки', exact: true });
   await gear.click();
   const fromGear = await frameFor(optionsUrl + '#telegram=');
-  await fromGear.getByRole('button', { name: 'Выйти', exact: true }).focus();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
+  await fromGear.getByRole('button', { name: 'Выйти', exact: true }).waitFor();
+  assert((await sidebar.boundingBox()).x >= 0);
+  await heading.waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'watson-telegram-settings-header');
+  await page.keyboard.press('Enter');
+  await settings.waitFor({ state: 'detached' });
+  assert((await sidebar.boundingBox()).x < 0);
   assert(await gear.evaluate((element) => element.matches(':focus')));
   assert.equal(context.pages().length, tabsBefore);
   const standalone = await context.newPage();
   await standalone.goto(optionsUrl);
   await standalone.getByRole('button', { name: 'Выйти', exact: true }).waitFor();
   await standalone.close();
-  console.log('Telegram Settings fixture passed: native entry, embedded login and permissions, focus, mobile and cleanup');
+  console.log('Telegram Settings fixture passed: native group and header, light/dark palette, permissions, focus, scroll and mobile sidebar');
 } finally {
   await env.close();
 }

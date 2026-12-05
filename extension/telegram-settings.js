@@ -4,87 +4,128 @@
       globalThis.watsonTelegramSettings) return;
 
   const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/u, '');
+  const settingsScreen = '.settings-main-scroll';
+  const inactiveSlide = '.Transition_slide:not(.Transition_slide-active, .Transition_slide-to)';
+  const unavailableRoute = '[hidden], [inert], [aria-hidden="true"], ' + inactiveSlide;
+  const layoutSheet = new CSSStyleSheet();
+  layoutSheet.replaceSync(`
+    [data-watson-settings-layout]:is(.Transition_slide-active, .Transition_slide-to, :not(.Transition_slide)) {
+      display: flex !important;
+      flex-direction: column;
+    }
+    [data-watson-settings-layout] > :not([data-watson-settings-own], [data-watson-settings-header]),
+    [data-watson-settings-header] > :not([data-watson-settings-own]) { display: none !important; }
+    [data-watson-settings-fallback] {
+      display: flex;
+      min-block-size: var(--column-header-height, 3.5rem);
+      box-sizing: border-box;
+      align-items: center;
+      flex: none;
+      padding-inline: .75rem;
+      color: var(--color-text, CanvasText);
+      background: var(--color-background-secondary, Canvas);
+    }
+    #LeftColumn[data-watson-settings-reveal] {
+      transform: none !important;
+      visibility: visible !important;
+      z-index: 3;
+    }
+    #LeftColumn[data-watson-settings-reveal]::after { display: none !important; }
+    @media (max-width: 925px) {
+      body:has(#LeftColumn[data-watson-settings-active]) > #otmetka-extension { display: none !important; }
+    }
+  `);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, layoutSheet];
+
   const sheets = new CSSStyleSheet();
   sheets.replaceSync(`
     :host {
       display: block;
-      color: var(--color-text, #192333);
+      color: var(--color-text, CanvasText);
       color-scheme: inherit;
-      font: 14px/1.45 ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
-    }
-    .entry, .dismiss {
       font: inherit;
-      font-weight: 720;
+      min-inline-size: 0;
+    }
+    :host(#watson-telegram-settings-header) { inline-size: 100%; }
+    :host(#watson-telegram-settings-page) { flex: 1 1 0; min-block-size: 0; }
+    button {
+      font: inherit;
       color: inherit;
       border: 0;
+      background: transparent;
       cursor: pointer;
     }
+    button:hover { background: var(--color-chat-hover, var(--color-background-secondary, #edf2f8)); }
+    button:focus-visible { outline: 2px solid var(--color-primary, #2863cf); outline-offset: -2px; }
     .entry {
-      display: flex;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
       align-items: center;
-      gap: 10px;
-      width: 100%;
-      min-height: 48px;
-      padding: 8px 12px;
-      border-radius: 12px;
+      gap: .75rem;
+      box-sizing: border-box;
+      inline-size: 100%;
+      min-block-size: var(--watson-row-size, 3.25rem);
+      padding: .375rem .875rem;
+      border-radius: var(--border-radius-list-item, .75rem);
       text-align: start;
-      background: var(--color-background, #fff);
+      font-weight: 550;
     }
-    .section { margin: 8px 12px; }
-    .entry:hover, .dismiss:hover { background: var(--color-background-secondary, #edf2f8); }
-    button:focus-visible { outline: 2px solid var(--color-primary, #2863cf); outline-offset: 2px; }
     .mark {
       display: grid;
-      width: 26px;
-      height: 26px;
+      inline-size: 1.875rem;
+      block-size: 1.875rem;
       place-items: center;
-      border-radius: 9px;
-      background: #2863cf;
-      color: white;
+      border-radius: .625rem;
+      background: var(--color-primary, #2863cf);
+      color: var(--color-primary-foreground, white);
+      font-size: .875rem;
+      font-weight: 750;
     }
-    dialog {
-      position: fixed;
-      inset: 0;
-      box-sizing: border-box;
-      width: min(460px, calc(100vw - 24px));
-      height: min(700px, calc(100dvh - 24px));
-      max-width: none;
-      max-height: none;
-      margin: auto;
-      padding: 0;
-      border: 0;
-      border-radius: 18px;
-      overflow: hidden;
-      background: var(--color-background, #f8fafd);
-      color: inherit;
-      box-shadow: 0 16px 48px rgb(20 30 55 / 22%);
+    .chevron {
+      inline-size: .45rem;
+      block-size: .45rem;
+      margin-inline-end: .25rem;
+      color: var(--color-text-secondary, inherit);
+      border-block-start: 2px solid;
+      border-inline-end: 2px solid;
+      transform: rotate(45deg);
     }
-    dialog[open] { display: flex; flex-direction: column; animation: appear 150ms ease-out; }
-    dialog::backdrop { background: rgb(17 24 39 / 32%); }
-    @keyframes appear {
-      from { opacity: 0; transform: translateY(4px); }
-      to { opacity: 1; transform: none; }
-    }
-    @media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }
-    header {
-      display: flex;
+    .chevron:dir(rtl) { transform: rotate(-45deg); }
+    .nav { display: flex; align-items: center; gap: .875rem; min-inline-size: 0; }
+    h2 { margin: 0; font-size: 1.2rem; font-weight: 625; line-height: 1.25; }
+    .back {
+      display: grid;
+      place-items: center;
+      inline-size: 2.75rem;
+      block-size: 2.75rem;
       flex: none;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 14px;
+      border-radius: 50%;
     }
-    h2 { margin: 0; font-size: 17px; font-weight: 760; }
-    .dismiss {
-      min-height: 44px;
-      padding: 0 8px;
-      border-radius: 9px;
-      background: transparent;
+    .arrow { position: relative; display: block; inline-size: 1.125rem; block-size: 2px; background: currentColor; }
+    .arrow::before {
+      position: absolute;
+      inset-inline-start: 0;
+      inset-block-start: 50%;
+      inline-size: .55rem;
+      block-size: .55rem;
+      border-block-end: 2px solid;
+      border-inline-start: 2px solid;
+      transform: translateY(-50%) rotate(45deg);
+      content: '';
     }
-    .status { margin: 8px 14px; }
-    iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+    .arrow:dir(rtl)::before { transform: translateY(-50%) rotate(-45deg); }
+    .page { display: flex; flex-direction: column; block-size: 100%; overflow: hidden; }
+    .status { padding: .75rem 1rem; margin: 0; }
+    iframe { flex: 1 1 0; inline-size: 100%; min-block-size: 0; border: 0; display: block; }
     [hidden] { display: none !important; }
   `);
+
+  function node(tag, name, text) {
+    const element = document.createElement(tag);
+    if (name) element.className = name;
+    if (text) element.textContent = text;
+    return element;
+  }
 
   function shadowHost(id) {
     const host = document.createElement('div');
@@ -94,35 +135,54 @@
     return { host, shadow };
   }
 
-  function openedSettings() {
-    for (const screen of document.querySelectorAll('#LeftColumn #Settings .settings-main-scroll')) {
-      if (screen.closest('[hidden], [inert], [aria-hidden="true"], .Transition_slide:not(.Transition_slide-active)')) continue;
-      const { left, right, top, bottom } = screen.getBoundingClientRect();
-      if (right > Math.max(0, left) && bottom > Math.max(0, top) && left < innerWidth && top < innerHeight &&
-          getComputedStyle(screen).visibility === 'visible') return screen;
+  function sidebar() { return document.getElementById('LeftColumn'); }
+
+  function visible(element) {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return right > Math.max(0, left) && bottom > Math.max(0, top) && left < innerWidth && top < innerHeight &&
+      getComputedStyle(element).visibility === 'visible';
+  }
+
+  function openedSettings(column) {
+    for (const screen of column?.querySelectorAll('#Settings ' + settingsScreen) || []) {
+      if (!screen.closest(unavailableRoute) && (screen === active?.screen || visible(screen))) return screen;
     }
     return null;
   }
 
   const entry = shadowHost('watson-telegram-settings-entry');
-  const section = document.createElement('section');
-  section.className = 'section';
-  section.setAttribute('aria-label', 'Watson.ai');
-  const button = document.createElement('button');
+  const button = node('button', 'entry');
   button.type = 'button';
-  button.className = 'entry';
-  button.setAttribute('aria-haspopup', 'dialog');
-  const mark = document.createElement('span');
-  mark.className = 'mark';
+  const mark = node('span', 'mark', 'W');
+  const chevron = node('span', 'chevron');
   mark.setAttribute('aria-hidden', 'true');
-  mark.textContent = 'W';
-  button.append(mark, 'Watson.ai');
-  section.append(button);
-  entry.shadow.append(section);
+  chevron.setAttribute('aria-hidden', 'true');
+  button.append(mark, node('span', '', 'Watson.ai'), chevron);
+  entry.shadow.append(button);
 
   let active;
   let frame;
   let authorization = Promise.resolve();
+
+  function settingsGroup(screen) {
+    const known = screen.querySelector('[data-testid="settings-account"], [data-testid="settings-general"]');
+    const row = known?.closest('[data-list-row], .ListItem, .settings-item') || known;
+    if (row && screen.contains(row.parentElement)) return { parent: row.parentElement, row };
+
+    const groups = new Map();
+    for (const nativeRow of screen.querySelectorAll('[data-list-row]')) {
+      const parent = nativeRow.parentElement;
+      const group = groups.get(parent);
+      if (group) group.rows++;
+      else groups.set(parent, { parent, row: nativeRow, rows: 1 });
+    }
+    const [mainGroup] = [...groups.values()].sort((first, second) => second.rows - first.rows);
+    if (mainGroup) return mainGroup;
+
+    const group = screen.querySelector('.settings-section, .settings-group');
+    return { parent: group || screen, row: group?.querySelector('.ListItem, button, [role="button"]') };
+  }
+
   async function revoke(embedToken) {
     if (!embedToken) return;
     try { await chrome.runtime.sendMessage({ kind: 'revokeOptionsEmbed', embedToken }); }
@@ -134,10 +194,16 @@
     active = undefined;
     state.listeners.abort();
     clearTimeout(state.timeout);
-    state.dialog.close();
-    state.host.remove();
+    state.layer.removeAttribute('data-watson-settings-layout');
+    state.nativeHeader?.removeAttribute('data-watson-settings-header');
+    state.column.removeAttribute('data-watson-settings-active');
+    state.column.removeAttribute('data-watson-settings-reveal');
+    state.page.remove();
+    state.header.remove();
     void revoke(state.embedToken);
-    if (state.trigger?.isConnected) state.trigger.focus({ preventScroll: true });
+    if (state.scrollArea?.isConnected && !state.layer.closest(unavailableRoute)) state.scrollArea.scrollTop = state.scrollTop;
+    if (state.trigger?.isConnected && !state.layer.closest(unavailableRoute)) state.trigger.focus({ preventScroll: true });
+    schedule();
   }
 
   function unavailable(state) {
@@ -146,8 +212,8 @@
     void revoke(state.embedToken);
     state.embedToken = undefined;
     state.status.hidden = false;
-    state.status.textContent = 'Настройки недоступны. Откройте их ещё раз.';
-    state.dismiss.focus({ preventScroll: true });
+    state.status.textContent = 'Настройки недоступны. Вернитесь назад и откройте Watson.ai снова.';
+    state.back.focus({ preventScroll: true });
   }
 
   async function authorize(state) {
@@ -160,50 +226,89 @@
     if (!/^[\da-f-]{36}$/u.test(embedToken || '')) { unavailable(state); return; }
     state.embedToken = embedToken;
     state.iframe.src = chrome.runtime.getURL('options.html') + '#telegram=' + embedToken;
-    state.dialog.append(state.iframe);
+    state.content.append(state.iframe);
     state.timeout = setTimeout(() => unavailable(state), 12_000);
+  }
+
+  function sendTheme(state) {
+    if (state.iframe.hidden || !state.iframe.isConnected) return;
+    const theme = globalThis.otmetkaWebA?.theme();
+    const signature = JSON.stringify(theme);
+    if (!theme || signature === state.theme) return;
+    state.theme = signature;
+    state.iframe.contentWindow.postMessage({ kind: 'watson:settings:palette', theme }, extensionOrigin);
   }
 
   function open(trigger) {
     if (active) {
-      active.dismiss.focus({ preventScroll: true });
+      active.back.focus({ preventScroll: true });
       return true;
     }
-    const { host, shadow } = shadowHost('watson-telegram-settings-dialog');
-    const dialog = document.createElement('dialog');
-    dialog.setAttribute('aria-labelledby', 'watson-settings-heading');
-    const header = document.createElement('header');
-    const heading = document.createElement('h2');
-    heading.id = 'watson-settings-heading';
-    heading.textContent = 'Настройки Watson.ai';
-    const dismiss = document.createElement('button');
-    dismiss.type = 'button';
-    dismiss.className = 'dismiss';
-    dismiss.textContent = 'Закрыть';
-    dismiss.autofocus = true;
-    header.append(heading, dismiss);
-    const status = document.createElement('p');
-    status.className = 'status';
+    const column = sidebar();
+    if (!column || column.closest(unavailableRoute)) return false;
+    const screen = openedSettings(column);
+    const nativeSlide = column.querySelector('#Settings > .Transition_slide-active');
+    const layer = screen?.closest('.Transition_slide') || screen?.parentElement ||
+      (nativeSlide && !nativeSlide.closest(unavailableRoute) ? nativeSlide : null) ||
+      column.querySelector(':scope > .Transition_slide-active') || column;
+    const nativeHeader = layer.querySelector(':scope > [data-testid="settings-header"], :scope > .left-header');
+    const scrollArea = screen || layer.querySelector('.settings-content');
+    const scrollTop = scrollArea?.scrollTop;
+    const reveal = !visible(column);
+
+    const heading = shadowHost('watson-telegram-settings-header');
+    const nav = node('div', 'nav');
+    const back = node('button', 'back');
+    back.type = 'button';
+    back.setAttribute('aria-label', 'Назад');
+    const arrow = node('span', 'arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    back.append(arrow);
+    nav.append(back, node('h2', '', 'Watson.ai'));
+    heading.shadow.append(nav);
+    heading.host.setAttribute('data-watson-settings-own', '');
+    const header = nativeHeader ? heading.host : node('header', 'left-header secondary');
+    if (!nativeHeader) {
+      header.append(heading.host);
+      header.setAttribute('data-watson-settings-own', '');
+      header.setAttribute('data-watson-settings-fallback', '');
+    }
+
+    const page = shadowHost('watson-telegram-settings-page');
+    page.host.setAttribute('data-watson-settings-own', '');
+    const content = node('section', 'page');
+    content.setAttribute('aria-label', 'Настройки Watson.ai');
+    const status = node('p', 'status', 'Загружаем настройки…');
     status.setAttribute('role', 'status');
-    status.textContent = 'Загружаем настройки…';
+    content.append(status);
+    page.shadow.append(content);
     const iframe = document.createElement('iframe');
     iframe.title = 'Настройки Watson.ai';
     iframe.allow = 'clipboard-write';
     iframe.referrerPolicy = 'no-referrer';
     iframe.hidden = true;
-    dialog.append(header, status);
-    shadow.append(dialog);
-    document.body.append(host);
+
     const listeners = new AbortController();
-    const state = { host, dialog, dismiss, iframe, status, listeners, screen: openedSettings(), trigger };
+    const state = { column, layer, screen, nativeHeader, header, page: page.host, content, status, iframe, back,
+      trigger, listeners, scrollArea, scrollTop };
     active = state;
+    column.setAttribute('data-watson-settings-active', '');
+    if (reveal) column.setAttribute('data-watson-settings-reveal', '');
+    layer.setAttribute('data-watson-settings-layout', '');
+    if (nativeHeader) {
+      nativeHeader.setAttribute('data-watson-settings-header', '');
+      nativeHeader.append(header);
+    } else layer.prepend(header);
+    layer.append(page.host);
+
     const options = { signal: listeners.signal };
-    dismiss.addEventListener('click', () => close(state), options);
-    dialog.addEventListener('cancel', (event) => {
+    back.addEventListener('click', () => close(state), options);
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
       event.preventDefault();
+      event.stopImmediatePropagation();
       close(state);
-    }, options);
-    dialog.addEventListener('close', () => close(state), options);
+    }, { ...options, capture: true });
     window.addEventListener('message', (event) => {
       if (active !== state || !iframe.isConnected || !event.isTrusted ||
           event.origin !== extensionOrigin || event.source !== iframe.contentWindow) return;
@@ -214,34 +319,45 @@
           clearTimeout(state.timeout);
           status.hidden = true;
           iframe.hidden = false;
-          iframe.focus({ preventScroll: true });
+          sendTheme(state);
           break;
       }
     }, options);
-    dialog.showModal();
+    back.focus({ preventScroll: true });
     void authorize(state);
     return true;
   }
 
   function reconcile() {
     frame = undefined;
-    const screen = openedSettings();
-    if (entry.host.parentElement !== screen) {
-      entry.host.remove();
-      if (screen) screen.insertBefore(entry.host, screen.children[1] || null);
+    const column = sidebar();
+    if (active && (active.column !== column || !active.layer.isConnected || !active.page.isConnected ||
+        !active.header.isConnected || active.layer.closest(unavailableRoute))) close(active);
+
+    const screen = openedSettings(column);
+    if (screen) {
+      const { parent, row } = settingsGroup(screen);
+      if (entry.host.parentElement !== parent) parent.append(entry.host);
+      if (row && screen !== active?.screen) {
+        const height = row.getBoundingClientRect().height;
+        const size = height >= 44 && height <= 96 ? height + 'px' : '';
+        if (entry.host.style.getPropertyValue('--watson-row-size') !== size) entry.host.style.setProperty('--watson-row-size', size);
+      }
+    } else entry.host.remove();
+    if (active) {
+      if (!visible(active.column)) active.column.setAttribute('data-watson-settings-reveal', '');
+      sendTheme(active);
     }
-    if (active?.screen && active.screen !== screen) close(active);
   }
 
   function schedule() {
     if (frame === undefined) frame = requestAnimationFrame(reconcile);
   }
   button.addEventListener('click', () => {
-    const screen = openedSettings();
-    if (screen && screen === entry.host.parentElement) open(button);
+    if (openedSettings(sidebar())?.contains(entry.host)) open(button);
   });
   new MutationObserver(schedule).observe(document.documentElement, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden']
+    childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'hidden', 'inert', 'aria-hidden']
   });
   document.addEventListener('transitionend', schedule, true);
   window.addEventListener('resize', schedule);

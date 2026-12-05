@@ -33,7 +33,7 @@ scope.dataset.scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dar
 scope.dataset.embedded = String(embedded);
 
 function applyTheme(theme) {
-  if (!theme) return;
+  if (!theme || scope.dataset.telegramTheme) return;
   scope.dataset.scheme = theme.scheme || 'light';
   for (const [name, value] of Object.entries(theme)) if (name !== 'scheme') scope.style.setProperty('--' + name, value);
 }
@@ -338,7 +338,7 @@ function versionLabel(version, isActive) {
   return parts.join(' · ');
 }
 
-function sourceRow(source) {
+function sourceRow(source, selection) {
   const row = document.createElement('li');
   row.dataset.source = source.id;
   const details = document.createElement('details');
@@ -359,7 +359,8 @@ function sourceRow(source) {
   versionSelect.setAttribute('aria-label', 'Версия источника «' + source.name + '»');
   versionSelect.replaceChildren(...source.versions.map((version) =>
     new Option(versionLabel(version, version.id === source.activeId), version.id)));
-  versionSelect.value = source.activeId || source.versions[0]?.id || '';
+  versionSelect.value = source.versions.some(({ id }) => id === selection) ? selection
+    : source.activeId || source.versions[0]?.id || '';
   const selectedVersion = () => source.versions.find(({ id }) => id === versionSelect.value);
   const manage = (action, version) => void runKnowledge('Обновляем базу…', (org) =>
     knowledge('/manage', { sourceId: source.id, action, ...(version && { version }) }, org), { focusSource: source.id });
@@ -367,8 +368,12 @@ function sourceRow(source) {
   const download = sourceButton('Скачать', () => void runKnowledge('Готовим файл…', (org) =>
     downloadVersion(selectedVersion(), org), { completeMessage: 'Файл передан браузеру.' }));
   const extract = sourceButton('Извлечь текст', () => void runKnowledge('Извлекаем текст…', async (org) => {
-    const result = await knowledge('/index', { id: versionSelect.value }, org);
-    if (!result.indexed) throw new Error('В файле не удалось извлечь текст. Он сохранён, но в контекст не входит.');
+    const version = selectedVersion();
+    const result = await knowledge('/index', { id: version.id }, org);
+    if (!result.indexed && (version.size > 30_000_000 ||
+        !await indexVisualFile(new File([await loadVersionBlob(version, org)], version.name), version.id, org))) {
+      throw new Error('В файле не удалось извлечь текст. Файл сохранён.');
+    }
     return knowledge('', {}, org);
   }, { focusSource: source.id }));
   function showVersionActions() {
@@ -397,14 +402,11 @@ function updateUploadMode() {
   const replacing = !!el('replace-source').value;
   const fileInput = el('facts-files');
   if (fileInput.multiple === replacing) fileInput.multiple = !replacing;
-  const files = Array.from(fileInput.files);
-  el('file-picker').classList.toggle('primary', !files.length);
-  el('file-selection').textContent = files.length > 1 ? 'Выбрано файлов: ' + files.length : files[0]?.name || '';
-  el('upload-button').hidden = el('upload-button').disabled = files.length === 0;
-  el('upload-button').textContent = uploadBatch?.items.some(({ state }) => state === 'error') ? 'Повторить незагруженные'
-    : replacing ? 'Загрузить новую версию' : 'Загрузить файлы';
+  el('file-picker').textContent = replacing ? 'Загрузить новую версию' : 'Добавить файлы';
+  const retry = !!uploadBatch?.items.some(({ state }) => state === 'error');
+  el('upload-button').hidden = el('upload-button').disabled = !retry;
   el('upload-hint').textContent = (demoAccount() ? demoUploadHint : uploadHint) +
-    (replacing ? ' Для пакетной загрузки выберите «Новый источник».' : '');
+    (replacing ? ' Выберите один файл для новой версии.' : ' Выбранные файлы загружаются сразу.');
 }
 
 const knowledgeTabs = ['files', 'context'];
@@ -521,8 +523,10 @@ function showKnowledge(data) {
   showContext(data.context);
   const sources = data.sources || [];
   const files = data.files || [];
-  const expanded = new Set(Array.from(el('knowledge-files').querySelectorAll('details[open]'), (row) => row.parentElement.dataset.source));
-  el('knowledge-files').replaceChildren(...(data.sources ? sources.map(sourceRow) : files.map((file) => {
+  const presentRows = Array.from(el('knowledge-files').querySelectorAll('[data-source]'));
+  const expanded = new Set(presentRows.filter((row) => row.querySelector('details').open).map((row) => row.dataset.source));
+  const selectedVersions = new Map(presentRows.map((row) => [row.dataset.source, row.querySelector('select').value]));
+  el('knowledge-files').replaceChildren(...(data.sources ? sources.map((source) => sourceRow(source, selectedVersions.get(source.id))) : files.map((file) => {
     const row = document.createElement('li');
     row.textContent = versionLabel(file, false);
     return row;
@@ -585,15 +589,18 @@ el('replace-options').addEventListener('toggle', () => {
   const select = el('replace-source');
   if (!el('replace-options').open && select.value) {
     select.value = '';
-    el('facts-files').value = '';
-    clearUploadReport();
+    updateUploadMode();
   }
 });
 el('replace-source').addEventListener('change', () => {
-  el('facts-files').value = '';
-  clearUploadReport();
+  updateUploadMode();
 });
-el('facts-files').addEventListener('change', clearUploadReport);
+el('facts-files').addEventListener('change', (event) => {
+  const input = event.currentTarget;
+  const files = Array.from(input.files);
+  input.value = '';
+  addFiles(files);
+});
 const dropZone = el('file-drop');
 dropZone.addEventListener('dragover', (event) => {
   if (!knowledgeBusy && event.dataTransfer?.types.includes('Files')) {
@@ -608,9 +615,7 @@ dropZone.addEventListener('drop', (event) => {
   if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
   delete dropZone.dataset.dragging;
-  if (knowledgeBusy || !event.dataTransfer.files.length) return;
-  el('facts-files').files = event.dataTransfer.files;
-  clearUploadReport();
+  addFiles(Array.from(event.dataTransfer.files));
 });
 
 async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
@@ -644,7 +649,7 @@ async function runKnowledge(message, run, { focusSource, completeMessage } = {})
   }
 }
 
-async function downloadVersion(version, org) {
+async function loadVersionBlob(version, org) {
   const chunks = [];
   for (let offset = 0; offset < version.size;) {
     const part = await knowledge('/download', { id: version.id, offset }, org);
@@ -657,7 +662,17 @@ async function downloadVersion(version, org) {
     chunks.push(chunk);
     offset = part.received;
   }
-  downloadFile(new Blob(chunks, { type: 'application/octet-stream' }), version.name);
+  return new Blob(chunks, { type: 'application/octet-stream' });
+}
+
+async function downloadVersion(version, org) {
+  downloadFile(await loadVersionBlob(version, org), version.name);
+}
+
+async function indexVisualFile(file, id, org, isCurrent = () => true) {
+  const attachment = await globalThis.watsonAttachments?.prepare(file, { visualOnly: true }).catch(() => null);
+  if (!attachment || !isCurrent()) return false;
+  return (await knowledge('/index', { id, attachment }, org)).indexed;
 }
 
 function downloadFile(blob, name) {
@@ -713,23 +728,31 @@ async function saveUploadChunk(batch, params, progress, isCurrent) {
   }
 }
 
-el('upload-facts').addEventListener('submit', (event) => {
-  event.preventDefault();
+function addFiles(files) {
   const scope = knowledgeScope();
-  if (!profile?.registered || knowledgeBusy || !scope?.shopId) return;
-  const files = Array.from(el('facts-files').files);
-  const replace = el('replace-source').value;
-  const demo = demoAccount();
-  const sizeLimit = demo ? demoFileBytes : maxFileBytes;
-  if (!files.length) return;
+  if (!profile?.registered || knowledgeBusy || !scope?.shopId || !files.length) return;
+  const select = el('replace-source');
+  const replace = select.value;
   if (replace && files.length !== 1) {
     el('knowledge-status').textContent = 'Для новой версии выберите один файл.';
     return;
   }
-  if (!uploadBatch || !sameKnowledgeScope(uploadBatch.scope)) {
-    uploadBatch = makeUploadBatch(scope, files, replace, sizeLimit);
+  if (replace) {
+    select.value = '';
+    el('replace-options').open = false;
   }
-  const batch = uploadBatch;
+  uploadBatch = makeUploadBatch(scope, files, replace, demoAccount() ? demoFileBytes : maxFileBytes);
+  uploadFiles(uploadBatch);
+}
+
+el('upload-facts').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!knowledgeBusy && uploadBatch?.items.some(({ state }) => state === 'error') && sameKnowledgeScope(uploadBatch.scope)) {
+    uploadFiles(uploadBatch);
+  }
+});
+
+function uploadFiles(batch) {
   batch.waitedForRateLimit = false;
   showUploadReport(batch);
   void runKnowledge('Загружаем файлы…', async (org, progress, isCurrent) => {
@@ -760,31 +783,34 @@ el('upload-facts').addEventListener('submit', (event) => {
           : 'Не загружен. ') + error.message;
       }
       showUploadReport(batch);
-      if (item.state === 'saved' && !demo && isCurrent() &&
-          (/^(image|video)\//.test(file.type) || /\.(webp|gif|webm|mov|mp4|tgs)$/i.test(file.name))) {
-        progress('Распознаём ' + file.name + '…');
-        const attachment = await globalThis.watsonAttachments?.prepare(file).catch(() => null);
-        if (attachment && isCurrent()) await knowledge('/index', { id: meta.id, attachment }, org).catch(() => {});
-      }
     }
     if (!isCurrent()) return;
-    if (!batch.items.some(({ state }) => state === 'error')) {
-      el('facts-files').value = '';
-    }
-    const state = await knowledge('', {}, org);
-    const versions = state.sources?.flatMap(({ versions }) => versions) || state.files || [];
-    const byId = new Map(versions.map((version) => [version.id, version]));
+    const uploaded = await knowledge('', {}, org);
+    if (!isCurrent()) return;
+    showKnowledge(uploaded);
+    const versions = uploaded.sources?.flatMap(({ versions }) => versions) || uploaded.files || [];
+    const byId = new Map(versions.map(({ id, indexed }) => [id, indexed]));
     for (const item of batch.items) {
       if (item.state !== 'saved') continue;
-      const version = byId.get(item.meta.id);
-      if (version) item.message = version.indexed ? 'Сохранён и доступен для поиска.' : 'Сохранён. Текст для поиска не извлечён.';
+      if (!isCurrent()) return;
+      let indexed = byId.get(item.meta.id);
+      if (!indexed) {
+        progress('Читаем ' + item.file.name + '…');
+        try { indexed = await indexVisualFile(item.file, item.meta.id, org, isCurrent); }
+        catch (error) {
+          item.message = 'Сохранён. ' + error.message;
+          continue;
+        }
+      }
+      item.message = indexed ? 'Сохранён и доступен для поиска.' : 'Сохранён. Текст для поиска не извлечён.';
     }
     showUploadReport(batch);
-    return state;
+    if (isCurrent()) return knowledge('', {}, org);
   });
-});
+}
 
-const tellParent = (kind) => window.parent.postMessage({ kind: 'watson:settings:' + kind }, 'https://web.telegram.org');
+const telegramOrigin = 'https://web.telegram.org';
+const tellParent = (kind) => window.parent.postMessage({ kind: 'watson:settings:' + kind }, telegramOrigin);
 void Promise.all([authorized, initialTheme]).then(([allowed, theme]) => {
   el('settings-view').hidden = !allowed;
   el('embed-blocked').hidden = allowed;
@@ -792,6 +818,20 @@ void Promise.all([authorized, initialTheme]).then(([allowed, theme]) => {
   if (embedded) tellParent(allowed ? 'ready' : 'refused');
 });
 if (embedded) {
+  window.addEventListener('message', async (event) => {
+    if (!event.isTrusted || event.source !== window.parent || event.origin !== telegramOrigin ||
+        event.data?.kind !== 'watson:settings:palette' || !await authorized) return;
+    const theme = event.data.theme;
+    if (!theme || !['light', 'dark'].includes(theme.scheme)) return;
+    scope.dataset.scheme = theme.scheme;
+    scope.dataset.telegramTheme = 'true';
+    for (const name of ['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'ink', 'press', 'good']) {
+      const color = theme[name];
+      if (typeof color === 'string' && color.length <= 160 && !/\b(?:url|var)\(/iu.test(color) && CSS.supports('color', color)) {
+        scope.style.setProperty('--telegram-' + name, color);
+      } else scope.style.removeProperty('--telegram-' + name);
+    }
+  });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();

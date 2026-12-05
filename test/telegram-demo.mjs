@@ -37,17 +37,25 @@ async function seedLocalProfile() {
       { name: 'Прайс.txt', mimeType: 'text/plain', buffer: Buffer.from('Прайс «Линия курса». Тариф «Стандарт» стоит 1990 ₽ за место.') },
       { name: 'Занятия.md', mimeType: 'text/markdown', buffer: Buffer.from('# Занятия\n\nТариф «Стандарт» включает две встречи с преподавателем.') }
     ]);
-    await options.getByRole('button', { name: 'Загрузить файлы' }).click();
     await options.locator('#upload-summary').filter({ hasText: 'Сохранено 2 из 2' }).waitFor();
+    await options.locator('#knowledge-status').filter({ hasText: 'База подключена.' }).waitFor();
+    await options.getByLabel('Файлы о компании').setInputFiles({
+      name: 'Расписание.txt', mimeType: 'text/plain', buffer: Buffer.from('Запись на занятие подтверждает администратор школы.')
+    });
+    await options.locator('#upload-summary').filter({ hasText: 'Сохранено 1 из 1' }).waitFor();
     await options.locator('#knowledge-status').filter({ hasText: 'База подключена.' }).waitFor();
     await options.screenshot({ path: join(evidence, 'knowledge-files-redesign.png'), animations: 'disabled' });
     await options.getByRole('tab', { name: 'Контекст модели' }).click();
-    const markdown = await options.locator('#context-markdown').textContent();
-    assert.match(markdown, /## Прайс\.txt[\s\S]*1990 ₽/u);
-    assert.match(markdown, /## Занятия\.md[\s\S]*две встречи/u);
+    const preview = options.locator('#context-markdown');
+    for (const name of ['Прайс.txt', 'Занятия.md', 'Расписание.txt']) {
+      await preview.getByRole('heading', { name, exact: true }).waitFor();
+    }
     const [download] = await Promise.all([options.waitForEvent('download'), options.getByRole('button', { name: 'Скачать .md' }).click()]);
     assert.equal(download.suggestedFilename(), 'context.md');
-    assert.equal(await readFile(await download.path(), 'utf8'), markdown);
+    const markdown = await readFile(await download.path(), 'utf8');
+    assert.match(markdown, /## Прайс\.txt[\s\S]*1990 ₽/u);
+    assert.match(markdown, /## Занятия\.md[\s\S]*две встречи/u);
+    assert.match(markdown, /## Расписание\.txt[\s\S]*подтверждает администратор/u);
     await options.screenshot({ path: join(evidence, 'knowledge-context-redesign.png'), animations: 'disabled' });
   } finally {
     await options.close();
@@ -66,7 +74,6 @@ async function seedHostedDemo() {
       name: 'Учебный прайс.txt', mimeType: 'text/plain',
       buffer: Buffer.from('В учебном магазине одно пробное занятие стоит 19,90 ₽. Оплата тестовая.')
     });
-    await options.getByRole('button', { name: 'Загрузить файлы' }).click();
     await options.locator('#knowledge-status').filter({ hasText: 'База подключена.' }).waitFor({ timeout });
   } finally {
     await options.close();

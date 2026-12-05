@@ -70,10 +70,9 @@
                 <h3>Добавить файлы</h3>
                 <p class="muted" id="upload-hint"></p>
                 <div class="upload-selection">
-                  <input id="facts-files" class="sr" type="file" multiple required aria-label="Файлы о компании" aria-describedby="upload-hint file-selection">
-                  <label for="facts-files" class="action primary file-picker" id="file-picker">Выбрать файлы</label>
-                  <p class="muted" id="file-selection" role="status"></p>
-                  <button type="submit" class="action primary" id="upload-button" disabled>Загрузить файлы</button>
+                  <input id="facts-files" class="sr" type="file" multiple aria-label="Файлы о компании" aria-describedby="upload-hint">
+                  <label for="facts-files" class="action primary file-picker" id="file-picker">Добавить файлы</label>
+                  <button type="submit" class="action" id="upload-button" hidden disabled>Повторить незагруженные</button>
                 </div>
               </div>
               <details class="replace-options" id="replace-options" hidden>

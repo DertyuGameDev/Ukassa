@@ -212,15 +212,35 @@ body.ot-root[data-scheme=dark] {
 .ot-root .automation-settings summary { color: var(--settings-muted); font-weight: 600; }
 .ot-root .automation-settings form { justify-items: start; margin-block-start: 8px; }
 
-body.ot-root[data-embedded=true] { background: var(--settings-card); }
-.ot-root[data-embedded=true] .settings-layout { inline-size: auto; margin: 0; gap: 13px; padding: 8px clamp(12px, 4vw, 20px) 20px; }
+body.ot-root[data-embedded=true] {
+  color-scheme: light;
+  --settings-bg: var(--telegram-surface, light-dark(#eff2f7, #111a2b));
+  --settings-card: var(--telegram-bg, light-dark(#fff, #1b2940));
+  --settings-fill: color-mix(in srgb, var(--settings-card) 86%, var(--settings-text));
+  --settings-text: var(--telegram-text, light-dark(#13243e, #f4f7ff));
+  --settings-muted: var(--telegram-muted, light-dark(#506078, #becbe3));
+  --settings-line: var(--telegram-border, light-dark(#dce4ef, #3a4b67));
+  --settings-blue: var(--telegram-accent, light-dark(#2164df, #9dc2ff));
+  --settings-hover: var(--telegram-press, light-dark(#1754c5, #bad1ff));
+  --settings-on-blue: var(--telegram-ink, var(--ink, light-dark(#fff, #102445)));
+  --settings-wash: var(--telegram-selected, color-mix(in srgb, var(--settings-blue) 13%, var(--settings-card)));
+  --settings-good: var(--telegram-good, light-dark(#197044, #91daa9));
+}
+body.ot-root[data-embedded=true][data-scheme=dark] { color-scheme: dark; }
+.ot-root[data-embedded=true] .settings-layout {
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin: 0;
+  gap: 12px;
+  padding: .5rem clamp(.75rem, 4vw, 1rem) 1rem;
+}
 .ot-root[data-embedded=true] .settings-header { display: none; }
-.ot-root[data-embedded=true] .settings-layout h1 { font-size: 31px; }
-.ot-root[data-embedded=true] :is(.settings-connection, #login) { background: var(--settings-fill); }
-.ot-root[data-embedded=true] .knowledge-settings { padding: 0; }
+.ot-root[data-embedded=true] .settings-layout h1 { font: 650 1.25rem/1.3 system-ui, sans-serif; letter-spacing: 0; }
+.ot-root[data-embedded=true] .settings-layout :is(h2,h3) { font-family: system-ui, sans-serif; }
+.ot-root[data-embedded=true] :is(.settings-connection, #login, .connection-card, .knowledge-settings) { border-radius: .875rem; padding: .75rem; }
 @media (max-width: 380px) {
-  .ot-root .settings-layout { inline-size: calc(100% - 22px); }
-  .ot-root .knowledge-settings { padding: 12px; }
+  .ot-root:not([data-embedded=true]) .settings-layout { inline-size: calc(100% - 22px); }
+  .ot-root:not([data-embedded=true]) .knowledge-settings { padding: 12px; }
 }
 @media (pointer: coarse) {
   .ot-root .settings-layout :is(.field, .action, summary, .settings-tabs > button) { min-block-size: 44px; }

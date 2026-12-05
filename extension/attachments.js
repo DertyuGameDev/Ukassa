@@ -1,7 +1,7 @@
 (() => {
-  const textTypes = new Set(['txt', 'md', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'log', 'srt', 'vtt', 'ini', 'html']);
+  const textTypes = new Set(['txt', 'md', 'markdown', 'csv', 'tsv', 'psv', 'json', 'jsonl', 'xml', 'yaml', 'yml', 'log', 'srt', 'vtt', 'ini', 'html', 'sql']);
   const documents = new Set(['pdf', 'doc', 'docx', 'odt', 'rtf', 'xlsx', 'pptx']);
-  const imageTypes = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'apng']);
+  const imageTypes = new Set(['png', 'jpg', 'jpeg', 'jfif', 'webp', 'gif', 'bmp', 'avif', 'apng', 'ico', 'heic', 'heif', 'tif', 'tiff']);
   const videoTypes = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv']);
 
   function base64(blob) {
@@ -117,19 +117,29 @@
     } finally { animation.destroy(); }
   }
 
-  async function prepare(file) {
+  async function imageSignature(file) {
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const tag = (start, end) => String.fromCharCode(...bytes.slice(start, end));
+    return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ||
+      bytes[0] === 137 && tag(1, 4) === 'PNG' || /^GIF8[79]a$/u.test(tag(0, 6)) ||
+      tag(0, 4) === 'RIFF' && tag(8, 12) === 'WEBP' ||
+      tag(4, 8) === 'ftyp' && /^(?:avif|avis|heic|heix|mif1)$/u.test(tag(8, 12));
+  }
+
+  async function prepare(file, { visualOnly = false } = {}) {
     const suffix = file.name?.split('.').at(-1)?.toLowerCase();
-    if (textTypes.has(suffix) || file.type.startsWith('text/')) {
+    if (!visualOnly && (textTypes.has(suffix) || file.type.startsWith('text/'))) {
       const text = (await file.slice(0, 24_000).text()).trim().slice(0, 6000);
       return text && !text.includes('\0') ? { type: 'text', text } : null;
     }
-    if (documents.has(suffix) && file.size <= 900_000) return { type: 'document', format: suffix, data: await base64(file) };
+    if (!visualOnly && documents.has(suffix) && file.size <= 900_000) return { type: 'document', format: suffix, data: await base64(file) };
     if (suffix === 'tgs') {
       const images = await stickerFrames(file);
       return images.length ? { type: 'visual', images } : null;
     }
     if (file.type.startsWith('video/') || videoTypes.has(suffix)) return { type: 'visual', images: await videoFrames(file) };
-    if (file.size <= 30_000_000 && file.type !== 'image/svg+xml' && (file.type.startsWith('image/') || imageTypes.has(suffix))) {
+    if (file.size <= 30_000_000 && file.type !== 'image/svg+xml' && !['svg', 'svgz'].includes(suffix) &&
+        (file.type.startsWith('image/') || imageTypes.has(suffix) || await imageSignature(file))) {
       const bitmap = await createImageBitmap(file);
       try { return { type: 'visual', images: [await jpeg(bitmap, bitmap.width, bitmap.height)] }; }
       finally { bitmap.close(); }
