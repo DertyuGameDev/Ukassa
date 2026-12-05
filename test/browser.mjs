@@ -117,6 +117,15 @@ try {
   step('Повторная просьба возвращает ту же ссылку, слова клиента оставляют pending');
   await hold();
 
+  await page.evaluate(() => window.append('buyer', 'Нет, спасибо'));
+  await inspectHistory(6);
+  await inspectPayment('Платёж ожидается');
+  assert.equal(await suggestion.isVisible(), false);
+  assert.equal(await panel.locator('#draft-actions').isVisible(), false);
+  assert.equal(await composer.innerText(), '');
+  assert.equal(await link.getAttribute('href'), originalUrl);
+  step('Отказ скрывает быстрый ответ и сохраняет ссылку ожидающего платежа в карточке');
+
   const [buyer] = await Promise.all([context.waitForEvent('page'), link.click()]);
   await buyer.getByRole('button', { name: 'Оплатить на стенде' }).click();
   await buyer.locator('p[role=status]').filter({ hasText: 'Оплачено на стенде' }).waitFor().catch(async (error) => {

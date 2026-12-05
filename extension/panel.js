@@ -200,7 +200,11 @@
     return suggestion?.phase === 'reading' || suggestion?.phase === 'model' ? running?.prior : suggestion;
   }
 
-  function draftText() { return state.card?.payment?.url && checkoutAllowed() && state.card.draft || displayedSuggestion()?.draft || ''; }
+  function draftText() {
+    const suggestion = displayedSuggestion();
+    if (suggestion?.phase === 'ready' && suggestion.draft === '' && suggestion.orderRequested === false) return '';
+    return state.card?.payment?.url && checkoutAllowed() && state.card.draft || suggestion?.draft || '';
+  }
 
   function draftKey(text) {
     return [state.epoch, displayedSuggestion()?.marker, state.card?.payment?.url, text].join('\n');
