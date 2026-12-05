@@ -75,6 +75,7 @@ function assertDistinct(records, field) {
 
 function exactBrowserOrigin(value) {
   if (/^chrome-extension:\/\/[a-p]{32}$/.test(value)) return true;
+  if (/^safari-web-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return true;
   const parsed = URL.parse(value);
   return parsed?.protocol === 'https:' && parsed.origin === value;
 }
@@ -177,7 +178,7 @@ export async function readSettings(env = process.env, { modelKey, configuration 
   if (publicPort === port) throw new Error('Use distinct local and public ingress ports');
   const publicOrigins = new Set((env.APP_ALLOWED_ORIGINS || '').split(',').map((item) => item.trim()).filter(Boolean));
   if ([...publicOrigins].some((origin) => !exactBrowserOrigin(origin))) {
-    throw new Error('APP_ALLOWED_ORIGINS must contain exact HTTPS or Chrome extension origins');
+    throw new Error('APP_ALLOWED_ORIGINS must contain exact HTTPS, Chrome, or Safari extension origins');
   }
   const configDir = resolve(root, env.CONFIG_DIR || 'config');
   const bundledFixture = mode === 'fixture' && !publicOrigin && !env.APP_BUSINESSES_FILE && !configuration;
