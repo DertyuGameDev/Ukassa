@@ -172,12 +172,19 @@ export async function readSettings(env = process.env, { modelKey, configuration 
   if (provider === 'openai-compatible' && new URL(modelUrl).protocol === 'https:' && !env.MODEL_API_KEY && !modelKey) {
     throw new Error('MODEL_API_KEY is required for a remote model');
   }
+  const bridgeKey = env.OTMETKA_MODEL_BRIDGE_KEY;
+  if (bridgeKey && (!publicOrigin || mode !== 'fixture' || provider !== 'ollama' ||
+      new URL(modelUrl).hostname !== '127.0.0.1' || !tokenPattern.test(bridgeKey) || bridgeKey.length < 32)) {
+    throw new Error('The model bridge requires a separate public test instance and a local Ollama service');
+  }
+  const demoMessage = env.APP_TEST_EXAMPLE?.trim();
+  if (demoMessage && demoMessage.length > 800) throw new Error('APP_TEST_EXAMPLE must be a short test message');
   return {
     mode,
     orgs,
     credentials,
     dataDir: resolve(root, env.DATA_DIR || (mode === 'live' ? '.local/yookassa' : '.local/fixture')),
-    port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin,
+    port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), demoMessage,
     model: {
       provider, url: modelUrl, name: provider === 'codex' ? (env.MODEL_CODEX_MODEL || 'Codex default') : (env.MODEL_NAME || 'qwen3:4b'),
       key: env.MODEL_API_KEY || modelKey || '', codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,

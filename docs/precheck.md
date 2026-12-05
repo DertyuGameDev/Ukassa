@@ -21,6 +21,6 @@
 
 ## Статус подтверждения
 
-Внешний HTTPS-клиент прошёл сценарий с двумя изолированными симулированными магазинами, включая расчёт, повтор подтверждения и `succeeded`. В локальной сборке WebA работает Codex с активным входом в ChatGPT. На временном сервере работает Qwen3:4b. Доступ к тестовому кабинету команды пока отсутствует, поэтому подтверждение от официального MCP ЮKassa ожидается после подключения. [Курс](evidence/public-api-kurs.jsonl) · [Студия](evidence/public-api-ateliye.jsonl) · [Ответ официального MCP](evidence/official-mcp-preflight.json)
+Внешний HTTPS-клиент прошёл сценарий с двумя изолированными симулированными магазинами, включая расчёт, повтор подтверждения и `succeeded`. Через официальный тестовый магазин ЮKassa создан и оплачен тестовый заказ на 19,90 ₽. Инструмент `get_payment` подтвердил `succeeded`. Локальная сборка WebA использует Codex через активный вход ChatGPT, облачный стенд использует Qwen3:4b. [Тестовый магазин ЮKassa](evidence/official-yookassa-checkout.json) · [Курс в симуляторе](evidence/public-api-kurs.jsonl) · [Студия в симуляторе](evidence/public-api-ateliye.jsonl)
 
 [Критерии и расписание хакатона](https://promo.yookassa.ru/mcphackaton) · [Правила проведения](https://yoomoney.ru/document/xakaton-agentizaciya-platejeie-s-mcp-yookassa) · [Инструменты MCP](https://yookassa.ru/developers/payment-acceptance/integration-scenarios/mcp-server/tools)

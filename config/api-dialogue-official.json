@@ -1,0 +1,9 @@
+{
+  "org": "kurs",
+  "channel": "crm-yookassa-test",
+  "targetId": "official-trial",
+  "amountMinor": 1990,
+  "messages": [
+    { "id": "official-trial", "text": "Беру одно пробное занятие, пришлите ссылку на оплату." }
+  ]
+}

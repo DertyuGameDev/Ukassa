@@ -1,0 +1,11 @@
+{
+  "checkedAt": "2026-12-05T09:21:38.669Z",
+  "mode": "yookassa-test",
+  "amountMinor": 1990,
+  "created": "pending",
+  "verified": "succeeded",
+  "tools": [
+    "create_payment",
+    "get_payment"
+  ]
+}

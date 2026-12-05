@@ -158,6 +158,11 @@
     return state.session?.mode === 'live' || (state.session?.mode === 'fixture' && (adapter.fixture || OT_CONFIG.telegramDemo || OT_CONFIG.remote));
   }
 
+  function examplesAllowed() {
+    return (state.session?.mode === 'fixture' && (OT_CONFIG.telegramDemo || OT_CONFIG.remote)) ||
+      (OT_CONFIG.remote && !!state.session?.testExample);
+  }
+
   function followDraft() {
     if (state.analysis?.draft) return state.analysis.draft;
     return state.card?.draft || '';
@@ -238,12 +243,13 @@
     if (!state.session?.organizations.length) get('org').value = '';
     get('org').disabled = !state.session?.organizations.length;
     const simulated = state.session?.mode === 'fixture';
-    write('mode', simulated ? 'Симулятор' : 'Тест');
+    write('mode', simulated ? 'Симулятор' : (state.session ? 'Тест ЮKassa' : 'Тест'));
     write('provider', providers[state.session?.model] || 'Сделка в переписке');
-    write('capture-hint', simulated && (OT_CONFIG.telegramDemo || OT_CONFIG.remote)
+    write('capture-hint', examplesAllowed()
       ? 'Выделите фразу в чате или выберите тестовый пример.'
       : 'Выделите фразу или разберите последнее видимое сообщение клиента.');
-    visible('examples', simulated && (OT_CONFIG.telegramDemo || OT_CONFIG.remote));
+    visible('examples', examplesAllowed());
+    get('example').options[0].textContent = state.session?.testExample ? 'Тестовое пробное занятие' : 'Заказ на двоих';
     get('sample-analyze').disabled = !state.org || !state.frame || !!state.busy;
     write('sample-analyze', state.busy === 'analyze' ? 'Разбираем пример…' : 'Разобрать пример');
     write('open-payment', simulated && (OT_CONFIG.telegramDemo || OT_CONFIG.remote) ? 'Открыть симулятор' : 'Открыть оплату');
@@ -509,7 +515,9 @@
   }
   get('analyze').addEventListener('click', () => void analyze());
   get('sample-analyze').addEventListener('click', () => {
-    if ((OT_CONFIG.telegramDemo || OT_CONFIG.remote) && state.session?.mode === 'fixture') void analyze(examples[get('example').value]);
+    if (!examplesAllowed()) return;
+    const example = get('example').value;
+    void analyze((example === 'purchase' && state.session?.testExample) || examples[example]);
   });
   get('accept').addEventListener('change', (event) => { state.accepted = event.target.checked; render(); });
   get('confirm').addEventListener('click', () => void grant('confirm', async ({ org, chat, frame, epoch }) => {

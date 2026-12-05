@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Store } from './store.mjs';
@@ -130,6 +131,33 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
   }
 
+  async function bridgeModel(req, res) {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!tokenPattern.test(token) || !timingSafeEqual(Buffer.from(digest(token)), Buffer.from(settings.modelBridgeHash))) {
+      throw new AppError(401, 'access_key', 'Требуется ключ сервиса модели.');
+    }
+    limit('model-bridge', 35);
+    const input = await readBody(req);
+    requireInput(input?.model === settings.model.name && input.stream === false && Array.isArray(input.messages) &&
+      input.messages.length === 2 && input.messages[0]?.role === 'system' && input.messages[1]?.role === 'user' &&
+      input.messages.every(({ content }) => typeof content === 'string'));
+    try {
+      const upstream = await fetch(settings.model.url + '/api/chat', { method: 'POST', redirect: 'error',
+        signal: AbortSignal.timeout(settings.model.timeout), headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: settings.model.name, stream: false, think: false,
+          messages: input.messages.map(({ role, content }) => ({ role, content })), format: input.format,
+          options: { temperature: 0, num_ctx: 4096, num_predict: 650 } }) });
+      if (!upstream.ok) throw new Error('Model bridge upstream');
+      const data = await upstream.json();
+      requireInput(typeof data.message?.content === 'string' && data.message.content.length <= 10_000);
+      return json(res, { message: { content: data.message.content } });
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'model_bridge', kind: error.name }));
+      throw new AppError(503, 'model_unavailable', 'Модель стенда временно недоступна.');
+    }
+  }
+
   function allowOrigin(req, res, external) {
     const origin = req.headers.origin;
     if (!origin) return;
@@ -148,6 +176,9 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const url = new URL(req.url, origin);
     const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
+    if (external && settings.modelBridgeHash && req.method === 'POST' && path === '/private/model/api/chat') {
+      return bridgeModel(req, res);
+    }
     if (req.method === 'GET' && path === '/healthz') {
       store.get('SELECT 1');
       return json(res, { status: 'ready', mode: settings.mode, ...(!external && { model: settings.model.provider }) });
@@ -174,6 +205,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       return json(res, {
         id: actor.id, name: actor.name, mode: settings.mode, model: settings.model.provider,
         ...(settings.hostedCheckout && { checkout: 'hosted' }),
+        ...(settings.demoMessage && { testExample: settings.demoMessage }),
         organizations: Object.entries(actor.memberships).map(([id, member]) => ({
           id, name: settings.orgs.get(id).name, role: member.role,
           ...(actor.permissions && { permissions: actor.permissions })

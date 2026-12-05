@@ -49,11 +49,11 @@ npm run demo:api -- --confirm --wait
 
 ### Стенд на Vercel
 
-`api/index.mjs` запускает те же обработчики API с симулятором MCP. Для развёртывания используются Node.js 24+ и отдельное приватное Vercel Blob, подключённое к проекту. Функция хранит снимок SQLite с проверкой ETag. Если другое выполнение сохранило изменения раньше, запрос повторяется на новом снимке. Тестовые платежи и журнал фиксируются до отправки ответа.
+`api/index.mjs` запускает те же обработчики API на Node.js 24+ с приватным Vercel Blob. Симулятор повторяет запрос при конфликте ETag. При подключении официального тестового магазина функция удерживает кратковременную аренду состояния и сохраняет запись попытки до вызова `create_payment`. Это защищает одну версию заказа от повторного создания после сбоя функции.
 
-Задайте `APP_MODE=fixture`, `APP_PUBLIC_ORIGIN`, `APP_ALLOWED_ORIGINS`, `APP_BUSINESSES_FILE=businesses.example.json` и отдельные ключи сотрудников и интеграций из примера конфигурации. Для AI Gateway используйте `MODEL_PROVIDER=openai-compatible`, `MODEL_URL=https://ai-gateway.vercel.sh/v1` и доступную модель, например `MODEL_NAME=openai/gpt-4.1-mini`. Приложение получает OIDC-токен из среды Vercel. [Авторизация Gateway](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [Приватное хранилище](https://vercel.com/docs/vercel-blob/private-storage)
+Задайте `APP_PUBLIC_ORIGIN`, `APP_ALLOWED_ORIGINS`, отдельные ключи сотрудников и интеграций и конфигурацию бизнеса через `APP_BUSINESSES_FILE` или серверную переменную `APP_BUSINESSES_JSON`. `APP_MODE=fixture` включает симулятор. Для официального тестового магазина задайте `APP_MODE=live` и сохраните его токен как секрет Vercel. В текущем облачном стенде разбор выполняет Qwen3:4b через авторизованный маршрут к Ollama на Mac. После верификации Vercel AI Gateway можно переключить провайдера на `openai-compatible` с `MODEL_URL=https://ai-gateway.vercel.sh/v1`. [Авторизация Gateway](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [Приватное хранилище](https://vercel.com/docs/vercel-blob/private-storage)
 
-Соберите расширение под адрес Vercel через `npm run build:extension -- --origin=<HTTPS-адрес>`. В настройках можно ввести ключ или выбрать выданный администратором файл доступа с полями `origin` и `key`. Для полного сквозного прогона на стенде выполните `npm run demo:api -- --confirm --settle-hosted-fixture`. Ссылка открывает только один симулированный платёж на том же HTTPS-адресе. Статус сверяется при запросе карточки. [Готовность облачного стенда](https://ukassa-otmetka.vercel.app/healthz) · [OpenAPI](https://ukassa-otmetka.vercel.app/openapi.json)
+Соберите расширение через `npm run build:extension -- --origin=https://ukassa-otmetka.vercel.app`. В настройках можно ввести ключ или выбрать выданный администратором файл доступа с полями `origin` и `key`. Для официального прогона используйте `npm run demo:api -- config/api-dialogue-official.json --confirm --wait`. Пример создаёт тестовый платёж на 19,90 ₽. Проведите его на странице ЮKassa тестовой картой. Статус доступен через `check` и карточку в Telegram WebA. [Готовность облачного стенда](https://ukassa-otmetka.vercel.app/healthz) · [OpenAPI](https://ukassa-otmetka.vercel.app/openapi.json) · [Тестовые карты ЮKassa](https://yookassa.ru/developers/payment-acceptance/testing-and-going-live/testing)
 
 ## Учебный чат без входа в Telegram
 
@@ -146,4 +146,4 @@ npm run smoke:mcp -- kurs
 
 [Заявка на пре-чек](docs/precheck.md) · [Сценарий защиты](docs/demo.md) · [Матрица критериев](docs/evidence.md) · [Замеры и окупаемость](docs/measurement.md)
 
-Для сквозной оплаты через официальный MCP ЮKassa нужен токен тестового магазина. Текущие платёжные журналы получены на симуляторе MCP. [Протокол приёмки](docs/verification.md)
+На тестовом магазине ЮKassa подтверждён платёж на 19,90 ₽. Проверка двух организаций и парный замер проведены на симуляторе до подключения официального магазина. [Официальная тестовая оплата](docs/evidence/official-yookassa-checkout.json) · [Протокол приёмки](docs/verification.md)

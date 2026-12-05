@@ -98,7 +98,7 @@ export function openApiDocument(origin) {
         Access: object({ id: string, name: string, role: choices('admin', 'manager', 'integration') },
           { permissions: array(choices('read', 'analyze', 'confirm')) }),
         Session: object({ id: string, name: string, mode: choices('fixture', 'live'), model: string, organizations: array(reference('Access')) },
-          { checkout: { const: 'hosted' } }),
+          { checkout: { const: 'hosted' }, testExample: string }),
         Source: object({ name: string, id: string, version: string, updatedAt: date }),
         Item: object({ id: string, name: string, quantity: nullable(integer), unitMinor: integer, currency, available: bool, terms: string, source: reference('Source') }),
         ReportedPrice: object({ messageId: string, quote: string, amountMinor: integer, expected: integer, scope: choices('unit', 'total') }),
