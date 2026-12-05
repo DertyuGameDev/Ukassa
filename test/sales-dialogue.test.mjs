@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { salesDialogue, selectSalesFacts } from '../server/sales-dialogue.mjs';
+import { salesEvidence } from '../server/sales-evidence.mjs';
 
 const buyer = (text) => ({ role: 'buyer', text });
 const staff = (text) => ({ role: 'staff', text });
@@ -100,6 +101,20 @@ test('a price question in the same sentence does not narrow the coverage questio
   const hospital = candidate(0, 'Полис «Спорт» покрывает госпитализацию.', 'Спорт');
   assert.deepEqual(selectSalesFacts(specific, [hospital, coverage, price]), [
     { ...coverage, field: 'coverage' }, { ...price, field: 'price' }
+  ]);
+});
+
+test('a short request to clarify every condition retains the coverage from the catalog row', () => {
+  const candidates = salesEvidence([{ name: 'Условия полисов.csv', excerpt: [
+    'Продукт;Покрытие;Срок;Исключения;Цена',
+    'Спорт;Травмы на любительских тренировках;12 месяцев;Профессиональные соревнования;1250 ₽'
+  ].join('\n') }]);
+  const dialogue = salesDialogue({ messages: [buyer('По полису «Спорт» уточните покрытие, срок, исключения и цену.')] });
+  assert.deepEqual(selectSalesFacts(dialogue, candidates).map(({ field, quote }) => [field, quote]), [
+    ['coverage', 'Травмы на любительских тренировках'],
+    ['term', '12 месяцев'],
+    ['exclusions', 'Профессиональные соревнования'],
+    ['price', '1250 ₽']
   ]);
 });
 
