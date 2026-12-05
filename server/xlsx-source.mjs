@@ -4,6 +4,7 @@ const excerptLimit = 4800;
 const rowLimit = 80;
 const columnLimit = 48;
 export const worksheetTitlePrefix = 'Лист XLSX: ';
+export const worksheetCheckPrefix = 'Проверочный лист XLSX: ';
 const prefix = '(?:[A-Za-z_][\\w.-]*:)?';
 const attributesPattern = String.raw`((?:[^<>"']|"[^"<]*"|'[^'<]*')*)`;
 
@@ -50,7 +51,7 @@ const formula = new RegExp(`<${prefix}f(?=[\\s/>])`, 'u');
 function partPath(target) { return target.startsWith('/') ? target.slice(1) : 'xl/' + target; }
 
 function column(reference) {
-  const letters = /^([A-Z]{1,3})[1-9]\d{0,6}$/u.exec(reference)?.[1];
+  const letters = /^([A-Z]{1,3})[1-9]\d{0,6}$/u.exec(reference.toUpperCase())?.[1];
   if (!letters) return columnLimit;
   let index = 0;
   for (const letter of letters) index = index * 26 + letter.charCodeAt(0) - 64;
@@ -62,8 +63,10 @@ function cellValue(type, markup, strings) {
   if (type === 'inlineStr') return richText(body(markup, 'is'));
   const value = body(markup, 'v').trim();
   if (type === 's') return /^\d{1,7}$/u.test(value) ? strings[Number(value)] || '' : '';
+  if (type === 'str') return decode(value);
+  if (type === 'd') return /^\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?$/u.test(value) ? value : '';
   if (type === 'b') return value === '1' ? 'TRUE' : value === '0' ? 'FALSE' : '';
-  return (!type || type === 'n') && /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(value) ? value : '';
+  return (!type || type === 'n') && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(value) ? value : '';
 }
 
 function parseRow(markup, strings) {
@@ -83,15 +86,17 @@ function parseRow(markup, strings) {
   return row;
 }
 
-function worksheetTsv(xml, strings, limit) {
+function worksheetTsv(xml, strings, limit, includeChecks) {
   const rows = [];
   let columns = 0;
+  let review = false;
   for (const entry of elements(body(xml, 'sheetData'), 'row')) {
     if (/^(?:true|1)$/u.test(attributes(entry.attributes).hidden || '')) continue;
     const row = parseRow(entry.body, strings);
     const values = row.filter(Boolean);
     if (!values.length) continue;
-    if (values.some((value) => scenarioField.test(value)) || (values.length === 1 && scaffolding.test(values[0]))) break;
+    review ||= values.some((value) => scenarioField.test(value)) || (values.length === 1 && scaffolding.test(values[0]));
+    if (review && !includeChecks) break;
     rows.push(row);
     columns = Math.max(columns, row.length);
     if (rows.length >= rowLimit) break;
@@ -105,10 +110,10 @@ function worksheetTsv(xml, strings, limit) {
     result.push(line);
     available -= line.length + 1;
   }
-  return { text: result.join('\n'), truncated: result.length < rows.length || rows.length === rowLimit };
+  return { text: result.join('\n'), truncated: result.length < rows.length || rows.length === rowLimit, review };
 }
 
-function workbookSources(bytes, limit) {
+function workbookSources(bytes, limit, includeChecks = false) {
   const bundle = documentPackage(bytes);
   if (!bundle) return [];
   const { read: readPart } = bundle;
@@ -139,15 +144,18 @@ function workbookSources(bytes, limit) {
   const found = [];
   for (const entry of elements(workbook, 'sheet')) {
     const fields = attributes(entry.attributes);
-    if (!fields.name || scaffolding.test(fields.name) || (fields.state && fields.state !== 'visible')) continue;
+    if (!fields.name || (fields.state && fields.state !== 'visible')) continue;
+    const review = scaffolding.test(fields.name);
+    if (review && !includeChecks) continue;
     const relation = Object.keys(fields).find((key) => key.endsWith(':id'));
     if (!relation) continue;
     const path = sheets.get(fields[relation]);
     if (!path) continue;
     const xml = readPart(path);
-    const table = worksheetTsv(xml, strings, limit);
+    const table = worksheetTsv(xml, strings, limit, includeChecks);
     if (table.text || table.truncated || !xml) {
-      found.push({ ...table, title: fields.name.replace(/\s+/gu, ' ').slice(0, 100), truncated: table.truncated || !xml });
+      found.push({ ...table, title: fields.name.replace(/\s+/gu, ' ').slice(0, 100),
+        review: review || table.review, truncated: table.truncated || !xml });
     }
   }
   return found;
@@ -159,14 +167,13 @@ export function xlsxSource(bytes) {
 }
 
 export function xlsxDocumentSource(bytes, limit) {
-  const tabs = workbookSources(bytes, limit);
+  const tabs = workbookSources(bytes, limit, true);
   const readable = tabs.filter(({ text }) => text);
   let truncated = tabs.some((sheet) => sheet.truncated);
-  if (readable.length < 2) return { text: readable[0]?.text || '', truncated };
   let available = limit;
   const blocks = [];
   for (const [index, sheet] of readable.entries()) {
-    const heading = worksheetTitlePrefix + sheet.title + '\n';
+    const heading = (sheet.review ? worksheetCheckPrefix : worksheetTitlePrefix) + sheet.title + '\n';
     const target = Math.floor(available / (readable.length - index));
     const end = sheet.text.length + heading.length + 2 <= target ? sheet.text.length :
       sheet.text.lastIndexOf('\n', target - heading.length - 2);

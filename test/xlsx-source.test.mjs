@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { documentArchiveTitle } from '../server/document-tables.mjs';
 import { xlsxDocumentSource, xlsxSource } from '../server/xlsx-source.mjs';
 import { portableDocumentText } from '../server/document-text.mjs';
 import { salesEvidence } from '../server/sales-evidence.mjs';
@@ -107,7 +108,7 @@ test('bounds extracted XML and writes only complete rows within the TSV limit', 
   assert(excerpt.length <= 4800);
 });
 
-test('workbook context contains each visible business sheet and retains source quotes', () => {
+test('workbook context includes visible check sheets but keeps only business citations', () => {
   const rows = (program, price) => sheet([
     inline('A1', 'Продукт') + inline('B1', 'Цена'), inline('A2', program) + inline('B2', price)
   ]);
@@ -120,16 +121,36 @@ test('workbook context contains each visible business sheet and retains source q
   assert.equal(extracted.truncated, false);
   assert.match(extracted.text, /Лист XLSX: Основное[\s\S]*600 ₽/u);
   assert.match(extracted.text, /Лист XLSX: Дополнительное[\s\S]*1 800 ₽/u);
-  assert.doesNotMatch(extracted.text, /9 999 ₽/u);
+  assert.match(extracted.text, /Проверочный лист XLSX: Тесты[\s\S]*9 999 ₽/u);
   const facts = salesEvidence([{ name: 'Прайс.xlsx', excerpt: extracted.text }]);
   assert(facts.some(({ quote }) => quote === '1 800 ₽'));
+  assert(facts.every(({ quote }) => !quote.includes('9 999 ₽')));
+  const archived = salesEvidence([{ name: 'Пакет.data', excerpt: documentArchiveTitle + '\n\n### Таблицы/Прайс.xlsx\n\n' +
+    extracted.text + '\n\n### Черновик.sql\n\nТекст SQL:\nЦена этого примера составляет 10 999 ₽.' }]);
+  assert(archived.some(({ quote }) => quote === '1 800 ₽'));
+  assert(archived.every(({ quote }) => !/(?:9 999|10 999) ₽/u.test(quote)));
+});
+
+test('a checks-only workbook exposes ordinary string and date cells without formula results', () => {
+  const rows = sheet([
+    inline('A1', 'Продукт') + inline('B1', 'Цена') + inline('C1', 'Ожидаемый результат'),
+    '<c r="a2" t="str"><v>Сценарий &amp; проверка</v></c>' + inline('B2', '999 ₽') +
+      '<c r="C2" t="d"><v>2026-03-01T10:00:00Z</v></c>' + '<c r="D2" t="str"><f>"Служебное"</f><v>Служебное</v></c>'
+  ]);
+  const bytes = workbook([{ name: 'Проверки', target: 'worksheets/checks.xml', xml: rows }]);
+  const { text } = xlsxDocumentSource(bytes, 4800);
+  assert.match(text, /^Проверочный лист XLSX: Проверки\n/u);
+  assert.match(text, /Сценарий & проверка\t999 ₽\t2026-03-01T10:00:00Z/u);
+  assert.doesNotMatch(text, /Служебное/u);
+  assert.deepEqual(salesEvidence([{ name: 'Экспорт.data', excerpt: text }]), []);
 });
 
 test('portable Office parsing reads text without macOS utilities', async () => {
   const documents = {
     docx: [['word/document.xml', '<w:document><w:p><w:r><w:t>Программа &amp; язык.</w:t></w:r></w:p></w:document>']],
     odt: [['content.xml', '<office:document><office:text><text:p>Программа &amp; язык.</text:p></office:text></office:document>']],
-    pptx: [['ppt/slides/slide2.xml', '<p:sld><a:p><a:r><a:t>Программа &amp; язык.</a:t></a:r></a:p></p:sld>']]
+    pptx: [['ppt/slides/slide2.xml', '<p:sld><a:p><a:r><a:t>Программа &amp; язык.</a:t></a:r></a:p></p:sld>']],
+    odp: [['content.xml', '<office:document><office:presentation><draw:page><text:p>Программа &amp; язык.</text:p></draw:page></office:presentation></office:document>']]
   };
   for (const [format, parts] of Object.entries(documents)) {
     assert.deepEqual(await portableDocumentText(format, zip(parts), 400), { text: 'Программа & язык.', truncated: false });

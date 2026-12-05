@@ -1,4 +1,5 @@
-import { worksheetTitlePrefix } from './xlsx-source.mjs';
+import { worksheetCheckPrefix, worksheetTitlePrefix } from './xlsx-source.mjs';
+import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix, sqlTextPrefix } from './document-tables.mjs';
 
 const sourceScaffolding = /(?:^|[\s_.-])(?:оглавление|содержание|сценарии|проверки|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|test(?:s|[-_ ]?cases?)?|templates?|contents)(?=$|[\s_.-])/iu;
 const sectionScaffolding = /^(?:\d+[.)-]?\s*)?(?:оглавление|содержание|тест(?:ы|[-_ ]?кейсы?)?|шаблоны?|сценарии|примеры\s+(?:диалогов|ответов|ситуаций)|test cases|scenarios|templates|table of contents)(?=$|[\s:])/iu;
@@ -9,6 +10,7 @@ const placeholder = /\{\{|\$\{|\[\s*(?:укажите|вставьте|запо�
 const contact = /(?:https?:\/\/|www\.|mailto:|tel:)|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/iu;
 const genericHeading = /^(?:описание|характеристики|условия|параметры|покрытие|исключения|цена|стоимость|сроки?|документы)$/iu;
 const maximumQuote = 260;
+const tablePrefixes = [worksheetTitlePrefix, sqlTablePrefix, sqliteTablePrefix];
 
 const headings = [
   ['product', /^(?:товар|продукт|услуга|тариф|полис|программа|название|наименование|product|service|plan|name)(?=$|[\s(/])/iu],
@@ -203,16 +205,31 @@ function proseFacts(excerpt, name) {
   return facts;
 }
 
-export function salesEvidence(sources) {
-  return sources.flatMap(({ name, excerpt }, sourceIndex) => {
-    const file = name.split(/[\\/]/u).at(-1);
-    if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(excerpt)) return [];
-    const facts = /\.xlsx$/iu.test(file) ? excerpt.split('\n\n').flatMap((table) => {
+function fileFacts(name, excerpt, archive = true) {
+  const file = name.split(/[\\/]/u).at(-1);
+  if (sourceScaffolding.test(file) || /\.(?:jsonl?|ya?ml)$/iu.test(file) ||
+    excerpt.startsWith(sqlTextPrefix.trimEnd() + '\n') || /^[\s\uFEFF]*[\[{]\s*(?:["\[{]|$)/u.test(excerpt)) return [];
+  if (archive && (excerpt.startsWith(documentArchiveTitle + '\n\n') || (/\.zip$/iu.test(file) && excerpt.startsWith('### ')))) {
+    return [...excerpt.matchAll(/(?:^|\n\n)### ([^\n]+)\n\n([\s\S]*?)(?=\n\n### |$)/gu)]
+      .flatMap(([, path, content]) => fileFacts(path.replace(/\\([\\`*_{}\[\]<>#!|])/gu, '$1'), content, false));
+  }
+  const structured = [worksheetCheckPrefix, ...tablePrefixes].some((prefix) => excerpt.startsWith(prefix));
+  const spreadsheet = /\.(?:xlsx|xlsm)$/iu.test(file);
+  if (structured || spreadsheet) {
+    return excerpt.split('\n\n').flatMap((table) => {
+      if (table.startsWith(worksheetCheckPrefix)) return [];
+      const prefix = tablePrefixes.find((item) => table.startsWith(item));
       const newline = table.indexOf('\n');
-      return table.startsWith(worksheetTitlePrefix) && newline >= 0
-        ? csvFacts(table.slice(newline + 1), file + ' · ' + table.slice(worksheetTitlePrefix.length, newline))
-        : csvFacts(table, file);
-    }) : /\.(?:csv|tsv)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
-    return facts.map((fact) => ({ sourceIndex, ...fact }));
-  });
+      if (!prefix) return spreadsheet ? csvFacts(table, file) : [];
+      if (newline < 0) return [];
+      const title = table.slice(prefix.length, newline);
+      return sourceScaffolding.test(title) ? [] : csvFacts(table.slice(newline + 1), file + ' · ' + title);
+    });
+  }
+  return /\.(?:csv|tsv)$/iu.test(file) ? csvFacts(excerpt, file) : proseFacts(excerpt, file);
+}
+
+export function salesEvidence(sources) {
+  return sources.flatMap(({ name, excerpt }, sourceIndex) =>
+    fileFacts(name, excerpt).map((fact) => ({ sourceIndex, ...fact })));
 }

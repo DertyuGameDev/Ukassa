@@ -5,8 +5,10 @@ import { z } from 'zod';
 import { assistantTask, attachmentInput, extractDocumentText } from './assistant.mjs';
 import { salesEvidence } from './sales-evidence.mjs';
 import { AppError } from './errors.mjs';
-import { xlsxDocumentSource, xlsxSource } from './xlsx-source.mjs';
-import { decodeText, documentByteLimit, documentKind, portableDocumentText } from './document-text.mjs';
+import { worksheetCheckPrefix, worksheetTitlePrefix, xlsxDocumentSource } from './xlsx-source.mjs';
+import { decodeText, documentByteLimit, documentKind, packagedDocumentKind, portableDocumentText } from './document-text.mjs';
+import { sqlDocumentSource } from './document-sql.mjs';
+import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix } from './document-tables.mjs';
 import { buildKnowledgeContext, formatKnowledgeText, knowledgeRevision } from './knowledge-context.mjs';
 import { zipFiles, zipUploadLimit } from './document-package.mjs';
 
@@ -25,6 +27,7 @@ const inlineDemoFileBytes = 128 * 1024;
 const inlineDemoVersions = 6;
 const emptyIndex = { text: '', truncated: false };
 const zipName = /\.zip$/iu;
+const tablePrefixes = [worksheetTitlePrefix, worksheetCheckPrefix, sqlTablePrefix, sqliteTablePrefix];
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -75,7 +78,7 @@ function completeRows(text, limit) {
 
 function relevantExcerpt(name, excerpt, rank, limit) {
   if (excerpt.length <= limit) return excerpt;
-  if (/\.xlsx$/iu.test(name)) {
+  if (/\.(?:xlsx|xlsm)$/iu.test(name) || tablePrefixes.some((prefix) => excerpt.startsWith(prefix))) {
     const tables = excerpt.split('\n\n').map((table) => ({ table, points: rank(table.toLowerCase()) }))
       .sort((a, b) => b.points - a.points).map(({ table }) => table).join('\n\n');
     return completeRows(tables, limit);
@@ -144,14 +147,14 @@ export class Knowledge {
       WHERE f.shop_ref = ? AND f.received = f.size AND f.size = length(d.data)
         AND f.excerpt = '' AND f.name LIKE '%.xlsx'
       LIMIT ?`, shopId, inlineDemoVersions);
-    const indexed = files.map(({ id, data }) => ({ id, excerpt: xlsxSource(Buffer.from(data)).slice(0, 4800) }))
-      .filter(({ excerpt }) => excerpt);
+    const indexed = files.map(({ id, data }) => ({ id, ...xlsxDocumentSource(Buffer.from(data), 4800) }))
+      .filter(({ text }) => text);
     if (!indexed.length) return;
     try {
       this.store.transaction(() => {
-        for (const { id, excerpt } of indexed) {
-          this.store.run("UPDATE knowledge_files SET excerpt = ? WHERE shop_ref = ? AND id = ? AND excerpt = ''",
-            excerpt, shopId, id);
+        for (const { id, text, truncated } of indexed) {
+          this.store.run("UPDATE knowledge_files SET excerpt = ?, truncated = ? WHERE shop_ref = ? AND id = ? AND excerpt = ''",
+            text, Number(truncated), shopId, id);
         }
         this.checkDemoMetadataCapacity();
       });
@@ -351,31 +354,36 @@ export class Knowledge {
   }
 
   async indexFile(shopId, { id, name, mime, size }, finalChunk) {
-    const format = zipName.test(name) ? 'zip' : documentKind(name, mime);
     const limit = this.settings.demoProfile ? 12_000 : 24_000;
-    if (!format) return emptyIndex;
     const read = (offset) => finalChunk?.offset === offset ? finalChunk.bytes : this.readChunk(shopId, id, offset);
+    const first = await read(0);
+    const format = documentKind(name, mime, first);
     if (format === 'text') {
-      const bytes = await read(0);
-      const length = Math.min(bytes.length, limit * 4 + 4);
-      return decodeText(bytes.subarray(0, length), limit, length < size);
+      const length = Math.min(first.length, limit * 4 + 4);
+      return decodeText(first.subarray(0, length), limit, length < size);
     }
-    if (size > documentByteLimit) return emptyIndex;
+    if (format === 'sql') return sqlDocumentSource(decodeText(first, first.length, first.length < size), limit);
+    if (!format || size > documentByteLimit) return emptyIndex;
     const offsets = Array.from({ length: Math.ceil(size / KB_CHUNK_BYTES) }, (_, index) => index * KB_CHUNK_BYTES);
-    const chunks = await Promise.all(offsets.map(read));
+    const chunks = await Promise.all(offsets.map((offset) => offset ? read(offset) : first));
     const bytes = Buffer.concat(chunks);
     if (bytes.length !== size) throw new AppError(503, 'file_storage', 'Размер сохранённого файла изменился. Повторите запрос.');
-    if (format === 'zip') return this.indexArchive(bytes, limit);
+    if (format === 'zip') {
+      const packaged = packagedDocumentKind(bytes);
+      return packaged ? this.indexDocument(packaged, bytes, limit) : this.indexArchive(bytes, limit);
+    }
     return this.indexDocument(format, bytes, limit);
   }
 
   async indexArchive(bytes, limit) {
     const archive = zipFiles(bytes);
     if (!archive) return emptyIndex;
-    const files = archive.names.map((name) => ({ name, format: documentKind(name, '') })).filter(({ format }) => format);
+    const files = archive.names.map((name) => ({ name, format: documentKind(name, '') }))
+      .filter(({ format }) => format && !['jpeg', 'zip'].includes(format));
     const selected = files.slice(0, 32);
     if (!selected.length) return emptyIndex;
-    const allowance = Math.floor(limit / selected.length);
+    const heading = documentArchiveTitle + '\n\n';
+    const allowance = Math.floor((limit - heading.length) / selected.length);
     let truncated = files.length > selected.length;
     const sections = [];
     for (const { name, format } of selected) {
@@ -386,16 +394,33 @@ export class Knowledge {
         continue;
       }
       const budget = allowance - title.length - 2;
-      const indexed = format === 'text' ? decodeText(data, budget, false) : await this.indexDocument(format, data, budget);
-      const body = formatKnowledgeText(indexed.text, 4);
-      if (body) sections.push(title + body.slice(0, budget).replace(/[\uD800-\uDBFF]$/u, '').trimEnd());
+      if (budget <= 0) {
+        truncated = true;
+        continue;
+      }
+      const indexed = format === 'text' ? decodeText(data, budget, false) : format === 'sql' ?
+        sqlDocumentSource(decodeText(data.subarray(0, KB_CHUNK_BYTES), KB_CHUNK_BYTES, data.length > KB_CHUNK_BYTES), budget) :
+        await this.indexDocument(format, data, budget);
+      const tabular = tablePrefixes.some((prefix) => indexed.text.startsWith(prefix));
+      const body = tabular ? indexed.text.replace(/</gu, '&lt;') : formatKnowledgeText(indexed.text, 4);
+      if (body) {
+        const shown = tabular ? completeRows(body, budget) : body.slice(0, budget).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
+        if (shown) sections.push(title + shown);
+      }
       truncated ||= indexed.truncated || !body || body.length > budget;
     }
-    return { text: sections.join('\n\n'), truncated };
+    return { text: sections.length ? heading + sections.join('\n\n') : '', truncated };
   }
 
   async indexDocument(format, bytes, limit) {
     if (format === 'xlsx') return xlsxDocumentSource(bytes, limit);
+    if (format === 'jpeg') {
+      const model = this.settings.conversationModel || this.settings.model;
+      if (model.provider !== 'codex' || bytes.length > 322_500) return emptyIndex;
+      const attachment = { type: 'visual', images: [bytes.toString('base64')] };
+      const result = await assistantTask(model, 'attachment', attachment).catch(() => null);
+      return result?.text ? { text: result.text, truncated: result.text.length >= 800 } : emptyIndex;
+    }
     const portable = await portableDocumentText(format, bytes, limit);
     if (portable.text || !['doc', 'rtf'].includes(format)) return portable;
     if (this.settings.model.codexUrl && bytes.length <= 900_000) {
@@ -522,7 +547,8 @@ export class Knowledge {
     this.requireShop(org);
     const file = this.store.get('SELECT * FROM knowledge_files WHERE shop_ref = ? AND id = ?', org.storeRef, id);
     if (!file || file.received !== file.size) throw new AppError(404, 'file_missing', 'Сначала загрузите файл в эту базу.');
-    const parsed = attachment ? await assistantTask(this.settings.model, 'attachment', attachment) :
+    const model = attachment?.type === 'visual' ? this.settings.conversationModel || this.settings.model : this.settings.model;
+    const parsed = attachment ? await assistantTask(model, 'attachment', attachment) :
       await this.indexFile(org.storeRef, file);
     const excerpt = parsed.text || parsed.summary;
     const truncated = Number(attachment ? !!excerpt : parsed.truncated);
