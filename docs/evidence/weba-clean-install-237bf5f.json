@@ -1,0 +1,23 @@
+{
+  "revision": "237bf5f",
+  "version": "0.1.6",
+  "browser": "Chromium with a fresh profile",
+  "packagedExtension": {
+    "archiveSha256": "e8bb76cf3a91ea90fbc22f60c6b51546a4363c9f4a4c7b78557e5c0266901617",
+    "dialogue": "synthetic WebA",
+    "backend": "isolated Vercel demo",
+    "signInGate": true,
+    "activeSourceGate": true,
+    "chatWidthPreserved": true,
+    "messagesRead": 10,
+    "automaticDraft": true,
+    "composerRemainedEmpty": true
+  },
+  "checks": {
+    "npm test": { "passed": 22 },
+    "npm run test:weba": { "syntheticHistory": true, "mountedOnUnauthenticatedWebA": true },
+    "npm run test:browser": { "passedStages": 7 },
+    "npm run test:motion": { "passedModes": 2 },
+    "npm run test:telegram-demo": { "model": "fixture", "finalPaymentStatus": "succeeded" }
+  }
+}
