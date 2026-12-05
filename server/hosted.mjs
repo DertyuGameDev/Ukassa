@@ -51,8 +51,18 @@ function bufferResponse() {
   };
 }
 
-function failure(output, error) {
-  if (!(error instanceof AppError)) console.error(JSON.stringify({ event: 'hosted_request', kind: error.name }));
+function failure(output, error, stage) {
+  if (!(error instanceof AppError)) {
+    const message = String(error.message || '');
+    const reason = /SQLite|database|constraint/i.test(message) ? 'database'
+      : /Blob|storage/i.test(message) ? 'blob'
+        : /permission|forbidden|unauthorized/i.test(message) ? 'access' : undefined;
+    const frame = String(error.stack || '').split('\n').slice(1).find((line) => /\/server\/[a-z-]+\.mjs:\d+/.test(line));
+    console.error(JSON.stringify({ event:'hosted_request', stage, kind:error.constructor?.name || error.name, reason,
+      code:/^[A-Z_\d]{1,48}$/.test(error.code || '') ? error.code : undefined,
+      detail:typeof error.errcode === 'number' ? error.errcode : undefined,
+      frame:frame?.match(/\/server\/[a-z-]+\.mjs:\d+/)?.[0] }));
+  }
   output.writeHead(error instanceof AppError ? error.status : 503, {
     'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'
   });
@@ -66,6 +76,7 @@ export function createHostedHandler(settings, state) {
   if (!settings.publicOrigin || (official && !state.acquire)) throw new Error('Hosted store configuration is incomplete');
   const budgets = new Map();
   return async (request, output) => {
+    let stage = 'request';
     try {
       const url = requestedUrl(request);
       const path = url.split('?')[0];
@@ -97,6 +108,7 @@ export function createHostedHandler(settings, state) {
         let next;
         const response = bufferResponse();
         try {
+          stage = 'snapshot';
           if (official && useSnapshot && (openOAuthWriter || writeApi)) lease = await state.acquire();
           previous = lease || (useSnapshot ? await state.read() : null);
           if (previous?.data) await writeFile(file, previous.data, { mode: 0o600 });
@@ -107,6 +119,7 @@ export function createHostedHandler(settings, state) {
           const oidc = request.headers['x-vercel-oidc-token'];
           const model = settings.model.url === 'https://ai-gateway.vercel.sh/v1' && typeof settings.model.key === 'function' &&
             typeof oidc === 'string' ? { ...settings.model, key: oidc } : settings.model;
+          stage = 'application';
           app = makeApplication({ ...settings, dataDir: dir, origin: settings.publicOrigin,
             model, hostedCheckout: !official, recheckInContext: true,
             ...(lease && { beforeMcpCreate: async () => lease.checkpoint(await snapshot()) })
@@ -115,7 +128,9 @@ export function createHostedHandler(settings, state) {
           if (lease) app.store.expireSends(Date.now() - settings.mcpTimeout - 10_000);
           const copy = Object.assign(Readable.from([raw]), { url, method: request.method, headers: request.headers,
             socket: request.socket });
+          stage = 'handler';
           await app.handlePublic(copy, response);
+          stage = 'persist';
           const changed = useSnapshot && app.store.get('SELECT total_changes() AS count').count !== before;
           if (changed) {
             app.store.cleanup(settings.retention);
@@ -139,6 +154,6 @@ export function createHostedHandler(settings, state) {
         return output.end(response.body);
       }
       throw new AppError(503, 'storage_busy', 'Стенд выполняет другой запрос. Повторите через несколько секунд.');
-    } catch (error) { failure(output, error); }
+    } catch (error) { failure(output, error, stage); }
   };
 }
