@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assistantTask, outreachDraft } from '../server/assistant.mjs';
 import { classifyWithCodex } from '../server/codex-model.mjs';
+import { fixtureKeys, readSettings } from '../server/config.mjs';
+import { createHostedHandler } from '../server/hosted.mjs';
+import { KB_STYLE_REQUEST_BYTES } from '../server/knowledge.mjs';
 import { writingStyleProfile } from '../server/writing-style.mjs';
 
 const fixture = { provider: 'fixture' };
@@ -25,9 +30,10 @@ async function codexStub(t) {
 const { readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const option = process.argv.find((argument) => argument.startsWith('developer_instructions='));
-const input = JSON.parse(readFileSync(0, 'utf8'));
+const raw = readFileSync(0);
+const input = JSON.parse(raw);
 const instructions = JSON.parse(option.slice('developer_instructions='.length));
-writeFileSync(join(__dirname, 'call.json'), JSON.stringify({ input, instructions }));
+writeFileSync(join(__dirname, 'call.json'), JSON.stringify({ input, instructions, inputBytes: raw.length }));
 const text = readFileSync(join(__dirname, 'answer.json'), 'utf8');
 console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
 console.log(JSON.stringify({ type: 'turn.completed' }));
@@ -64,6 +70,56 @@ test('fixture derives bounded style traits and applies safe presentation to sale
   assert.match(draft.draft, /^Привет![\s\S]*\n\nЧто тебе/u);
   assert.equal(draft.draft.split('?').length, 2);
   assert.deepEqual(draft.evidence, [{ source: 'Формат.txt', quote: outreachSources[0].excerpt }]);
+});
+
+test('hosted style intake summarizes 10,000 rows before they reach the model', async (t) => {
+  const codex = await codexStub(t);
+  await codex.answer(style);
+  let stateAccesses = 0;
+  const state = { read: async () => { stateAccesses++; }, write: async () => { stateAccesses++; } };
+  const server = createServer();
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const settings = { ...await readSettings({ APP_MODE: 'fixture', MODEL_PROVIDER: 'fixture' }),
+    publicOrigin: origin, conversationModel: codex.settings };
+  server.on('request', createHostedHandler(settings, state));
+
+  const total = 10_000;
+  const example = 'Привет! Ты тут?';
+  const omitted = 'Здравствуйте! Подскажите, когда вам удобно подтвердить детали. ' +
+    'Могу заранее подсказать порядок действий и помочь со следующим шагом. ' +
+    'Пожалуйста, дайте знать после прочтения сообщения.';
+  const spaced = new Set(Array.from({ length: 32 }, (_, index) => Math.round(index * (total - 1) / 31)));
+  const messages = Array.from({ length: total }, (_, index) => spaced.has(index) ? example : omitted);
+  const encode = (messages) => JSON.stringify({ org: 'kurs', samples: messages });
+  const submit = (body) => fetch(origin + '/api/v1/style/profile', { method: 'POST', body,
+    headers: { authorization: 'Bearer ' + fixtureKeys.crm, 'content-type': 'application/json' } });
+  const raw = encode(messages);
+  const inputBytes = Buffer.byteLength(raw);
+  assert(inputBytes > 3_000_000 && inputBytes < KB_STYLE_REQUEST_BYTES);
+  const created = await submit(raw);
+  assert.equal(created.status, 200);
+  assert.deepEqual(await created.json(), { writingStyle: style });
+  const model = await codex.call();
+  assert.equal(model.input.samples.length, 32);
+  assert(model.input.samples.every((text) => text === example));
+  assert.equal(model.input.statistics.messages, total);
+  assert.equal(model.input.statistics.formalAddress, 2 * (total - 32));
+  assert.equal(model.input.statistics.informalAddress, 2 * 32);
+  assert.equal(model.input.statistics.phraseOccurrences.Подскажите, total - 32);
+  assert.equal((await assistantTask(fixture, 'writingStyle', model.input)).address, 'formal');
+  assert(!JSON.stringify(model.input).includes('порядок действий'));
+  assert(model.inputBytes < 2_500);
+  t.diagnostic(JSON.stringify({ messages: total, apiBodyBytes: inputBytes, codexStdinBytes: model.inputBytes }));
+
+  const extra = await submit(encode(Array(total + 1).fill(example)));
+  assert.equal(extra.status, 400);
+  assert.equal((await extra.json()).code, 'invalid_input');
+  const oversized = await submit(raw + ' '.repeat(KB_STYLE_REQUEST_BYTES - inputBytes + 1));
+  assert.equal(oversized.status, 413);
+  assert.equal((await oversized.json()).code, 'request_size');
+  assert.equal(stateAccesses, 0);
 });
 
 test('Codex sees samples as data and replaces the default sales voice with validated traits', async (t) => {

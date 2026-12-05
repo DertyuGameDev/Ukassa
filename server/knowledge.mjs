@@ -13,11 +13,11 @@ import { sqlDocumentSource } from './document-sql.mjs';
 import { documentArchiveTitle, sqlTablePrefix, sqliteTablePrefix } from './document-tables.mjs';
 import { buildKnowledgeContext, formatKnowledgeText, knowledgeRevision } from './knowledge-context.mjs';
 import { zipFiles, zipUploadLimit } from './document-package.mjs';
-import { writingStyleProfile } from './writing-style.mjs';
+import { writingStyleMessageLimit, writingStyleProfile, writingStyleStatistics } from './writing-style.mjs';
 
 export const KB_CHUNK_BYTES = 640_000;
 export const KB_REQUEST_BYTES = 870_000;
-export const KB_STYLE_REQUEST_BYTES = 240_000;
+export const KB_STYLE_REQUEST_BYTES = 3_800_000;
 export const KB_MAX_FILE = 48_000_000;
 export const KB_DEMO_FILE_BYTES = 8_000_000;
 export const KB_DEMO_TOTAL_BYTES = 24_000_000;
@@ -38,8 +38,8 @@ const styleInputChars = 60_000;
 const styleModelChars = 24_000;
 const styleModelRows = 32;
 const styleSample = z.string().trim().min(1).max(styleInputChars);
-export const writingStyleSamples = z.union([styleSample, z.array(styleSample).min(1).max(200)
-  .refine((rows) => rows.reduce((size, row) => size + row.length, 0) <= styleInputChars)]);
+export const writingStyleSamples = z.union([styleSample, z.array(styleSample).min(1).max(writingStyleMessageLimit)
+  .refine((rows) => rows.reduce((size, row) => size + Buffer.byteLength(row), 0) <= KB_STYLE_REQUEST_BYTES)]);
 
 export const knowledgeRoutes = {
   '/api/knowledge': z.strictObject({ org }),
@@ -101,8 +101,7 @@ function styleWindow(text, start, end) {
   return text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').trim();
 }
 
-function representativeStyleSamples(input) {
-  const rows = typeof input === 'string' ? [input] : input;
+function representativeStyleSamples(rows) {
   if (rows.length <= styleModelRows && rows.reduce((total, sample) => total + sample.length, 0) <= styleModelChars) return rows;
   if (rows.length === 1) {
     const text = rows[0];
@@ -121,7 +120,10 @@ function representativeStyleSamples(input) {
 }
 
 export async function generateWritingStyle(model, input) {
-  const result = await assistantTask(model, 'writingStyle', { samples: representativeStyleSamples(input) });
+  const rows = typeof input === 'string' ? [input] : input;
+  const result = await assistantTask(model, 'writingStyle', {
+    samples: representativeStyleSamples(rows), statistics: writingStyleStatistics(rows)
+  });
   const verified = writingStyleProfile.safeParse(result);
   if (!verified.success) throw new AppError(503, 'codex_output', 'Не удалось создать профиль стиля.');
   return verified.data;

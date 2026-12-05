@@ -492,7 +492,7 @@ export async function assistantTask(settings, name, input) {
   }
   if (name === 'history' && salesDialogue(data).stage === 'closed') return stopped;
   if (settings.provider === 'fixture') {
-    if (name === 'writingStyle') return fixtureWritingStyle(data.samples);
+    if (name === 'writingStyle') return fixtureWritingStyle(data.samples, data.statistics);
     if (name === 'styleRewrite') return { text: fixtureStyleRewrite(data.text, data.writingStyle) };
     if (name === 'history') return { summary: data.messages.at(-1).text, recommendation: 'Уточните условия заказа по каталогу.', draft: '' };
     if (name === 'conversationDigest') return { summary: preserveBuyerChoice(data, fixtureDigest(data).summary) };
