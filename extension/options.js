@@ -467,7 +467,7 @@ function renderMarkdown(markdown) {
     const heading = line.match(/^(#{1,6})\s+(.+)$/u);
     const item = line.match(/^\s*(?:([-+*])|\d+[.)])\s+(.+)$/u);
     if (heading) {
-      const element = document.createElement('h' + Math.min(6, heading[1].length + 1));
+      const element = document.createElement('h' + Math.min(6, heading[1].length + 3));
       element.textContent = plain(heading[2]);
       fragment.append(element);
     } else if (item) {
@@ -505,7 +505,7 @@ function showContext(context) {
   el('download-context').disabled = !markdown;
   const fileLabel = { one: 'файл', few: 'файла', many: 'файлов' }[sourcePlural.select(context?.sourceCount || 0)];
   el('context-status').textContent = markdown ?
-    `${context.sourceCount} ${fileLabel} в базе. ${context.truncated ? 'Часть текста сокращена для модели.' : 'Обновляется при изменении файлов.'}`
+    `${context.sourceCount} ${fileLabel} в карте. ${context.truncated ? 'Показаны ключевые сведения.' : 'Обновляется при изменении файлов.'}`
     : 'Загрузите файл с читаемым текстом. Контекст появится автоматически.';
 }
 

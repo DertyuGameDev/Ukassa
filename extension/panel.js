@@ -272,9 +272,23 @@
     return preview.length > 160 ? preview.slice(0, 159).trimEnd() + '…' : preview;
   }
 
+  function evidenceLocation(locator) {
+    if (!locator) return null;
+    const fields = [['member', 'Файл в архиве'], ['section', 'Раздел'], ['table', 'Таблица'], ['sheet', 'Лист'],
+      ['row', 'Строка'], ['column', 'Столбец'], ['recordId', 'Запись'], ['versionId', 'Версия'], ['sourceId', 'ID файла']];
+    const address = fields.flatMap(([field, label]) => {
+      const value = locator[field];
+      return (typeof value === 'string' && value.trim()) || Number.isSafeInteger(value) ? [label + ' ' + value] : [];
+    });
+    return address.length ? textElement('span', address.join(' · '), 'tiny source-locator') : null;
+  }
+
   function renderEvidence(summary, result) {
-    const checks = Array.isArray(result?.checks) ? result.checks : [];
     const sources = Array.isArray(result?.evidence) ? result.evidence : [];
+    const checks = Array.isArray(result?.checks) ? result.checks.map((check) => {
+      const locator = check.locator || sources.find(({ source, quote }) => source === check.source && quote === check.quote)?.locator;
+      return locator ? { ...check, locator } : check;
+    }) : [];
     const additional = sources.filter(({ source, quote }) => !checks.some((check) => check.source === source && check.quote === quote));
     const names = checks.length || sources.length || !Array.isArray(result?.sources) ? [] : result.sources;
     const question = summary?.question || '';
@@ -290,18 +304,23 @@
     write('factcheck-empty', result ? 'В активных файлах нет подтверждённых сведений по этому вопросу.'
       : 'Здесь появятся цитаты, когда Watson.ai сверит вопрос с базой.');
     updateChildren('verified-sources', [checks, additional, names], () => [
-      ...checks.map(({ label, status, source, quote }) => {
+      ...checks.map(({ label, status, source, quote, locator }) => {
         const row = textElement('li');
         row.dataset.status = status;
         row.append(textElement('strong', label));
-        if (status === 'confirmed') row.append(textElement('q', quote), textElement('span', source, 'tiny'));
-        else row.append(textElement('span', 'Подтверждение в базе не найдено.', 'muted'));
+        if (status === 'confirmed') {
+          row.append(textElement('q', quote), textElement('span', source, 'tiny'));
+          const location = evidenceLocation(locator);
+          if (location) row.append(location);
+        } else row.append(textElement('span', 'Подтверждение в базе не найдено.', 'muted'));
         return row;
       }),
-      ...additional.map(({ source, quote }) => {
+      ...additional.map(({ source, quote, locator }) => {
         const row = textElement('li');
         row.dataset.status = 'confirmed';
         row.append(textElement('q', quote), textElement('span', source, 'tiny'));
+        const location = evidenceLocation(locator);
+        if (location) row.append(location);
         return row;
       }),
       ...names.map((source) => textElement('li', source))
@@ -716,7 +735,8 @@
     const base = { org: run.org, chat: run.chat, complete, ...(fast && { latency: 'fast' }) };
     const send = async (phase, messages, summaries) => {
       if (!run.current()) throw new DOMException('Диалог изменился.', 'AbortError');
-      return api('/api/conversation', { ...base, phase, messages, summaries, ...(phase === 'reply' && { includeEvidence: true }) });
+      return api('/api/conversation', { ...base, phase, messages, summaries,
+        ...(phase === 'reply' && { includeEvidence: true, includeLocators: true }) });
     };
     if (fast) {
       const reply = await send('reply', rows.slice(-recentReplyLimit), []);

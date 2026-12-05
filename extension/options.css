@@ -191,9 +191,9 @@ body.ot-root {
 .ot-root #context-status { max-inline-size: 42ch; margin-block-start: 3px; font-size: 13px; }
 .ot-root #context-markdown { max-block-size: min(460px, 56dvh); padding: 16px 18px; overflow: auto; scrollbar-width: thin; border-radius: 12px; background: var(--settings-fill); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .ot-root #context-markdown :is(h2,h3,h4,h5,h6) { margin: 1.15em 0 .4em; line-height: 1.3; font-weight: 680; }
-.ot-root #context-markdown h2 { font-size: 20px; }
-.ot-root #context-markdown h3 { font-size: 17px; }
-.ot-root #context-markdown :is(h4,h5,h6) { font-size: 14px; }
+.ot-root #context-markdown h4 { font-size: 20px; }
+.ot-root #context-markdown h5 { font-size: 17px; }
+.ot-root #context-markdown h6 { font-size: 14px; }
 .ot-root #context-markdown > :first-child { margin-block-start: 0; }
 .ot-root #context-markdown p { margin-block: .7em; }
 .ot-root #context-markdown :is(ul,ol) { padding-inline-start: 20px; }
