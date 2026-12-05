@@ -1,18 +1,18 @@
 import { getVercelOidcToken } from '@vercel/oidc';
 import { get, put } from '@vercel/blob';
-import { readSettings } from '../server/config.mjs';
+import { getCache } from '@vercel/functions';
+import { digest, readSettings } from '../server/config.mjs';
 import { createHostedHandler, requestedUrl } from '../server/hosted.mjs';
 import { blobState } from '../server/blob-state.mjs';
 import { createDemoHandler } from '../server/demo-hosted.mjs';
 import { remoteState } from '../server/remote-state.mjs';
 import { AppError } from '../server/errors.mjs';
 import { readBody } from '../server/http.mjs';
-import { createRelayLocation, relayRegistrationPath } from '../server/relay-location.mjs';
+import { createRelayLocation, relayProof, relayRegistrationPath } from '../server/relay-location.mjs';
 
 let application;
 const knowledgePath = (shop, file, offset) => `watson/knowledge/${shop}/${file}/${offset}`;
 const privateBlob = { access:'private', ...(process.env.BLOB_READ_WRITE_TOKEN && { token:process.env.BLOB_READ_WRITE_TOKEN }) };
-const relayObject = 'watson/internal/relay-origin.json';
 
 async function loadKnowledgeChunk(shop, file, offset) {
   const blob = await get(knowledgePath(shop, file, offset), { ...privateBlob, useCache:false,
@@ -30,18 +30,16 @@ async function saveKnowledgeChunk(shop, file, offset, bytes) {
   }
 }
 
-function relayLocation(stateUrl, key) {
+function relayLocation(stateUrl, key, publicOrigin) {
   if (process.env.WATSON_RELAY_DISCOVERY !== '1') return;
+  const cache = getCache({ namespace: 'watson-relay-v1', keyHashFunction: (key) => key });
+  const cacheKey = relayProof(digest(key), publicOrigin, 'published-address');
   return createRelayLocation({
     key, fallback: new URL(stateUrl).origin,
-    async read() {
-      const object = await get(relayObject, { ...privateBlob, useCache: false, abortSignal: AbortSignal.timeout(2_500) });
-      return object?.stream && (await new Response(object.stream).json()).origin;
-    },
+    read: () => cache.get(cacheKey),
     async write(origin) {
-      await put(relayObject, JSON.stringify({ origin }), {
-        ...privateBlob, allowOverwrite: true, contentType: 'application/json', abortSignal: AbortSignal.timeout(5_000)
-      });
+      await cache.set(cacheKey, origin, { ttl: 3_600, name: 'Watson relay address' });
+      if (await cache.get(cacheKey) !== origin) throw new Error('Relay location was not stored');
     }
   });
 }
@@ -91,7 +89,7 @@ export default async function handle(request, response) {
       const configuration = process.env.APP_BUSINESSES_JSON ? JSON.parse(process.env.APP_BUSINESSES_JSON) : undefined;
       const settings = await readSettings(process.env, { modelKey: key, configuration });
       const { WATSON_STATE_URL: stateUrl, WATSON_STATE_BRIDGE_KEY: stateKey } = process.env;
-      const relay = relayLocation(stateUrl, stateKey);
+      const relay = relayLocation(stateUrl, stateKey, settings.publicOrigin);
       if (!relay) return applicationFor(settings, stateUrl, stateKey);
       let activeOrigin;
       let run;

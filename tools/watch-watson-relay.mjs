@@ -11,6 +11,7 @@ import { root, tokenPattern } from '../server/config.mjs';
 const loopback = '127.0.0.1';
 const startupLimit = 45_000;
 const childStopLimit = 6_000;
+const publicationInterval = 5 * 60_000;
 const registerPath = '/api/v1/internal/relay';
 const forwarding = /^(https:\/\/[a-z0-9-]+\.tunnelmole\.net)\s+⟶\s+http:\/\/(?:localhost|127\.0\.0\.1):(\d+)$/iu;
 const tunnelEnvironment = [
@@ -165,10 +166,12 @@ async function runRelay(settings, shutdown, interval) {
     while (!await healthy(origin, startup)) await pause(500, undefined, { signal: startup });
     ready = true;
 
-    let published = false;
+    let publishAfter = 0;
     let failures = 0;
     while (!signal.aborted) {
-      if (!published && failures === 0) published = await publish(settings, origin, signal);
+      if (failures === 0 && Date.now() >= publishAfter && await publish(settings, origin, signal)) {
+        publishAfter = Date.now() + publicationInterval;
+      }
       await pause(interval, undefined, { signal });
       failures = await healthy(origin, signal) ? 0 : failures + 1;
       if (failures === 2) throw new WatchError('Two consecutive public health checks failed.');
