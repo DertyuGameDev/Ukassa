@@ -3,6 +3,7 @@ import { get, put } from '@vercel/blob';
 import { readSettings } from '../server/config.mjs';
 import { createHostedHandler } from '../server/hosted.mjs';
 import { blobState } from '../server/blob-state.mjs';
+import { remoteState } from '../server/remote-state.mjs';
 
 let application;
 const knowledgePath = (shop, file, offset) => `watson/knowledge/${shop}/${file}/${offset}`;
@@ -30,9 +31,12 @@ export default async function handle(request, response) {
       const key = process.env.MODEL_URL === 'https://ai-gateway.vercel.sh/v1' ? getVercelOidcToken : undefined;
       const configuration = process.env.APP_BUSINESSES_JSON ? JSON.parse(process.env.APP_BUSINESSES_JSON) : undefined;
       const settings = await readSettings(process.env, { modelKey: key, configuration });
-      settings.saveKnowledgeChunk = saveKnowledgeChunk;
-      settings.loadKnowledgeChunk = loadKnowledgeChunk;
-      return createHostedHandler(settings, blobState(settings.mode));
+      const state = process.env.WATSON_STATE_URL
+        ? remoteState(process.env.WATSON_STATE_URL, process.env.WATSON_STATE_BRIDGE_KEY, settings.mode)
+        : blobState(settings.mode);
+      settings.saveKnowledgeChunk = state.saveKnowledgeChunk || saveKnowledgeChunk;
+      settings.loadKnowledgeChunk = state.loadKnowledgeChunk || loadKnowledgeChunk;
+      return createHostedHandler(settings, state);
     })();
     const run = await application;
     await run(request, response);

@@ -194,6 +194,11 @@ export async function readSettings(env = process.env, { modelKey, configuration 
   }
   const codexBridge = env.OTMETKA_CODEX_BRIDGE === '1';
   if (codexBridge && !bridgeKey) throw new Error('The Codex bridge requires a server credential');
+  const stateBridgeKey = env.WATSON_STATE_BRIDGE_KEY;
+  const stateDirectory = env.WATSON_STATE_DIRECTORY;
+  if ((stateDirectory && (!publicOrigin || !stateBridgeKey || !tokenPattern.test(stateBridgeKey) || stateBridgeKey.length < 32))) {
+    throw new Error('The state relay requires HTTPS ingress and a dedicated server credential');
+  }
   const demoMessage = env.APP_TEST_EXAMPLE?.trim();
   if (demoMessage && demoMessage.length > 800) throw new Error('APP_TEST_EXAMPLE must be a short test message');
   return {
@@ -203,6 +208,7 @@ export async function readSettings(env = process.env, { modelKey, configuration 
     oauth: yooKassaOAuth(env, mode, publicOrigin),
     dataDir: resolve(root, env.DATA_DIR || (mode === 'live' ? '.local/yookassa' : '.local/fixture')),
     port, publicPort, publicOrigins, publicOrigin: publicOrigin?.origin, modelBridgeHash: bridgeKey && digest(bridgeKey), codexBridge, demoMessage,
+    stateRelay: stateDirectory && { hash:digest(stateBridgeKey), directory:resolve(root, stateDirectory) },
     model: {
       provider, url: modelUrl, name: provider === 'codex' ? (env.MODEL_CODEX_MODEL || 'Codex default') : (env.MODEL_NAME || 'qwen3:4b'),
       key: env.MODEL_API_KEY || modelKey || '', codexUrl, codexBin: env.MODEL_CODEX_BIN || 'codex', codexModel: env.MODEL_CODEX_MODEL,

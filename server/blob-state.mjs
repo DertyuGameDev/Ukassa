@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
-import { AppError } from './errors.mjs';
+import { snapshotBusy, snapshotState } from './snapshot-state.mjs';
 
 const bareTag = (tag) => tag?.replace(/^W\//, '').replace(/^"|"$/g, '');
 
@@ -38,7 +37,7 @@ export function blobState(mode) {
       const { data, lease } = JSON.parse(Buffer.from(body).toString());
       return { data: data && Buffer.from(data, 'base64'), lease, etag };
     }
-    throw busy('snapshot');
+    throw snapshotBusy('snapshot');
   }
 
   async function write(data, etag, lease = null) {
@@ -54,38 +53,5 @@ export function blobState(mode) {
     }
   }
 
-  function busy(stage) {
-    console.warn(JSON.stringify({ event: 'hosted_storage_busy', stage }));
-    return new AppError(503, 'storage_busy', 'Стенд выполняет другой запрос. Повторите через несколько секунд.');
-  }
-
-  async function acquire() {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const prior = await read();
-      if (prior?.lease?.until > Date.now()) {
-        await pause(180);
-        continue;
-      }
-      const lease = { id: randomUUID(), until: Date.now() + 90_000 };
-      let data = prior?.data;
-      let etag = await write(data, prior?.etag, lease);
-      if (!etag) {
-        await pause(180);
-        continue;
-      }
-
-      async function persist(next, hold) {
-        if (lease.until <= Date.now()) throw busy('lease_expired');
-        const tag = await write(next ?? data, etag, hold);
-        if (!tag) throw busy('lease_write');
-        etag = tag;
-        data = next ?? data;
-      }
-
-      return { data, checkpoint: (next) => persist(next, lease), finish: (next) => persist(next, null) };
-    }
-    throw busy('lease_acquire');
-  }
-
-  return { read, write, ...(live && { acquire }) };
+  return snapshotState(mode, read, write);
 }

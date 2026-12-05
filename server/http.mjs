@@ -14,6 +14,7 @@ import { assistantTask, attachmentBodyLimit, historyBodyLimit } from './assistan
 import { codexExtract } from './model.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
+import { StateRelay, STATE_SNAPSHOT_REQUEST_BYTES, STATE_CHUNK_REQUEST_BYTES, STATE_CHUNK_PATH } from './state-relay.mjs';
 
 function respond(res, status, data, type = 'application/json; charset=utf-8') {
   res.statusCode = status;
@@ -29,8 +30,7 @@ const oauthCompletePage = `<!doctype html>
 <h1>Вернитесь в Watson.ai</h1>
 <p>Результат подключения появится в настройках расширения. Эту вкладку можно закрыть.</p></html>`;
 
-async function readBody(req, format = 'json', sizeLimit = 12_000) {
-  const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
+async function readBytes(req, sizeLimit, accepted) {
   if (!req.headers['content-type']?.startsWith(accepted)) throw new AppError(415, 'content_type', 'Неподдерживаемый тип запроса.');
   if (Number(req.headers['content-length'] || 0) > sizeLimit) throw new AppError(413, 'request_size', 'Слишком большой запрос.');
   let size = 0;
@@ -40,7 +40,12 @@ async function readBody(req, format = 'json', sizeLimit = 12_000) {
     if (size > sizeLimit) { req.resume(); throw new AppError(413, 'request_size', 'Слишком большой запрос.'); }
     chunks.push(chunk);
   }
-  const raw = Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req, format = 'json', sizeLimit = 12_000) {
+  const accepted = format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
+  const raw = (await readBytes(req, sizeLimit, accepted)).toString('utf8');
   if (format === 'form') return new URLSearchParams(raw);
   try { return JSON.parse(raw); } catch { throw new AppError(400, 'invalid_json', 'Проверьте параметры запроса.'); }
 }
@@ -85,6 +90,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   const agent = new Agent(store, payments, settings);
   const knowledge = new Knowledge(store, settings);
   const oauth = new YooKassaOAuth(store, settings);
+  const stateRelay = settings.stateRelay && new StateRelay(settings.stateRelay.directory);
 
   function limit(key, ceiling) {
     const now = Date.now();
@@ -152,16 +158,16 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
   }
 
-  function authorizeModelBridge(req) {
+  function authorizeBridge(req, hash) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-    if (!tokenPattern.test(token) || !timingSafeEqual(Buffer.from(digest(token)), Buffer.from(settings.modelBridgeHash))) {
-      throw new AppError(401, 'access_key', 'Требуется ключ сервиса модели.');
+    if (!tokenPattern.test(token) || !timingSafeEqual(Buffer.from(digest(token)), Buffer.from(hash))) {
+      throw new AppError(401, 'access_key', 'Требуется ключ сервиса.');
     }
   }
 
   async function bridgeCodex(req, res) {
-    authorizeModelBridge(req);
+    authorizeBridge(req, settings.modelBridgeHash);
     limit('codex-model-bridge', 25);
     const data = await readBody(req, 'json', attachmentBodyLimit);
     requireInput(data && ['extract', 'attachment', 'history', 'knowledge'].includes(data.task));
@@ -171,7 +177,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
   }
 
   async function bridgeModel(req, res) {
-    authorizeModelBridge(req);
+    authorizeBridge(req, settings.modelBridgeHash);
     limit('model-bridge', 35);
     const input = await readBody(req);
     requireInput(input?.model === settings.model.name && input.stream === false && Array.isArray(input.messages) &&
@@ -193,6 +199,31 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
   }
 
+  async function bridgeState(req, res, path) {
+    authorizeBridge(req, settings.stateRelay.hash);
+    limit('state-relay', 1200);
+    if (path === '/private/state/snapshot' && req.method === 'GET') {
+      const state = await stateRelay.read();
+      return state ? json(res, state) : respond(res, 404, { code:'snapshot_missing' });
+    }
+    if (path === '/private/state/snapshot' && req.method === 'PUT') {
+      const state = await readBody(req, 'json', STATE_SNAPSHOT_REQUEST_BYTES);
+      return json(res, await stateRelay.write(state));
+    }
+    const chunk = STATE_CHUNK_PATH.exec(path);
+    if (chunk) {
+      const [, shop, file, offset] = chunk;
+      if (req.method === 'GET') return respond(res, 200, await stateRelay.loadChunk(shop, file, Number(offset)), 'application/octet-stream');
+      if (req.method === 'PUT') {
+        const bytes = await readBytes(req, STATE_CHUNK_REQUEST_BYTES, 'application/octet-stream');
+        await stateRelay.saveChunk(shop, file, Number(offset), bytes);
+        res.writeHead(204);
+        return res.end();
+      }
+    }
+    throw new AppError(404, 'route_missing', 'Операция недоступна.');
+  }
+
   function allowOrigin(req, res, external) {
     const origin = req.headers.origin;
     if (!origin) return;
@@ -211,6 +242,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     }
     const url = new URL(req.url, origin);
     const path = url.pathname.replace(/^\/api\/v1\//, '/api/');
+    if (external && stateRelay && path.startsWith('/private/state/')) return bridgeState(req, res, path);
     const doc = req.method === 'GET' && documentation.get(path);
     if (doc) return respond(res, 200, await readFile(join(root, 'demo', doc[0])), doc[1]);
     if (external && settings.modelBridgeHash && req.method === 'POST' && path === '/private/model/api/chat') {
