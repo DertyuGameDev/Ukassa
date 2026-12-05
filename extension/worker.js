@@ -81,9 +81,9 @@ async function api(path, body, suppliedKey) {
   } catch { return offline(); }
 }
 
-async function sessionChanged() {
+async function sessionChanged(change = {}) {
   const tabs = await chrome.tabs.query({});
-  const event = { kind: 'sessionChanged' };
+  const event = { kind: 'sessionChanged', ...change };
   await Promise.all([chrome.runtime.sendMessage(event).catch(() => {}),
     ...tabs.filter((tab) => tab.id !== undefined).map((tab) => chrome.tabs.sendMessage(tab.id, event).catch(() => {}))]);
 }
@@ -264,7 +264,7 @@ async function handle(message, sender) {
     const result = await api(message.path, body);
     if (options && result.data && (['/api/knowledge/settings', '/api/knowledge/register', '/api/knowledge/manage',
       '/api/knowledge/index'].includes(message.path) || (message.path === '/api/knowledge/file' && result.data.complete))) {
-      void sessionChanged();
+      void sessionChanged({ scope: 'knowledge', org: body?.org });
     }
     return result;
   }

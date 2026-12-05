@@ -140,6 +140,8 @@
   let observed;
   let observedWindow;
   let syncing = false;
+  let syncRequested = false;
+  let refreshKnowledgeRequested = false;
   let selecting = false;
   let sendingDraft = false;
   let factsVersionFor = null;
@@ -508,19 +510,29 @@
     void sync(true);
   }
 
+  function requestContext(refreshKnowledge = false) {
+    syncRequested = true;
+    refreshKnowledgeRequested ||= refreshKnowledge;
+    void sync(true);
+  }
+
   async function sync(force = false) {
     if (!state.opened || syncing || state.busy || document.visibilityState !== 'visible') return;
     const frame = updateFrame();
     const { epoch, org, selection } = state;
     const trackingPayment = ['unknown', 'pending', 'waiting_for_capture', 'verifying'].includes(state.card?.status);
     const interval = syncFailures ? Math.min(30_000, 2_500 * 2 ** syncFailures) : trackingPayment ? 2_100 : 8_000;
-    if (!org || !frame || (!force && lastSync && performance.now() - lastSync < interval)) return;
+    if (!org || !frame || (!force && !syncRequested && lastSync && performance.now() - lastSync < interval)) return;
+    const refreshKnowledge = refreshKnowledgeRequested;
+    syncRequested = false;
+    refreshKnowledgeRequested = false;
     syncing = true;
     lastSync = performance.now();
     try {
       const chat = await adapter.chatHash(frame.key);
       if (!stillHere(epoch, frame)) return;
-      const response = await api('/api/context', { chat, org, ...(selection && { orderId: selection }) });
+      const response = await api('/api/context', { chat, org, ...(selection && { orderId: selection }),
+        ...(refreshKnowledge && { refreshKnowledge: true }) });
       if (!stillHere(epoch, frame) || state.busy || state.selection !== selection) return;
       if (!eligible(response.knowledge) || (state.knowledge && response.knowledge?.revision !== state.knowledge.revision)) {
         running?.controller.abort();
@@ -542,7 +554,8 @@
     } finally {
       syncing = false;
       render();
-      planRead();
+      if (syncRequested) void sync(true);
+      else planRead();
     }
   }
 
@@ -610,12 +623,12 @@
         state.suggestion = null;
         render();
       }
-      history = { messages: new Map(), ranges: [], remote: null, clearedThrough: window.clearedThrough };
+      history = { messages: new Map(), ranges: [], remote: null, clearedThrough: window.clearedThrough, digests: new Map() };
       histories.set(key, history);
     }
-    if (history.revision !== knowledge.revision || !history.digests) {
+    if (history.revision !== knowledge.revision) {
       Object.assign(history, { revision: knowledge.revision, cursor: null, failed: null, suggestion: null,
-        retry: null, remoteTried: false, digests: new Map() });
+        retry: null, recheck: !!history.read });
     }
     if (history.window === window) return { history, atEnd: window.atEnd };
     history.window = window;
@@ -667,6 +680,7 @@
     async function digest(messages, summaries) {
       const key = JSON.stringify([complete, messages, summaries]);
       const summary = run.history.digests.get(key) ?? (await send('digest', messages, summaries)).summary;
+      if (run.current()) run.history.digests.set(key, summary);
       digests.set(key, summary);
       return summary;
     }
@@ -778,13 +792,24 @@
     return { messages, complete };
   }
 
+  function savedHistory(history, read) {
+    const messages = new Map(read.messages.map((message) => [message.id, message]));
+    for (const [id, message] of history.messages) {
+      if (!messages.has(id) || history.visibleEdit?.id === id) messages.set(id, message);
+    }
+    const complete = read.complete || history.ranges.some(({ ids, start, end }) => start && end && ids.has(history.latest));
+    return { messages: orderedHistory(messages), complete };
+  }
+
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
     if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
     const observed = rememberHistory();
     if (!observed) return;
     const { history, atEnd } = observed;
-    const marker = atEnd ? history.buyer : null;
+    const replay = history.recheck && history.read &&
+      (!history.buyer || (history.read.buyer && !newerMarker(history.buyer, history.read.buyer))) ? history.read : null;
+    const marker = replay?.buyer || (atEnd && history.buyer) || null;
     if (marker && history.retry?.marker === marker && performance.now() < history.retry.at) return;
     if (pausedRead) {
       if (!marker) return;
@@ -801,7 +826,7 @@
       state.suggestion = prior;
       render();
     }
-    const first = !peer && !history.messages.size && adapter.isEmptyDirect(frame);
+    const first = (!peer || !!replay) && !history.messages.size && !replay?.messages.length && adapter.isEmptyDirect(frame);
     const initialRemote = peer && !history.remoteTried;
     if (first ? prior?.first : !initialRemote &&
         (!marker || !newerMarker(marker, history.cursor) || marker === history.failed)) return;
@@ -824,6 +849,7 @@
         if (!run.current() || !adapter.isEmptyDirect(frame)) return;
         Object.assign(record, result, { phase: 'ready' });
         history.suggestion = record;
+        history.recheck = false;
       }
       if (first) {
         await proposeOutreach();
@@ -837,18 +863,21 @@
             render();
           }
         };
-        const { messages, complete, interrupted, newestBeforeRead } = await collectChatHistory(run, peer, onProgress);
+        const { messages, complete, interrupted, newestBeforeRead } = replay ? savedHistory(history, replay) :
+          await collectChatHistory(run, peer, onProgress);
         if (!run.current()) return;
         if (interrupted) {
           if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || history.buyer };
           return;
         }
         if (!messages.length) {
+          history.read = { messages, complete, buyer: null };
           if (peer && !prior?.first && adapter.isEmptyDirect(frame)) await proposeOutreach();
           return;
         }
         const buyer = messages.findLast(({ role }) => role === 'buyer');
         if (!buyer || !newerMarker(buyer.id, history.cursor) || buyer.id === history.failed) return;
+        history.read = { messages, complete, buyer: buyer.id };
         const superseded = () => history.buyer && newerMarker(history.buyer, buyer.id);
         Object.assign(record, { phase: 'model', count: messages.length, complete, marker: buyer.id,
           question: questionPreview(buyer.text) });
@@ -869,7 +898,7 @@
         const result = await conversation(run, contextMessages, complete);
         if (!run.current() || superseded() || !result) return;
         Object.assign(record, result, { phase: 'ready', ...(result.correctedText && { question: questionPreview(result.correctedText) }) });
-        Object.assign(history, { cursor: buyer.id, failed: null, retry: null, suggestion: record });
+        Object.assign(history, { cursor: buyer.id, failed: null, retry: null, suggestion: record, recheck: false });
         render();
         if (result.orderRequested) await prepareOrder(run, contextMessages, result);
         if (knowledge.autoDraft && run.current() && checkoutAllowed() && draftText()) {
@@ -903,7 +932,7 @@
     }
   }
 
-  async function probeChat() {
+  async function probeChat(refreshKnowledge = false) {
     if (state.opened || !isActive()) return;
     const frame = adapter.current();
     if (!frame || dismissed.has(frame.key) || probe?.frame.key === frame.key && probe?.frame.list === frame.list) return;
@@ -921,7 +950,7 @@
       if (!org) return;
       const chat = await adapter.chatHash(frame.key);
       if (!current()) return;
-      const response = await api('/api/context', { org, chat });
+      const response = await api('/api/context', { org, chat, ...(refreshKnowledge && { refreshKnowledge: true }) });
       if (!current() || !eligible(response.knowledge)) return;
       applySession(session);
       state.frame = frame;
@@ -1142,9 +1171,20 @@
     if (message?.kind === 'toggle') toggle(!state.opened);
     if (message?.kind !== 'sessionChanged') return;
     probe = null;
+    if (message.scope === 'knowledge') {
+      if (state.opened && state.org === message.org) requestContext();
+      return;
+    }
     clear(true);
     render();
     if (state.opened) void refreshSession();
+  });
+  globalThis.watsonTelegramSettings?.onClose(() => {
+    if (state.opened) requestContext(true);
+    else {
+      probe = null;
+      void probeChat(true);
+    }
   });
   css.addEventListener('load', safeTheme, { once: true });
   const themeObserver = new MutationObserver(safeTheme);

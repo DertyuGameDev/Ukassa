@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import { fixtureKeys } from '../server/config.mjs';
+import { Knowledge } from '../server/knowledge.mjs';
 import { launchFixture } from './fixture-browser.mjs';
 
 const webA = 'https://web.telegram.org/a/';
-const env = await launchFixture({ fixtureExtension: false, inspectPanel: true });
-const { page, context, extensionId } = env;
+const env = await launchFixture({ fixtureExtension: false, telegramDemo: true, inspectPanel: true });
+const { app, origin, page, context, extensionId } = env;
 const optionsUrl = 'chrome-extension://' + extensionId + '/options.html';
 const entry = page.locator('#watson-telegram-settings-entry');
 const settings = page.locator('#watson-telegram-settings-page');
@@ -14,6 +17,10 @@ const frameFor = (prefix) => {
   const matches = (frame) => frame.url().startsWith(prefix);
   return page.frames().find(matches) || page.waitForEvent('framenavigated', { predicate: matches, timeout: 12_000 });
 };
+
+const releaseOldReply = Promise.withResolvers();
+const releaseUpload = Promise.withResolvers();
+const releaseIndex = Promise.withResolvers();
 
 try {
   await page.route(webA, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
@@ -198,8 +205,162 @@ try {
   const standalone = await context.newPage();
   await standalone.goto(optionsUrl);
   await standalone.getByRole('button', { name: 'Выйти', exact: true }).waitFor();
+  await standalone.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await login(standalone, fixtureKeys.lead);
   await standalone.close();
+
+  const org = { id: 'kurs', storeRef: 'fixture-kurs' };
+  const knowledge = new Knowledge(app.store, { mode: 'fixture', model: { provider: 'fixture' },
+    dataDir: dirname(app.store.get('PRAGMA database_list').file) });
+  const v1 = Buffer.from('Вводное занятие по акварели длится 45 минут.');
+  knowledge.register(org, org.storeRef);
+  const versionId = randomUUID();
+  await knowledge.upload(org, { id: versionId, name: 'Условия.txt', mime: 'text/plain', size: v1.length, offset: 0,
+    data: v1.toString('base64') });
+  const sourceId = knowledge.details(org).sources[0].id;
+  const rendered = Promise.withResolvers();
+  const uploadStarted = Promise.withResolvers();
+  const indexStarted = Promise.withResolvers();
+  const historyRequests = [];
+  const replies = [];
+  const contextRequests = [];
+  const older = { id: 11, role: 'buyer', text: 'Интересует вводное занятие по акварели.' };
+  const question = { id: 12, role: 'buyer', text: 'Сколько оно длится?' };
+  const followup = { id: 13, role: 'buyer', text: 'Подскажите, сколько минут длится занятие?' };
+  let transcript = [older, question];
+  await context.route(origin + '/api/v1/context', async (route) => {
+    contextRequests.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), telegramHistory: true } });
+  });
+  await context.route(origin + '/api/v1/telegram/history', async (route) => {
+    historyRequests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { messages: transcript, nextBeforeId: null } });
+  });
+  await context.route(origin + '/api/v1/conversation', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.phase !== 'reply') { await route.continue(); return; }
+    replies.push(body);
+    const response = await route.fetch();
+    if (replies.length === 2) {
+      assert.match((await response.json()).draft, /45 минут/u);
+      rendered.resolve();
+      await releaseOldReply.promise;
+    }
+    await route.fulfill({ response });
+  });
+  await context.route(origin + '/api/v1/knowledge/file', async (route) => {
+    uploadStarted.resolve();
+    await releaseUpload.promise;
+    await route.continue();
+  });
+  await context.route(origin + '/api/v1/knowledge/index', async (route) => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.attachment?.type, 'visual');
+    indexStarted.resolve();
+    await releaseIndex.promise;
+    const response = await route.fetch({ postData: { ...body, attachment: { type: 'text',
+      text: 'Вводное занятие по акварели длится 75 минут.' } } });
+    await route.fulfill({ response });
+  });
+
+  await page.bringToFront();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate((message) => {
+    location.hash = '501';
+    const column = document.getElementById('MiddleColumn');
+    column.innerHTML = `
+      <header class="MiddleHeader"><div class="ChatInfo"><span class="Avatar" data-peer-id="501"></span></div></header>
+      <div class="messages-layout">
+        <div class="MessageList Transition" data-list-key="501_0_thread" style="height: 200px; overflow: auto">
+          <div class="Transition_slide Transition_slide-active" style="height: fit-content">
+            <div class="messages-container"><div class="backwards-trigger"></div>
+              <article class="Message" data-message-id="${message.id}"><p class="text-content">${message.text}</p></article>
+              <div class="list-bottom-marker"></div>
+            </div>
+          </div>
+        </div>
+        <div id="editable-message-text" contenteditable="true" role="textbox" aria-label="Поле ввода сообщения"></div>
+      </div>`;
+  }, question);
+  const draftWith = (text) => page.waitForFunction((contents) => document.getElementById('otmetka-extension')
+    ?.shadowRoot.getElementById('suggestion-draft').value.includes(contents), text);
+  await draftWith('45 минут');
+  assert.equal(historyRequests.length, 1);
+  assert.equal(replies.length, 1);
+
+  transcript = [...transcript, followup];
+  await page.locator('.list-bottom-marker').evaluate((marker, row) => {
+    const message = document.createElement('article');
+    message.className = 'Message';
+    message.dataset.messageId = row.id;
+    const paragraph = document.createElement('p');
+    paragraph.className = 'text-content';
+    paragraph.textContent = row.text;
+    message.append(paragraph);
+    marker.before(message);
+  }, followup);
+  await rendered.promise;
+  assert.equal(historyRequests.length, 2);
+
+  await gear.click();
+  const uploadFrame = await frameFor(optionsUrl + '#telegram=');
+  await uploadFrame.locator('#knowledge-account').waitFor();
+  await uploadFrame.locator('#replace-options > summary').click();
+  await uploadFrame.locator('#replace-source').selectOption(sourceId);
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await uploadFrame.locator('#facts-files').setInputFiles({ name: 'Условия.png', mimeType: 'image/png',
+    buffer: Buffer.from(image, 'base64') });
+  await uploadStarted.promise;
+  await uploadFrame.locator('#settings-view').evaluate((view) => {
+    view.tabIndex = -1;
+    view.focus();
+  });
+  const forced = () => contextRequests.filter(({ refreshKnowledge }) => refreshKnowledge).length;
+  const beforeRefresh = forced();
+  await page.keyboard.press('Escape');
+  await uploadFrame.locator('#settings-view[inert]').waitFor({ state: 'attached' });
+  assert(await settings.isVisible());
+  assert.equal(forced(), beforeRefresh);
+  releaseUpload.resolve();
+  await indexStarted.promise;
+  assert(await settings.isVisible());
+  assert.equal(forced(), beforeRefresh);
+  releaseIndex.resolve();
+  await settings.waitFor({ state: 'detached' });
+  await draftWith('75 минут');
+  releaseOldReply.resolve();
+  await page.waitForFunction(() => document.getElementById('otmetka-extension').shadowRoot.getElementById('panel')
+    .getAttribute('aria-busy') === 'false');
+  assert.equal(forced(), beforeRefresh + 1);
+  assert.equal(replies.length, 3);
+  assert.equal(historyRequests.length, 2);
+  assert.deepEqual(replies[2].messages, transcript.map(({ role, text }) => ({ role, text })));
+  assert.equal(replies[2].complete, true);
+  assert.match(await page.locator('#suggestion-draft').inputValue(), /75 минут/u);
+  assert.equal((await page.locator('#editable-message-text').innerText()).trim(), '');
+  assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 0);
+
+  await gear.click();
+  const unchanged = await frameFor(optionsUrl + '#telegram=');
+  await unchanged.locator('#knowledge-account').waitFor();
+  const unchangedCheck = context.waitForEvent('requestfinished', { predicate: (request) => request.url() === origin + '/api/v1/context' &&
+    request.postDataJSON()?.refreshKnowledge === true });
+  await page.keyboard.press('Enter');
+  await settings.waitFor({ state: 'detached' });
+  await unchangedCheck;
+  assert.equal(forced(), beforeRefresh + 2);
+  assert.equal(replies.length, 3);
+  assert.equal(historyRequests.length, 2);
   console.log('Telegram Settings fixture passed: native group and header, light/dark palette, permissions, focus, scroll and mobile sidebar');
+  console.log('Knowledge refresh fixture passed: waits for file and index, reuses history, ignores the stale reply, skips unchanged revisions');
 } finally {
+  releaseUpload.resolve();
+  releaseIndex.resolve();
+  releaseOldReply.resolve();
   await env.close();
 }

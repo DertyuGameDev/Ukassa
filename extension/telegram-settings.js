@@ -162,6 +162,7 @@
 
   let active;
   let frame;
+  let onClosed;
   let authorization = Promise.resolve();
 
   function settingsGroup(screen) {
@@ -189,7 +190,7 @@
     catch { /* The embedding tab or extension may be closing. */ }
   }
 
-  function close(state) {
+  function close(state, refresh = true) {
     if (active !== state) return;
     active = undefined;
     state.listeners.abort();
@@ -203,7 +204,21 @@
     void revoke(state.embedToken);
     if (state.scrollArea?.isConnected && !state.layer.closest(unavailableRoute)) state.scrollArea.scrollTop = state.scrollTop;
     if (state.trigger?.isConnected && !state.layer.closest(unavailableRoute)) state.trigger.focus({ preventScroll: true });
+    if (refresh) onClosed?.();
     schedule();
+  }
+
+  function requestClose(state) {
+    if (active !== state || state.closing) return;
+    if (state.iframe.hidden || !state.iframe.isConnected || !state.embedToken) {
+      close(state);
+      return;
+    }
+    state.closing = true;
+    state.back.setAttribute('aria-disabled', 'true');
+    state.status.hidden = false;
+    state.status.textContent = 'Завершаем изменения базы…';
+    state.iframe.contentWindow.postMessage({ kind: 'watson:settings:prepare-close', embedToken: state.embedToken }, extensionOrigin);
   }
 
   function unavailable(state) {
@@ -302,18 +317,29 @@
     layer.append(page.host);
 
     const options = { signal: listeners.signal };
-    back.addEventListener('click', () => close(state), options);
+    back.addEventListener('click', () => requestClose(state), options);
     window.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      close(state);
+      requestClose(state);
     }, { ...options, capture: true });
     window.addEventListener('message', (event) => {
       if (active !== state || !iframe.isConnected || !event.isTrusted ||
           event.origin !== extensionOrigin || event.source !== iframe.contentWindow) return;
       switch (event.data?.kind) {
-        case 'watson:settings:close': close(state); break;
+        case 'watson:settings:close-request': requestClose(state); break;
+        case 'watson:settings:close-ready':
+          if (state.closing) close(state);
+          break;
+        case 'watson:settings:close-blocked':
+          if (state.closing) {
+            state.closing = false;
+            state.back.removeAttribute('aria-disabled');
+            status.textContent = 'Часть файлов не загрузилась. Повторите загрузку или вернитесь назад.';
+            state.back.focus({ preventScroll: true });
+          }
+          break;
         case 'watson:settings:refused': unavailable(state); break;
         case 'watson:settings:ready':
           clearTimeout(state.timeout);
@@ -331,8 +357,9 @@
   function reconcile() {
     frame = undefined;
     const column = sidebar();
-    if (active && (active.column !== column || !active.layer.isConnected || !active.page.isConnected ||
-        !active.header.isConnected || active.layer.closest(unavailableRoute))) close(active);
+    if (active && !active.page.isConnected) close(active);
+    if (active && (active.column !== column || !active.layer.isConnected ||
+        !active.header.isConnected || active.layer.closest(unavailableRoute))) requestClose(active);
 
     const screen = openedSettings(column);
     if (screen) {
@@ -361,8 +388,8 @@
   });
   document.addEventListener('transitionend', schedule, true);
   window.addEventListener('resize', schedule);
-  window.addEventListener('hashchange', () => { if (active) close(active); });
-  window.addEventListener('pagehide', () => { if (active) close(active); });
-  globalThis.watsonTelegramSettings = { open };
+  window.addEventListener('hashchange', () => { if (active) requestClose(active); });
+  window.addEventListener('pagehide', () => { if (active) close(active, false); });
+  globalThis.watsonTelegramSettings = { open, onClose(callback) { onClosed = callback; } };
   reconcile();
 })();

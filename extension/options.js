@@ -22,6 +22,7 @@ let profile;
 let knowledgeRevision = 0;
 let knowledgeBusy = false;
 let uploadBatch;
+let closingSettings;
 let demoEnabled = false;
 let oauthEnabled = false;
 let oauthPending = false;
@@ -620,7 +621,7 @@ dropZone.addEventListener('drop', (event) => {
 
 async function runKnowledge(message, run, { focusSource, completeMessage } = {}) {
   const scope = knowledgeScope();
-  if (knowledgeBusy || !scope) return;
+  if (knowledgeBusy || closingSettings || !scope) return;
   const { org } = scope;
   knowledgeBusy = true;
   const fieldset = el('knowledge-controls');
@@ -646,6 +647,7 @@ async function runKnowledge(message, run, { focusSource, completeMessage } = {})
         source.querySelector('select').focus();
       }
     }
+    finishSettingsClose();
   }
 }
 
@@ -811,6 +813,15 @@ function uploadFiles(batch) {
 
 const telegramOrigin = 'https://web.telegram.org';
 const tellParent = (kind) => window.parent.postMessage({ kind: 'watson:settings:' + kind }, telegramOrigin);
+
+function finishSettingsClose() {
+  if (!closingSettings || knowledgeBusy) return;
+  const interruptedUpload = closingSettings.waited && uploadBatch?.items.some(({ state }) => state === 'error');
+  closingSettings = undefined;
+  if (interruptedUpload) el('settings-view').inert = false;
+  tellParent(interruptedUpload ? 'close-blocked' : 'close-ready');
+}
+
 void Promise.all([authorized, initialTheme]).then(([allowed, theme]) => {
   el('settings-view').hidden = !allowed;
   el('embed-blocked').hidden = allowed;
@@ -819,8 +830,16 @@ void Promise.all([authorized, initialTheme]).then(([allowed, theme]) => {
 });
 if (embedded) {
   window.addEventListener('message', async (event) => {
-    if (!event.isTrusted || event.source !== window.parent || event.origin !== telegramOrigin ||
-        event.data?.kind !== 'watson:settings:palette' || !await authorized) return;
+    if (!event.isTrusted || event.source !== window.parent || event.origin !== telegramOrigin || !await authorized) return;
+    if (event.data?.kind === 'watson:settings:prepare-close' && event.data.embedToken === embedToken) {
+      if (!closingSettings) {
+        closingSettings = { waited: knowledgeBusy };
+        el('settings-view').inert = true;
+        finishSettingsClose();
+      }
+      return;
+    }
+    if (event.data?.kind !== 'watson:settings:palette') return;
     const theme = event.data.theme;
     if (!theme || !['light', 'dark'].includes(theme.scheme)) return;
     scope.dataset.scheme = theme.scheme;
@@ -835,7 +854,7 @@ if (embedded) {
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();
-    tellParent('close');
+    tellParent('close-request');
   });
 }
 chrome.storage.onChanged.addListener((changes, area) => {
