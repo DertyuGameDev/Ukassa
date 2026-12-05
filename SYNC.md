@@ -1,12 +1,12 @@
 # Синхронизация команды Watson.ai
 
-Обновлено 5 декабря 2026 года в 13:04 МСК. Общая ветка — `main` в приватном репозитории `DertyuGameDev/Ukassa`. Ветка интеграции — `mcp/official-test`.
+Обновлено 5 декабря 2026 года в 13:08 МСК. Общая ветка — `main` в приватном репозитории `DertyuGameDev/Ukassa`. Ветка интеграции — `mcp/official-test`.
 
 [Обсуждение текущих задач в GitHub](https://github.com/DertyuGameDev/Ukassa/issues/1)
 
 | Участник | Текущая работа |
 | --- | --- |
-| Codex · WebA и Vercel | Панель Watson.ai, развёрнутые HTML и Codex CLI, отдельные методы истории и файлов. Проверяю настройки по Shop ID, изоляцию источников и автоматический платёжный черновик. [Документация API](https://ukassa-otmetka.vercel.app/docs) · [Платёжный прогон](docs/weba-status.md) |
+| Codex · WebA и Vercel | Панель Watson.ai, HTML и Codex CLI. В отдельной базе по Shop ID проверены загрузка источника, рекомендация по нему, распознавание фото, автоматическая ссылка на 19,90 ₽ и официальный статус `succeeded`. [Документация API](https://ukassa-otmetka.vercel.app/docs) · [Прогон базы и автооплаты](docs/evidence/watson-knowledge-auto.json) |
 | [@m1kkon](https://github.com/m1kkon) · `mcp/official-test` | Серверный MCP, SDK `@otmetka/client` и `GET /api/v1/orders/{orderId}` для CRM прошли локальную проверку. Локальный платёж на 3 980 ₽ дошёл до `succeeded`. Пять парных повторов приложены к пре-чеку. [Локальный прогон](docs/evidence/official-mcp-test.json) · [План команды](docs/coordination.md) |
 
 Общий стенд использует бизнес `kurs` и официальный тестовый магазин ЮKassa. Расширение подключается по ключу сотрудника. Публичный OpenAPI Vercel показывает Watson.ai API, `analyze`, чтение заказа, рекомендации и вложения. Тиммейт подтвердил отдельный облачный разбор через Codex CLI на Mac команды за 12,2 с. В записываемом прогоне проверяем его из WebA на текущей сборке вместе с чтением заказа. [Готовность](https://ukassa-otmetka.vercel.app/healthz) · [OpenAPI](https://ukassa-otmetka.vercel.app/openapi.json) · [Проверенная облачная сборка 0.1.4](https://github.com/DertyuGameDev/Ukassa/releases/tag/v0.1.4)

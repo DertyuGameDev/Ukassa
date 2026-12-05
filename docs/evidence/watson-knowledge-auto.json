@@ -1,0 +1,32 @@
+{
+  "checkedAt": "2026-12-05T10:03:58.174Z",
+  "mode": "yookassa-test",
+  "model": "Codex CLI",
+  "firstRunMissing": true,
+  "wrongShopDenied": true,
+  "registered": true,
+  "knowledgeIndexed": true,
+  "historyGrounded": true,
+  "photoRead": true,
+  "created": "pending",
+  "autoReplayReusedLink": true,
+  "amountMinor": 1990,
+  "latencyMs": {
+    "register": 402,
+    "guide": 12224,
+    "history": 8655,
+    "photo": 11014,
+    "automatic": 7578,
+    "cachedPaymentStatus": 23
+  },
+  "verified": "succeeded",
+  "completion": true,
+  "verifiedAt": "2026-12-05T10:08:08.341Z",
+  "verificationTool": "get_payment",
+  "mediaPreparation": {
+    "photoFrames": 1,
+    "videoFrames": 3,
+    "tgsFrames": 3,
+    "unsupportedSkipped": true
+  }
+}
