@@ -95,6 +95,7 @@
   const numberOfMessages = new Intl.NumberFormat('ru-RU');
   const dismissed = new Set();
   let running;
+  let pausedRead;
   let probe;
   let observed;
   let syncing = false;
@@ -175,7 +176,12 @@
     return state.session?.mode === 'live' || (state.session?.mode === 'fixture' && (adapter.fixture || OT_CONFIG.telegramDemo || OT_CONFIG.remote));
   }
 
-  function draftText() { return state.card?.payment?.url && checkoutAllowed() && state.card.draft || state.suggestion?.draft || ''; }
+  function displayedSuggestion() {
+    const suggestion = state.suggestion;
+    return suggestion?.phase === 'reading' || suggestion?.phase === 'model' ? running?.prior : suggestion;
+  }
+
+  function draftText() { return state.card?.payment?.url && checkoutAllowed() && state.card.draft || displayedSuggestion()?.draft || ''; }
 
   function renderDeal() {
     const card = state.card;
@@ -222,6 +228,7 @@
     const gate = !signedIn || !frame || !ready;
     const connected = signedIn && !!state.org;
     const summary = ready && suggestion;
+    const result = ready && displayedSuggestion();
     const draft = ready ? draftText() : '';
     visible('session-context', signedIn);
     replaceOptions(get('org'), orgs.map(({ id, name, shopId }) =>
@@ -247,12 +254,12 @@
     write('conversation-status', status);
     visible('suggestion-draft', !!draft);
     write('suggestion-draft', draft);
-    visible('suggestion-next', !draft && !!summary?.recommendation);
-    write('suggestion-next', summary?.recommendation || '');
+    visible('suggestion-next', !draft && !!result?.recommendation);
+    write('suggestion-next', result?.recommendation || '');
     visible('draft-actions', !!draft);
     get('insert').disabled = !frame?.composer || !checkoutAllowed() || !!state.busy;
-    visible('outreach-call', !!summary?.callOpening);
-    write('call-opening', summary?.callOpening || '');
+    visible('outreach-call', !!result?.callOpening);
+    write('call-opening', result?.callOpening || '');
     visible('order-choice', state.orders.length > 1 || (state.orders.length === 1 && !state.card));
     replaceOptions(get('order'), [['', 'Выбрать заказ'], ...state.orders.map(({ id, number, title }) => [id, number + ' · ' + title])], state.selection);
     write('error', state.error);
@@ -266,6 +273,7 @@
   function clear(keepFrame = false) {
     running?.controller.abort();
     running = null;
+    pausedRead = null;
     state.epoch++;
     Object.assign(state, { orders: [], card: null, accepted: false, knowledge: null, suggestion: null, telegramHistory: false,
       selection: '', error: '', busy: '', message: '' });
@@ -353,6 +361,7 @@
       if (!eligible(response.knowledge) || (state.knowledge && response.knowledge?.revision !== state.knowledge.revision)) {
         running?.controller.abort();
         running = null;
+        pausedRead = null;
         state.suggestion = null;
       }
       state.orders = response.orders;
@@ -463,6 +472,16 @@
   async function processHistory() {
     const { frame, org, epoch, knowledge } = state;
     if (!state.opened || !state.session || !org || !frame || !eligible(knowledge) || state.busy || running || !isActive()) return;
+    if (pausedRead) {
+      const newest = adapter.historyMarker(frame, { atNewest: true });
+      if (!newest) return;
+      if (!pausedRead.marker) {
+        pausedRead.marker = newest;
+        return;
+      }
+      if (!newerMarker(newest, pausedRead.marker)) return;
+      pausedRead = null;
+    }
     const marker = adapter.historyMarker(frame);
     const peer = state.telegramHistory && /^weba:(-?[1-9]\d{0,19}):main$/u.exec(frame.key)?.[1];
     const first = !peer && !marker && adapter.isEmptyDirect(frame);
@@ -471,7 +490,7 @@
     if (first ? prior?.first : prior && (!marker || !newerMarker(marker, prior.marker))) return;
     const controller = new AbortController();
     const record = { marker, first, phase: 'reading', count: 0 };
-    const run = { org, controller, current: () => running === run && !controller.signal.aborted && isActive() &&
+    const run = { org, controller, prior, current: () => running === run && !controller.signal.aborted && isActive() &&
       stillHere(epoch, frame) && eligible(state.knowledge) && state.knowledge.revision === knowledge.revision };
     state.suggestion = record;
     state.message = '';
@@ -500,9 +519,14 @@
             render();
           }
         };
-        const { messages, complete } = peer ? await telegramHistory(run, peer, onProgress)
+        const newestBeforeRead = !peer && adapter.historyMarker(frame, { atNewest: true });
+        const { messages, complete, interrupted } = peer ? await telegramHistory(run, peer, onProgress)
           : await adapter.collectHistory(frame, { signal: controller.signal, onProgress });
         if (!run.current()) return;
+        if (interrupted) {
+          if (interrupted === 'user') pausedRead = { marker: newestBeforeRead || adapter.historyMarker(frame, { atNewest: true }) };
+          return;
+        }
         if (!messages.length) {
           if (peer && adapter.isEmptyDirect(frame)) await proposeOutreach();
           else if (peer) Object.assign(record, { phase: 'ready', count: 0, complete });
@@ -593,6 +617,7 @@
     panel.hidden = !open;
     panel.inert = !open;
     if (open) {
+      pausedRead = null;
       updateFrame();
       render();
       if (focus) get('close').focus({ preventScroll: true });

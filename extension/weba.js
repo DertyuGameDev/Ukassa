@@ -182,9 +182,12 @@
       .filter((element) => !element.matches(nonReadable) && visible(element) && /^[A-Za-z0-9:_.-]{1,80}$/u.test(element.dataset.messageId));
   }
 
-  function historyMarker(context) {
+  function historyMarker(context, { atNewest = false } = {}) {
     if (!activeContext(context) || context.list.matches(nonReadable)) return null;
-    return historyRows(context).at(-1)?.dataset.messageId ?? null;
+    const rows = historyRows(context);
+    const { scrollHeight, scrollTop, clientHeight } = context.list;
+    if (atNewest && (scrollHeight - scrollTop - clientHeight > 6 || !historyEnd(context, rows, 1))) return null;
+    return rows.at(-1)?.dataset.messageId ?? null;
   }
 
   function historyMedia(root) {
@@ -314,15 +317,16 @@
     const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
     const canRestore = () => !controller.signal.aborted && foreground() && sameList() && !list.matches(nonReadable);
     const canScan = () => !scanSignal.aborted && canRestore();
-    let interrupted = false;
+    let interrupted;
+    const userEvents = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
     const stop = (event) => {
       if (!event.isTrusted || (event.type === 'blur' && event.target !== window) ||
           (event.type === 'visibilitychange' && foreground())) return;
-      interrupted = true;
+      interrupted = userEvents.includes(event.type) ? 'user' : 'context';
       controller.abort();
     };
     const events = { capture: true, passive: true, signal: controller.signal };
-    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'blur', 'hashchange']) window.addEventListener(type, stop, events);
+    for (const type of [...userEvents, 'blur', 'hashchange']) window.addEventListener(type, stop, events);
     document.addEventListener('visibilitychange', stop, events);
     scans.add(list);
     const deadline = performance.now() + historyScanMs;
@@ -370,7 +374,8 @@
     const ordered = [...messages.values()];
     if (ordered.every(({ id }) => /^\d+$/u.test(id))) ordered.sort((first, second) =>
       BigInt(first.id) < BigInt(second.id) ? -1 : BigInt(first.id) > BigInt(second.id) ? 1 : 0);
-    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && foreground() && sameList() };
+    return { messages: ordered, complete: complete && !interrupted && !signal?.aborted && foreground() && sameList(),
+      ...(interrupted && { interrupted }) };
   }
 
   function hasChatHistory(context) {
