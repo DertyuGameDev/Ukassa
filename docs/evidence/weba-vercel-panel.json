@@ -12,6 +12,8 @@
   "checkoutTestNoticeVisible": true,
   "status": "succeeded",
   "completionVisible": true,
+  "orderAbsentInOtherChat": true,
+  "orderRestoredInOriginalChat": true,
   "tools": [
     { "tool": "create_payment", "result": "pending" },
     { "tool": "get_payment", "result": "pending" },
