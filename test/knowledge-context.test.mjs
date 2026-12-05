@@ -202,9 +202,15 @@ test('school inquiries stay grounded when the hosted Codex bridge rejects the re
     assert.deepEqual(weekend.evidence.map(({ quote }) => quote), ['Группа М2 начинает 16 января 2027 года.',
       'Занятия проходят по субботам и воскресеньям в 11:00.']);
     assert(weekend.checks.every(({ status }) => status === 'confirmed'));
-    const afterGreeting = await reply('Сын в пятом классе, с дробями тяжело. По будням никак. Есть группа на выходных?', model,
-      [{ role: 'staff', text: 'Здравствуйте! Могу помочь подобрать тариф на новый поток.' }]);
+    const greeting = { role: 'staff', text: 'Здравствуйте! Могу помочь подобрать тариф на новый поток.' };
+    const weekendQuestion = 'Сын в пятом классе, с дробями тяжело. По будням после школы никак. Есть что-нибудь на выходных?';
+    const afterGreeting = await reply(weekendQuestion, model, [greeting]);
     assert.equal(afterGreeting.draft, weekend.draft);
+    const followup = await reply('Когда старт, кто ведёт и сколько занятий? Сколько стоит весь курс?', { provider: 'fixture' },
+      [greeting, { role: 'buyer', text: weekendQuestion }, { role: 'staff', text: afterGreeting.draft }]);
+    assert.match(followup.draft, /16 января 2027.*Марина Громова.*12 занятий.*9\s?600 ₽/u);
+    assert.equal(followup.evidence.length, 4);
+    assert.equal(followup.orderRequested, false);
 
     const access = await reply('А сколько записи и методички хранятся после курса?');
     assert.match(access.draft, /запись.*30 календарных дней со дня урока.*материалы.*60 календарных дней/iu);

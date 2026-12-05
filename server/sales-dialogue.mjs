@@ -314,17 +314,19 @@ function generalTopics(text) {
 }
 
 const weekend = /(?:выходн\p{L}*|(?:суббот|воскресен)\p{L}*)/iu;
+const weekendOfferQuestion = new RegExp(String.raw`(?<!\p{L})есть\s+(?:ли\s+)?что-(?:нибудь|то)\s+(?:на|по)\s+${weekend.source}`, 'iu');
 const weekendDays = [/суббот/iu, /воскресен/iu];
 const studyGroup = /^(?:учебная\s+)?группа\s+[^.!?]{1,60}?\s+(?:начина\p{L}*|старту\p{L}*|занима\p{L}*|учится|собира\p{L}*)/iu;
 const startSchedule = /\b\d{1,2}:\d{2}\b/u;
 const namedGroup = /групп\p{L}*\s+([\p{L}-]{0,5}\d{1,4})(?![\p{L}\d])/iu;
 const liveAvailability = /свободн\p{L}*\s+мест|мест\p{L}*\s+(?:осталось|есть|свободно)|(?:сколько|есть\s+ли)\s+(?:ещ[её]\s+)?мест/iu;
-const scheduleWords = /(?<!\p{L})(?:выходн|будн|суббот|воскресен|групп|расписани|занят|реб[её]н|класс|учебн|занима|сын|доч)\p{L}*|\d+:\d+/giu;
+const scheduleWords = /(?<!\p{L})(?:после\s+школы(?!\p{L})|(?:выходн|будн|суббот|воскресен|групп|расписани|занят|реб[её]н|класс|учебн|занима|сын|доч)\p{L}*)|\d+:\d+/giu;
 const scheduleRestriction = /(?:выходн\p{L}*|(?:суббот|воскресен)\p{L}*)[\p{Zs}]*(?:не\s+(?:могу|можем|подход\p{L}*|получается)|никак)/iu;
 
 function weekendFacts(dialogue, candidates) {
   const { buyer } = dialogue;
-  if (!weekend.test(buyer) || !/групп|занят|урок|курс|расписани/iu.test(buyer)) return;
+  const asksAboutSchedule = /групп|занят|урок|курс|расписани/iu.test(buyer) || weekendOfferQuestion.test(buyer);
+  if (!weekend.test(buyer) || !asksAboutSchedule) return;
   if (liveAvailability.test(buyer) || scheduleRestriction.test(buyer)) return [];
   const { target, namedProduct } = stageContext.get(dialogue) || scopeOf(buyer, []);
   const topic = generalTopics(buyer.replace(scheduleWords, ' '));
