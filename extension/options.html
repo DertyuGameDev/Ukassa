@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="options.css">
   <script src="runtime-config.js" defer></script>
   <script src="attachments.js" defer></script>
+  <script src="style-reader.js" defer></script>
   <script src="options.js" defer></script>
 </head>
 <body class="ot-root">
@@ -98,17 +99,22 @@
             <h3>Right Like Me</h3>
             <p class="muted" id="style-mode">Используется стандартный стиль.</p>
             <dl class="style-profile" id="style-profile" aria-label="Стиль ответов магазина" hidden></dl>
+            <div class="style-actions">
+              <button class="action primary" id="style-from-chat" type="button" aria-describedby="style-chat-help">Создать из моих сообщений</button>
+              <button class="action" id="style-cancel" type="button" hidden>Остановить сбор</button>
+            </div>
+            <p class="muted" id="style-chat-help">Возьмём до 10 000 ваших исходящих из аккаунта, подключённого к Bratan. Сохранится описание стиля.</p>
+            <p id="style-status" role="status" aria-live="polite"></p>
             <form id="style-form">
               <label for="style-samples">Ваши сообщения</label>
               <p class="muted" id="style-help">Вставьте свои реплики из разных диалогов без цитат. Сохранится описание стиля.</p>
               <textarea class="field style-samples" id="style-samples" rows="7" maxlength="60000" autocomplete="off"
                 spellcheck="false" aria-describedby="style-help style-status" required></textarea>
               <div class="style-actions">
-                <button class="action primary" id="style-generate" type="submit">Создать стиль</button>
+                <button class="action" id="style-generate" type="submit">Создать из вставленного текста</button>
                 <button class="action" id="style-reset" type="button" aria-describedby="style-reset-hint" disabled>Сбросить</button>
               </div>
               <p class="muted" id="style-reset-hint">Сброс вернёт стандартный стиль для этого магазина.</p>
-              <p id="style-status" role="status" aria-live="polite"></p>
             </form>
           </div>
           <details class="automation-settings" id="automation-details" hidden>

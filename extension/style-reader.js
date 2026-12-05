@@ -1,0 +1,92 @@
+(() => {
+  const limit = 10_000;
+  const bodyLimit = 3_800_000;
+  const encoder = new TextEncoder();
+  const disconnected = 'Не удалось подключиться к локальному Bratan. Откройте настройки заново после подключения.';
+  const errors = {
+    session_not_ready: 'Сначала войдите в Telegram через Bratan.',
+    busy: 'Bratan уже собирает сообщения. Дождитесь окончания другого сбора.',
+    cancelled: 'Сбор сообщений отменён.',
+    protocol: 'Обновите локальный адаптер Bratan и повторите сбор.'
+  };
+  const jsonBytes = (value) => encoder.encode(JSON.stringify(value)).byteLength;
+
+  function toRequestSamples(samples, org) {
+    if (jsonBytes({ org, action: 'generate', samples }) <= bodyLimit) return samples;
+    const bytesPerSample = Math.floor((bodyLimit - 2_048) / samples.length) - 1;
+    return samples.map((sample) => {
+      if (jsonBytes(sample) <= bytesPerSample) return sample;
+      const characters = Array.from(sample);
+      let low = 1;
+      let high = bytesPerSample;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (jsonBytes(characters.slice(0, middle).join('')) <= bytesPerSample) low = middle;
+        else high = middle - 1;
+      }
+      return characters.slice(0, low).join('').trimEnd();
+    });
+  }
+
+  function read({ signal, progress }) {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      let port;
+      try { port = chrome.runtime.connectNative('ai.watson.telegram_style'); }
+      catch { reject(new Error(disconnected)); return; }
+      const samples = [];
+      const abort = () => finish(signal.reason);
+
+      function finish(error, reason) {
+        signal.removeEventListener('abort', abort);
+        port.onMessage.removeListener(accept);
+        port.onDisconnect.removeListener(disconnect);
+        port.disconnect();
+        if (error) reject(error);
+        else resolve({ samples, reason });
+      }
+
+      function disconnect() {
+        void chrome.runtime.lastError;
+        finish(new Error(disconnected));
+      }
+
+      function accept(message) {
+        if (message?.kind === 'error') {
+          finish(new Error(errors[message.code] || disconnected));
+          return;
+        }
+        if (message?.kind === 'batch') {
+          const batch = message.samples;
+          if (!Array.isArray(batch) || !batch.length || samples.length + batch.length > limit ||
+              batch.some((text) => typeof text !== 'string' || text.length > 16_384 || !text.trim())) {
+            finish(new Error(errors.protocol));
+            return;
+          }
+          samples.push(...batch);
+        }
+        if (message?.kind === 'done') {
+          const reason = message.reason;
+          const complete = reason === 'limit' && samples.length === limit;
+          if (message.count !== samples.length || message.complete !== complete ||
+              (!complete && !['exhausted', 'rate_limited', 'timeout'].includes(reason))) finish(new Error(errors.protocol));
+          else if (!samples.length) {
+            const unavailable = { rate_limited: 'Telegram ограничил чтение. Попробуйте позже.',
+              timeout: 'Время сбора истекло. Попробуйте ещё раз.' }[reason];
+            finish(new Error(unavailable || 'В подключённом аккаунте нет доступных исходящих текстов.'));
+          } else finish(null, reason);
+          return;
+        }
+        if (message?.kind === 'batch' || message?.kind === 'progress') progress(samples.length);
+      }
+
+      signal.addEventListener('abort', abort, { once: true });
+      port.onMessage.addListener(accept);
+      port.onDisconnect.addListener(disconnect);
+      try { port.postMessage({ kind: 'collectStyle', limit }); }
+      catch { finish(new Error(disconnected)); }
+    });
+  }
+
+  globalThis.watsonTelegramStyle = { read, toRequestSamples };
+})();

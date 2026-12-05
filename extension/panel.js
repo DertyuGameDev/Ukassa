@@ -1025,39 +1025,36 @@
   }
 
   function safeTheme() {
-    const incoming = adapter.theme();
-    const theme = { scheme: incoming.scheme };
-    for (const name of ['accent', 'ink', 'shade', 'press']) if (incoming[name]) theme[name] = incoming[name];
+    const theme = adapter.theme();
     const signature = JSON.stringify(theme);
     if (signature === state.palette) return;
     state.palette = signature;
     root.dataset.scheme = theme.scheme;
-    for (const name of ['accent', 'ink', 'shade', 'press']) {
-      root.style.removeProperty('--' + name);
-      if (theme[name]) root.style.setProperty('--' + name, theme[name]);
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (context) {
-      const computed = getComputedStyle(root);
-      const luma = (color) => {
-        context.clearRect(0, 0, 1, 1);
-        context.fillStyle = color.trim();
-        context.fillRect(0, 0, 1, 1);
-        const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, (value) => {
-          const channel = value / 255;
-          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
-        });
-        return .2126 * r + .7152 * g + .0722 * b;
-      };
-      const ink = luma(computed.getPropertyValue('--ink'));
-      const accent = luma(computed.getPropertyValue('--accent'));
-      if ((Math.max(ink, accent) + .05) / (Math.min(ink, accent) + .05) < 4.5) {
-        theme.ink = accent > .18 ? '#000000' : '#ffffff';
-        root.style.setProperty('--ink', theme.ink);
+    if (theme.accent) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (context) {
+        const luma = (color) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [red, green, blue] = Array.from(context.getImageData(0, 0, 1, 1).data, (value) => {
+            const channel = value / 255;
+            return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+          });
+          return .2126 * red + .7152 * green + .0722 * blue;
+        };
+        const accent = luma(theme.accent);
+        const ink = luma(theme.ink || '#000');
+        if ((Math.max(ink, accent) + .05) / (Math.min(ink, accent) + .05) < 4.5) theme.ink = accent > .18 ? '#000' : '#fff';
       }
     }
+    for (const name of ['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link', 'ink', 'shade', 'press', 'good', 'danger', 'font']) {
+      if (theme[name]) root.style.setProperty('--telegram-' + name, theme[name]);
+      else root.style.removeProperty('--telegram-' + name);
+    }
+    globalThis.watsonTelegramSettings?.setPalette(theme);
     void rpc({ kind: 'theme', theme });
   }
 
@@ -1230,7 +1227,9 @@
   });
   css.addEventListener('load', safeTheme, { once: true });
   const themeObserver = new MutationObserver(safeTheme);
-  for (const node of [document.documentElement, document.body]) themeObserver.observe(node, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+  for (const node of [document.documentElement, document.body, document.getElementById('Main')]) {
+    if (node) themeObserver.observe(node, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+  }
   window.addEventListener('focus', () => { if (state.opened && !state.busy) void refreshSession(); });
   window.addEventListener('hashchange', () => {
     probe = null;

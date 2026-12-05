@@ -1,49 +1,21 @@
 body.ot-root {
-  --settings-bg: #eff2f7;
-  --settings-card: #fff;
-  --settings-fill: #f3f6fb;
-  --settings-text: #13243e;
-  --settings-muted: #506078;
-  --settings-line: #dce4ef;
-  --settings-blue: #2164df;
-  --settings-hover: #1754c5;
-  --settings-on-blue: #fff;
-  --settings-wash: #e3edff;
-  --settings-good: #197044;
+  --settings-card: var(--card);
+  --settings-fill: var(--surface);
+  --settings-muted: var(--muted);
+  --settings-line: var(--border);
+  --settings-blue: var(--accent);
+  --settings-link: var(--tint-text);
+  --settings-on-blue: var(--ink);
+  --settings-wash: var(--accent-wash);
+  --settings-good: var(--good);
   margin: 0;
   min-block-size: 100dvh;
-  background: var(--settings-bg);
-  font: 15px/1.5 system-ui, sans-serif;
-  color: var(--settings-text);
-}
-
-body.ot-root[data-scheme=dark] {
-  --settings-bg: #111a2b;
-  --settings-card: #1b2940;
-  --settings-fill: #24334e;
-  --settings-text: #f4f7ff;
-  --settings-muted: #becbe3;
-  --settings-line: #3a4b67;
-  --settings-blue: #9dc2ff;
-  --settings-hover: #bad1ff;
-  --settings-on-blue: #102445;
-  --settings-wash: #263d61;
-  --settings-good: #91daa9;
+  background: var(--surface);
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .ot-root .settings-layout {
-  --text: var(--settings-text);
-  --muted: var(--settings-muted);
-  --bg: var(--settings-card);
-  --surface: var(--settings-fill);
-  --selected: var(--settings-wash);
-  --outline: var(--settings-line);
-  --border: var(--settings-line);
-  --accent: var(--settings-blue);
-  --link: var(--settings-blue);
-  --brand-action: var(--settings-blue);
-  --brand-action-hover: var(--settings-hover);
-  --brand-on-action: var(--settings-on-blue);
   display: grid;
   gap: 18px;
   inline-size: min(calc(100% - 32px), 790px);
@@ -125,7 +97,7 @@ body.ot-root[data-scheme=dark] {
   font-weight: 650;
 }
 .ot-root .settings-tabs > button:hover { background: var(--settings-fill); }
-.ot-root .settings-tabs > button[aria-selected=true] { color: var(--settings-blue); }
+.ot-root .settings-tabs > button[aria-selected=true] { color: var(--settings-link); }
 .ot-root .settings-tabs > button[aria-selected=true]::after {
   position: absolute;
   inset: auto 5px 0;
@@ -146,8 +118,10 @@ body.ot-root[data-scheme=dark] {
   border-radius: .75rem;
   background: var(--settings-fill);
 }
-.ot-root .style-profile dt, .ot-root #style-form .muted { color: var(--settings-muted); font-size: .8125rem; }
+.ot-root .style-profile dt, .ot-root #style-chat-help, .ot-root #style-form .muted { color: var(--settings-muted); font-size: .8125rem; }
 .ot-root .style-profile dd { margin: 0; font-size: .875rem; }
+.ot-root #style-chat-help { margin-block-start: -.375rem; }
+.ot-root #style-form { padding-block-start: .75rem; border-block-start: 1px solid var(--settings-line); }
 .ot-root .style-samples { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; resize: block; font: inherit; }
 .ot-root .style-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .ot-root #style-status:empty { display: none; }
@@ -168,7 +142,7 @@ body.ot-root[data-scheme=dark] {
   min-block-size: 44px;
   padding-inline: 10px;
   border-radius: 10px;
-  color: var(--settings-blue);
+  color: var(--settings-link);
   cursor: pointer;
   list-style: none;
   font-size: 13px;
@@ -227,21 +201,6 @@ body.ot-root[data-scheme=dark] {
 .ot-root .automation-settings summary { color: var(--settings-muted); font-weight: 600; }
 .ot-root .automation-settings form { justify-items: start; margin-block-start: 8px; }
 
-body.ot-root[data-embedded=true] {
-  color-scheme: light;
-  --settings-bg: var(--telegram-surface, light-dark(#eff2f7, #111a2b));
-  --settings-card: var(--telegram-bg, light-dark(#fff, #1b2940));
-  --settings-fill: color-mix(in srgb, var(--settings-card) 86%, var(--settings-text));
-  --settings-text: var(--telegram-text, light-dark(#13243e, #f4f7ff));
-  --settings-muted: var(--telegram-muted, light-dark(#506078, #becbe3));
-  --settings-line: var(--telegram-border, light-dark(#dce4ef, #3a4b67));
-  --settings-blue: var(--telegram-accent, light-dark(#2164df, #9dc2ff));
-  --settings-hover: var(--telegram-press, light-dark(#1754c5, #bad1ff));
-  --settings-on-blue: var(--telegram-ink, var(--ink, light-dark(#fff, #102445)));
-  --settings-wash: var(--telegram-selected, color-mix(in srgb, var(--settings-blue) 13%, var(--settings-card)));
-  --settings-good: var(--telegram-good, light-dark(#197044, #91daa9));
-}
-body.ot-root[data-embedded=true][data-scheme=dark] { color-scheme: dark; }
 .ot-root[data-embedded=true] .settings-layout {
   box-sizing: border-box;
   inline-size: 100%;
@@ -250,8 +209,7 @@ body.ot-root[data-embedded=true][data-scheme=dark] { color-scheme: dark; }
   padding: .5rem clamp(.75rem, 4vw, 1rem) 1rem;
 }
 .ot-root[data-embedded=true] .settings-header { display: none; }
-.ot-root[data-embedded=true] .settings-layout h1 { font: 650 1.25rem/1.3 system-ui, sans-serif; letter-spacing: 0; }
-.ot-root[data-embedded=true] .settings-layout :is(h2,h3) { font-family: system-ui, sans-serif; }
+.ot-root[data-embedded=true] .settings-layout h1 { font: 650 1.25rem/1.3 var(--rounded-font); letter-spacing: 0; }
 .ot-root[data-embedded=true] :is(.settings-connection, #login, .connection-card, .knowledge-settings) { border-radius: .875rem; padding: .75rem; }
 @media (max-width: 380px) {
   .ot-root:not([data-embedded=true]) .settings-layout { inline-size: calc(100% - 22px); }

@@ -1,44 +1,33 @@
 .ot-root {
-  --bg: #f1f4f9;
-  --surface: #e9eff8;
-  --selected: #dce9fc;
-  --text: #13243e;
-  --muted: #485a74;
-  --border: #dce3f2;
-  --accent: #2863cf;
-  --link: #2146b7;
-  --ink: #fff;
-  --shade: #235bc4;
-  --press: #1d51af;
-  --good: #1b7347;
-  --danger: #a32135;
-  --brand-blue: #205dd6;
-  --brand-action: #132c50;
-  --brand-action-hover: #214572;
-  --brand-on-action: #fff;
-  --workspace-blue: #2164df;
-  --workspace-blue-hover: #1754c5;
-  --workspace-on-blue: #fff;
-  --tint-text: #174eae;
-  --tint: #e3edff;
-  --answer-fill: #dceafe;
-  --card: #fff;
-  --chrome: #f3f7fc;
-  --glass-fill: rgb(241 244 249 / 97%);
-  --glass-edge: #d4dfef;
+  --bg: var(--telegram-bg, var(--color-background, light-dark(#fff, #212121)));
+  --surface: var(--telegram-surface, var(--color-background-secondary, light-dark(#f4f4f5, #0f0f0f)));
+  --selected: var(--telegram-selected, var(--color-background-selected, light-dark(#f4f4f5, #2c2c2c)));
+  --text: var(--telegram-text, var(--color-text, light-dark(#000, #fff)));
+  --muted: var(--telegram-muted, var(--color-text-secondary, light-dark(#707579, #aaa)));
+  --border: var(--telegram-border, var(--color-borders, light-dark(#dadce0, #303030)));
+  --accent: var(--telegram-accent, var(--color-primary, light-dark(#3390ec, #8774e1)));
+  --link: var(--telegram-link, var(--color-links, var(--accent)));
+  --ink: var(--telegram-ink, var(--color-primary-foreground, #000));
+  --shade: var(--telegram-shade, var(--color-primary-shade, color-mix(in srgb, var(--accent) 92%, var(--selected))));
+  --press: var(--telegram-press, var(--color-primary-shade-darker, var(--shade)));
+  --good: var(--telegram-good, var(--color-text-green, #4fae4e));
+  --danger: var(--telegram-danger, var(--color-error, light-dark(#ff3b30, #eb5545)));
+  --card: var(--bg);
+  --outline: var(--border);
+  --accent-wash: color-mix(in srgb, var(--accent) 11%, var(--bg));
+  --tint: var(--accent-wash);
+  --tint-text: color-mix(in srgb, var(--link) 68%, var(--text));
+  --answer-fill: var(--accent-wash);
+  --watson-text: var(--tint-text);
+  --glass-tint: 91%;
+  --glass-fill: color-mix(in srgb, var(--surface) var(--glass-tint), transparent);
+  --glass-edge: var(--border);
   --glass-reflection: rgb(255 255 255 / 84%);
-  --glass-sheen: rgb(255 255 255 / 23%);
-  --glass-rim: rgb(93 157 226 / 35%);
+  --glass-sheen: rgb(255 255 255 / 16%);
+  --glass-rim: color-mix(in srgb, var(--accent) 28%, transparent);
   --glass-shadow: 0 14px 36px rgb(21 46 79 / 15%), 0 3px 8px rgb(21 46 79 / 6%);
   --glass-blur: 13px;
   --glass-brightness: 1.04;
-  --glass-tile: #fff;
-  --glass-accent: #edf2ff;
-  --watson-fill: rgb(222 235 253 / 66%);
-  --watson-edge: rgb(41 97 177 / 18%);
-  --watson-text: #2146b7;
-  --outline: #d8e0f1;
-  --accent-wash: color-mix(in srgb, var(--accent) 11%, var(--bg));
   --tile: var(--card);
   --radius: 9px;
   --panel-radius: 17px;
@@ -50,52 +39,19 @@
   --panel-open: 160ms;
   --panel-close: 120ms;
   --arrival: cubic-bezier(.2, .8, .25, 1);
-  --rounded-font: "Avenir Next", system-ui, sans-serif;
+  --rounded-font: var(--telegram-font, var(--font, -apple-system, BlinkMacSystemFont, system-ui, sans-serif));
   color-scheme: light;
-  font: 14px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font: 14px/1.45 var(--rounded-font);
   color: var(--text);
   box-sizing: border-box;
 }
 
 .ot-root[data-scheme=dark] {
-  --bg: #121b2c;
-  --surface: #25344d;
-  --selected: #304568;
-  --text: #f6f7ff;
-  --muted: #b7c1dc;
-  --border: #3a4564;
-  --accent: #90b8ff;
-  --link: #b9c9ff;
-  --ink: #132849;
-  --shade: #acc9ff;
-  --press: #7aa4f5;
-  --good: #91daa9;
-  --danger: #ff9aa7;
-  --brand-blue: #a9bdff;
-  --brand-action: #c7d9ff;
-  --brand-action-hover: #dde8ff;
-  --brand-on-action: #182b62;
-  --workspace-blue: #9dc2ff;
-  --workspace-blue-hover: #bad1ff;
-  --workspace-on-blue: #102445;
-  --tint-text: #c0d5ff;
-  --tint: #24395c;
-  --answer-fill: #263d61;
-  --card: #1b2940;
-  --chrome: #20263a;
-  --glass-fill: rgb(18 27 44 / 97%);
-  --glass-edge: #424a69;
+  --glass-tint: 93%;
   --glass-reflection: rgb(222 241 255 / 55%);
-  --glass-sheen: rgb(160 213 251 / 12%);
-  --glass-rim: rgb(107 172 239 / 36%);
+  --glass-sheen: rgb(255 255 255 / 5%);
   --glass-shadow: 0 14px 38px rgb(5 12 23 / 40%), 0 3px 9px rgb(5 12 23 / 22%);
   --glass-brightness: .75;
-  --glass-tile: #20263a;
-  --glass-accent: #2c3858;
-  --watson-fill: rgb(43 75 119 / 72%);
-  --watson-edge: rgb(139 179 231 / 26%);
-  --watson-text: #c3d0ff;
-  --outline: #455275;
   color-scheme: dark;
 }
 
@@ -130,7 +86,7 @@
   inline-size: 24px;
   block-size: 24px;
   border-radius: 8px;
-  color: var(--brand-blue);
+  color: var(--tint-text);
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .ot-root .mark::after {
@@ -157,8 +113,6 @@
 }
 @supports (backdrop-filter: blur(1px)) {
   .ot-root .launcher {
-    --tile: var(--glass-tile);
-    --watson-fill: var(--glass-accent);
     border-color: var(--glass-edge);
     background: radial-gradient(120% 85% at 2% 0%, var(--glass-sheen), transparent 64%), var(--glass-fill);
     backdrop-filter: blur(var(--glass-blur)) saturate(155%) brightness(var(--glass-brightness));
@@ -198,7 +152,7 @@
   inline-size: min(var(--dock-width), calc(100vw - 2 * var(--gutter)));
   max-block-size: min(700px, calc(100dvh - var(--anchor-top) - 34px));
   border-radius: 22px;
-  background: var(--card);
+  background: var(--surface);
   isolation: isolate;
   overflow: hidden;
   opacity: 1;
@@ -207,6 +161,12 @@
   transition: opacity var(--panel-open) var(--arrival), transform var(--panel-open) var(--arrival),
     display var(--panel-open) allow-discrete;
 }
+@supports (backdrop-filter: blur(1px)) {
+  .ot-root .panel {
+    background: var(--glass-fill);
+    backdrop-filter: blur(var(--glass-blur)) saturate(120%);
+  }
+}
 .ot-root[data-dock-side=left] .panel { transform-origin: left top; }
 .ot-root[data-resizing] .panel { transition: none; }
 .ot-root .panel :is(.brand, h2, .amount, .settled-total) { font-family: var(--rounded-font); }
@@ -214,7 +174,7 @@
 .ot-root .panel > .bar {
   padding: 11px 10px 8px 15px;
 }
-.ot-root .panel .mark { inline-size: 28px; block-size: 28px; border-radius: 9px; background: var(--workspace-blue); color: var(--workspace-on-blue); }
+.ot-root .panel .mark { inline-size: 28px; block-size: 28px; border-radius: 9px; background: var(--accent); color: var(--ink); }
 .ot-root .panel .brand { font-size: 17px; font-weight: 750; }
 .ot-root .panel[hidden] {
   opacity: 0;
@@ -336,7 +296,7 @@
   pointer-events: none;
   content: '';
 }
-.ot-root .active-business { display: block; padding-block: 8px; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.ot-root .active-business { display: block; padding-block: 8px; overflow: hidden; color: var(--text); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .ot-root .mode-badge {
   flex: none;
   padding: 3px 8px;
@@ -372,7 +332,7 @@
 }
 .ot-root .workspace-tab:hover { background: var(--bg); }
 .ot-root .workspace-tab:focus-visible { outline-offset: -2px; }
-.ot-root .workspace-tab[aria-selected=true] { color: var(--workspace-blue); }
+.ot-root .workspace-tab[aria-selected=true] { color: var(--tint-text); }
 .ot-root .workspace-tab[aria-selected=true]::after {
   position: absolute;
   inset: auto 8px 0;
@@ -419,7 +379,7 @@
 .ot-root .factcheck-question {
   display: -webkit-box;
   padding: 9px 11px;
-  border-inline-start: 3px solid var(--workspace-blue);
+  border-inline-start: 3px solid var(--accent);
   border-radius: 5px 10px 10px 5px;
   background: var(--bg);
   color: var(--text);
@@ -483,7 +443,7 @@
   background: var(--bg);
 }
 .ot-root .panel .business .field { appearance: none; min-block-size: 44px; padding-inline: 12px 32px; background: var(--bg); font-size: 13px; font-weight: 650; text-overflow: ellipsis; cursor: pointer; }
-.ot-root .panel .business .field:hover { border-color: var(--workspace-blue); }
+.ot-root .panel .business .field:hover { border-color: var(--accent); }
 .ot-root .action {
   display: inline-flex;
   align-items: center;
@@ -501,10 +461,10 @@
 }
 .ot-root .action:hover:not(:disabled) { background: var(--selected); }
 .ot-root .action:active:not(:disabled) { transform: translateY(1px); }
-.ot-root .primary { border-color: transparent; background: var(--brand-action); color: var(--brand-on-action); }
-.ot-root .primary:is(:hover, :active):not(:disabled) { background: var(--brand-action-hover); }
-.ot-root .panel .primary { background: var(--workspace-blue); color: var(--workspace-on-blue); border-radius: 11px; }
-.ot-root .panel .primary:is(:hover, :active):not(:disabled) { background: var(--workspace-blue-hover); }
+.ot-root .primary { border-color: transparent; background: var(--accent); color: var(--ink); }
+.ot-root .primary:hover:not(:disabled) { background: var(--shade); }
+.ot-root .primary:active:not(:disabled) { background: var(--press); }
+.ot-root .panel .primary { border-radius: 11px; }
 .ot-root .full { inline-size: 100%; }
 .ot-root .checkrow { display: flex; align-items: start; gap: 6px; color: var(--muted); font-size: 12px; }
 .ot-root .checkrow input { flex: none; margin: 2px 0; accent-color: var(--accent); }
@@ -597,6 +557,7 @@
 }
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .ot-root :is(.panel, .launcher) { background: var(--bg); backdrop-filter: none; border-color: var(--outline); }
+  .ot-root .panel { background: var(--surface); }
   .ot-root :is(.panel, .launcher)::before { content: none; }
   .ot-root .panel .field { background: var(--bg); }
   .ot-root .dock-positions::before { background: var(--selected); border-color: currentColor; box-shadow: none; }

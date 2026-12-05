@@ -14,6 +14,8 @@ const openSettings = async () => {
 };
 const releaseReset = Promise.withResolvers();
 const requests = [];
+const corpus = Array.from({ length: 10_000 }, (_, index) =>
+  'Спасибо за ответ! Уточню детали к встрече №' + (index + 1) + '.');
 
 try {
   await page.route(webA, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
@@ -38,7 +40,7 @@ try {
   await context.route(origin + '/api/v1/knowledge/style', async (route) => {
     const body = route.request().postDataJSON();
     requests.push(body);
-    if (body.action === 'generate' && requests.length === 2) {
+    if (body.action === 'generate' && requests.length === 4) {
       await route.fulfill({ status: 503, json: { code: 'fixture_style_failure', message: 'Не удалось создать стиль. Попробуйте ещё раз.' } });
       return;
     }
@@ -48,19 +50,84 @@ try {
 
   const samples = Array.from({ length: 300 }, () => 'Здравствуйте! Подскажите, когда вам удобно созвониться. Спасибо за ответ.').join('\n');
   const input = options.getByLabel('Ваши сообщения');
-  await input.fill(samples);
-  await options.getByRole('button', { name: 'Создать стиль' }).click();
   const status = options.locator('#style-status');
+  await options.evaluate((rows) => {
+    chrome.permissions.request = async ({ permissions }) =>
+      permissions.join(',') === 'nativeMessaging' && globalThis.testNativeMode !== 'denied';
+    const listeners = () => ({
+      values: new Set(),
+      addListener(listener) { this.values.add(listener); },
+      removeListener(listener) { this.values.delete(listener); },
+      emit(message) { for (const listener of this.values) listener(message); }
+    });
+    chrome.runtime.connectNative = (name) => {
+      if (name !== 'ai.watson.telegram_style') throw Error('Wrong native connection');
+      const onMessage = listeners();
+      const onDisconnect = listeners();
+      return {
+        onMessage, onDisconnect, disconnect() { globalThis.testNativeDisconnected = true; },
+        postMessage({ kind, limit }) {
+          if (kind !== 'collectStyle' || limit !== 10_000) throw Error('Wrong native request');
+          const mode = globalThis.testNativeMode;
+          queueMicrotask(() => {
+            const count = mode === 'complete' ? rows.length : 100;
+            for (let offset = 0; offset < count; offset += 100) {
+              const samples = rows.slice(offset, offset + 100);
+              onMessage.emit({ kind: 'batch', samples, count: offset + samples.length });
+            }
+            if (mode !== 'wait') onMessage.emit({ kind: 'done', count, complete: mode === 'complete',
+              reason: mode === 'complete' ? 'limit' : 'exhausted' });
+          });
+        }
+      };
+    };
+  }, corpus);
+  const fromChat = options.getByRole('button', { name: 'Создать из моих сообщений' });
+  await options.evaluate(() => { globalThis.testNativeMode = 'denied'; });
+  await fromChat.click();
+  await status.filter({ hasText: 'Разрешите Chrome подключиться к локальному Bratan' }).waitFor();
+  assert.equal(requests.length, 0);
+
+  await options.evaluate(() => { globalThis.testNativeMode = 'wait'; });
+  await fromChat.click();
+  await options.getByRole('button', { name: 'Остановить сбор' }).click();
+  await status.filter({ hasText: 'Сбор сообщений остановлен.' }).waitFor();
+  assert(await options.evaluate(() => globalThis.testNativeDisconnected));
+  assert.equal(requests.length, 0);
+
+  await options.evaluate(() => { globalThis.testNativeMode = 'partial'; });
+  await fromChat.click();
+  await status.filter({ hasText: 'Учтено 100 сообщений.' }).waitFor();
+  assert.deepEqual(requests[0], { org: 'kurs', action: 'generate', samples: corpus.slice(0, 100) });
+
+  await options.evaluate(() => { globalThis.testNativeMode = 'complete'; });
+  await fromChat.click();
+  await status.filter({ hasText: 'Стиль сохранён для этого магазина.' }).waitFor().catch(async (error) => {
+    throw new Error('Стиль из чата не сохранён. ' + await status.textContent(), { cause: error });
+  });
+  assert.deepEqual(requests[1], { org: 'kurs', action: 'generate', samples: corpus });
+  assert.match(await status.textContent(), /Учтено 10\s000 сообщений/u);
+  assert.equal(await input.inputValue(), '');
+  const bounded = await options.evaluate(() => {
+    const huge = Array(10_000).fill('Проверка 🙂'.repeat(140));
+    const samples = globalThis.watsonTelegramStyle.toRequestSamples(huge, 'kurs');
+    return { count: samples.length, bytes: new TextEncoder().encode(JSON.stringify({ org: 'kurs', action: 'generate', samples })).length };
+  });
+  assert.equal(bounded.count, 10_000);
+  assert(bounded.bytes <= 3_800_000);
+
+  await input.fill(samples);
+  await options.getByRole('button', { name: 'Создать из вставленного текста' }).click();
   await status.filter({ hasText: 'Стиль сохранён для этого магазина.' }).waitFor().catch(async (error) => {
     throw new Error('Стиль не сохранён. ' + await status.textContent(), { cause: error });
   });
   assert.equal(await input.inputValue(), '');
   await options.locator('#style-profile').getByText('Доброжелательный').waitFor();
   await options.locator('#style-profile').getByText('На «вы»').waitFor();
-  assert.deepEqual(requests[0], { org: 'kurs', action: 'generate', samples });
+  assert.deepEqual(requests[2], { org: 'kurs', action: 'generate', samples });
 
   await input.fill('Спасибо! Подскажите, когда вам удобно.');
-  await options.getByRole('button', { name: 'Создать стиль' }).click();
+  await options.getByRole('button', { name: 'Создать из вставленного текста' }).click();
   await options.locator('#style-status').filter({ hasText: 'Не удалось создать стиль. Попробуйте ещё раз.' }).waitFor();
   assert.equal(await input.inputValue(), 'Спасибо! Подскажите, когда вам удобно.');
   assert((await options.locator('#style-profile').innerText()).includes('Доброжелательный'));
@@ -92,7 +159,7 @@ try {
   await standalone.locator('#knowledge-account').waitFor();
   assert.equal(await standalone.locator('#style-tab').isVisible(), false);
   await standalone.close();
-  console.log('Writing style fixture passed: Telegram only, keyboard, generation, error retention, shop isolation and reset on close.');
+  console.log('Writing style fixture passed: 10,000 plain messages, payload cap, cancellation, short corpus, manual text, shop isolation and reset on close.');
 } finally {
   releaseReset.resolve();
   await env.close();

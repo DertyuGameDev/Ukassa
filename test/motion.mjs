@@ -44,12 +44,15 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       assert(bounds && bounds.x >= 0 && bounds.y >= 0);
       assert(bounds.x + bounds.width <= width && bounds.y + bounds.height <= height);
       assert(bounds.width <= maxWidth, 'Panel exceeds its compact width');
-      const { backdrop, background } = await panel.evaluate((element) => {
+      const { backdrop, alpha } = await panel.evaluate((element) => {
         const style = getComputedStyle(element);
-        return { backdrop: style.backdropFilter, background: style.backgroundColor };
+        const pixel = new OffscreenCanvas(1, 1).getContext('2d');
+        pixel.fillStyle = style.backgroundColor;
+        pixel.fillRect(0, 0, 1, 1);
+        return { backdrop: style.backdropFilter, alpha: pixel.getImageData(0, 0, 1, 1).data[3] };
       });
-      assert.equal(backdrop, 'none');
-      assert.match(background, /^rgb\(/u);
+      assert.match(backdrop, /blur\(/u);
+      assert(alpha > 0 && alpha < 255, 'The glass fill must let the chat show through');
     };
     const checkScroll = async () => {
       const result = await panel.locator('.scroll').evaluate((element) => {

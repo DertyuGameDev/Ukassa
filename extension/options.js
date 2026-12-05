@@ -24,6 +24,7 @@ let knowledgeBusy = false;
 const uploadBatches = new Map();
 let uploadingBatch;
 let closingSettings;
+let styleCollection;
 let demoEnabled = false;
 let oauthEnabled = false;
 let oauthPending = false;
@@ -107,6 +108,7 @@ function showAccount(data) {
   showDemo();
   showOAuth();
   if (shop?.id !== previous?.id || shop?.shopId !== previous?.shopId || shop?.role !== previous?.role || data?.id !== previousActor) {
+    styleCollection?.abort();
     el('result').hidden = true;
     el('replace-source').replaceChildren();
     el('facts-files').value = '';
@@ -517,6 +519,8 @@ const styleTraits = {
 
 function updateStyleActions() {
   const disabled = knowledgeBusy || !!closingSettings || el('style-tab').hidden;
+  el('style-from-chat').disabled = disabled;
+  el('style-cancel').hidden = !styleCollection;
   el('style-generate').disabled = disabled;
   el('style-reset').disabled = disabled || !profile?.writingStyle;
 }
@@ -659,14 +663,13 @@ el('download-context').addEventListener('click', () => {
   const markdown = profile?.context?.markdown;
   if (markdown) downloadFile(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), 'context.md');
 });
-function updateShopStyle(action) {
+function updateShopStyle(action, fromChat = false) {
   if (!embedded || el('style-tab').hidden || knowledgeBusy || closingSettings) return;
   const input = el('style-samples');
   const original = input.value;
-  const samples = original.trim();
   const creating = action === 'generate';
   const status = el('style-status');
-  if (creating && !samples) {
+  if (creating && !fromChat && !original.trim()) {
     status.textContent = 'Вставьте хотя бы одно своё сообщение.';
     input.setAttribute('aria-invalid', 'true');
     input.focus();
@@ -674,25 +677,68 @@ function updateShopStyle(action) {
   }
   input.removeAttribute('aria-invalid');
   const message = creating ? 'Создаём стиль магазина…' : 'Возвращаем стандартный стиль…';
-  status.textContent = message;
-  void runKnowledge(message, async (org, _progress, isCurrent) => {
+  const collecting = 'Собираем ваши сообщения из Telegram…';
+  status.textContent = fromChat ? collecting : message;
+  void runKnowledge(fromChat ? '' : message, async (org, progress, isCurrent) => {
     try {
+      let samples = original.trim();
+      let capturedCount;
+      let collectionNote = '';
+      if (fromChat) {
+        styleCollection = new AbortController();
+        updateStyleActions();
+        try {
+          const signal = AbortSignal.any([styleCollection.signal, AbortSignal.timeout(600_000)]);
+          const captured = await globalThis.watsonTelegramStyle.read({ signal, progress: (count) => {
+            if (isCurrent() && count) status.textContent = 'Собрано ' + styleCount(count) + '.';
+          } });
+          if (!isCurrent() || closingSettings || signal.aborted) return;
+          capturedCount = captured.samples.length;
+          collectionNote = { rate_limited: ' Telegram ограничил чтение.', timeout: ' Время сбора истекло.' }[captured.reason] || '';
+          samples = globalThis.watsonTelegramStyle.toRequestSamples(captured.samples, org);
+        } finally {
+          styleCollection = undefined;
+          updateStyleActions();
+        }
+        status.textContent = 'Анализируем стиль… Собрано ' + styleCount(capturedCount) + '.';
+      }
       const result = await knowledge('/style', creating ? { action, samples } : { action }, org);
       if (isCurrent()) {
-        if (input.value === original) input.value = '';
-        status.textContent = creating ? 'Стиль сохранён для этого магазина.' : 'Стандартный стиль восстановлен.';
+        if (!fromChat && input.value === original) input.value = '';
+        status.textContent = fromChat ? 'Стиль сохранён для этого магазина. Учтено ' + styleCount(capturedCount) + '.' + collectionNote
+          : creating ? 'Стиль сохранён для этого магазина.' : 'Стандартный стиль восстановлен.';
       }
       return result;
     } catch (error) {
-      if (isCurrent()) status.textContent = error.message;
-      throw error;
+      const notice = error.name === 'AbortError' ? 'Сбор сообщений остановлен.' :
+        error.name === 'TimeoutError' ? 'Время сбора истекло. Попробуйте ещё раз.' : error.message;
+      if (isCurrent()) status.textContent = notice;
+      if (!fromChat) progress(notice);
     }
   });
+}
+function styleCount(count) {
+  const noun = { one: 'сообщение', few: 'сообщения', many: 'сообщений', other: 'сообщения' };
+  return count.toLocaleString('ru-RU') + ' ' + noun[sourcePlural.select(count)];
 }
 el('style-form').addEventListener('submit', (event) => {
   event.preventDefault();
   updateShopStyle('generate');
 });
+el('style-from-chat').addEventListener('click', async (event) => {
+  const selected = knowledgeScope();
+  if (!event.isTrusted || !selected || knowledgeBusy || closingSettings) return;
+  const status = el('style-status');
+  if (typeof chrome.permissions?.request !== 'function') {
+    status.textContent = 'Для сбора из Telegram откройте Watson.ai в Chrome с подключённым Bratan.';
+    return;
+  }
+  const granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
+  if (!sameKnowledgeScope(selected) || closingSettings) return;
+  if (granted) updateShopStyle('generate', true);
+  else status.textContent = 'Разрешите Chrome подключиться к локальному Bratan, чтобы собрать сообщения.';
+});
+el('style-cancel').addEventListener('click', () => styleCollection?.abort());
 el('style-reset').addEventListener('click', () => updateShopStyle('reset'));
 el('style-samples').addEventListener('input', (event) => {
   event.currentTarget.removeAttribute('aria-invalid');
@@ -994,6 +1040,7 @@ if (embedded) {
         const queued = currentUploadBatch()?.items.some(({ state }) => state === 'queued');
         closingSettings = { waited: knowledgeBusy || queued };
         el('settings-view').inert = true;
+        styleCollection?.abort();
         if (!uploadFiles()) finishSettingsClose();
       }
       return;
@@ -1003,10 +1050,12 @@ if (embedded) {
     if (!theme || !['light', 'dark'].includes(theme.scheme)) return;
     scope.dataset.scheme = theme.scheme;
     scope.dataset.telegramTheme = 'true';
-    for (const name of ['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'ink', 'press', 'good']) {
-      const color = theme[name];
-      if (typeof color === 'string' && color.length <= 160 && !/\b(?:url|var)\(/iu.test(color) && CSS.supports('color', color)) {
-        scope.style.setProperty('--telegram-' + name, color);
+    for (const name of ['bg', 'surface', 'selected', 'text', 'muted', 'border', 'accent', 'link', 'ink', 'shade', 'press', 'good', 'danger', 'font']) {
+      const value = theme[name];
+      scope.style.removeProperty('--' + name);
+      if (typeof value === 'string' && value.length <= 180 && !/[{};]|\b(?:url|var)\(/iu.test(value) &&
+          CSS.supports(name === 'font' ? 'font-family' : 'color', value)) {
+        scope.style.setProperty('--telegram-' + name, value);
       } else scope.style.removeProperty('--telegram-' + name);
     }
   });
@@ -1016,6 +1065,7 @@ if (embedded) {
     tellParent('close-request');
   });
 }
+window.addEventListener('pagehide', () => styleCollection?.abort());
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.panelTheme) applyTheme(changes.panelTheme.newValue);
 });

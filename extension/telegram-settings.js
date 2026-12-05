@@ -163,6 +163,7 @@
   let active;
   let frame;
   let onClosed;
+  let palette;
   let authorization = Promise.resolve();
 
   function settingsGroup(screen) {
@@ -247,11 +248,16 @@
 
   function sendTheme(state) {
     if (state.iframe.hidden || !state.iframe.isConnected) return;
-    const theme = globalThis.otmetkaWebA?.theme();
+    const theme = palette || globalThis.otmetkaWebA?.theme();
     const signature = JSON.stringify(theme);
     if (!theme || signature === state.theme) return;
     state.theme = signature;
     state.iframe.contentWindow.postMessage({ kind: 'watson:settings:palette', theme }, extensionOrigin);
+  }
+
+  function setPalette(theme) {
+    palette = theme;
+    if (active) sendTheme(active);
   }
 
   function open(trigger) {
@@ -390,6 +396,6 @@
   window.addEventListener('resize', schedule);
   window.addEventListener('hashchange', () => { if (active) requestClose(active); });
   window.addEventListener('pagehide', () => { if (active) close(active, false); });
-  globalThis.watsonTelegramSettings = { open, onClose(callback) { onClosed = callback; } };
+  globalThis.watsonTelegramSettings = { open, setPalette, onClose(callback) { onClosed = callback; } };
   reconcile();
 })();
