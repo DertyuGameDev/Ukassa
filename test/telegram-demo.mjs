@@ -70,6 +70,7 @@ async function seedHostedDemo() {
     await options.getByRole('button', { name: 'Войти в демо', exact: true }).click({ timeout });
     await options.locator('#message').filter({ hasText: 'Демо открыто. Вернитесь в чат.' }).waitFor({ timeout });
     await options.getByRole('button', { name: 'Создать демо-базу' }).click({ timeout });
+    await options.locator('#knowledge-account').waitFor({ timeout });
     await options.getByLabel('Файлы о компании').setInputFiles({
       name: 'Учебный прайс.txt', mimeType: 'text/plain',
       buffer: Buffer.from('В учебном магазине одно пробное занятие стоит 19,90 ₽. Оплата тестовая.')
@@ -148,6 +149,16 @@ try {
   assert.equal(await payment.getAttribute('data-status'), 'succeeded');
   assert.equal(confirmations, 1);
   if (!publicOrigin) assert.equal(app.store.get('SELECT count(*) AS total FROM fixture_payments').total, 1);
+  if (publicOrigin) {
+    const addOn = panel.locator('#order-add-on');
+    await addOn.getByText('Дополнение к заказу', { exact: true }).waitFor({ timeout });
+    assert.match(await addOn.locator('#add-on-draft').textContent(), /Практический сборник.+9,90/u);
+    const composer = page.locator('#editable-message-text');
+    assert.equal(await composer.innerText(), '');
+    await addOn.getByRole('button', { name: 'Вставить предложение в чат' }).click();
+    assert.match(await composer.innerText(), /Практический сборник/u);
+    assert.equal(await page.locator('.Message.own').filter({ hasText: 'Практический сборник' }).count(), 0);
+  }
   await shot('complete');
   await hold();
   await panel.getByRole('button', { name: 'Закрыть панель' }).focus();

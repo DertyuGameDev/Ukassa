@@ -89,6 +89,12 @@
                 <button type="button" class="action" id="check">Проверить статус</button>
                 <a class="action" id="open-payment" target="_blank" rel="noopener noreferrer" hidden>Открыть оплату</a>
               </div>
+              <div class="order-add-on" id="order-add-on" hidden>
+                <h3>Дополнение к заказу</h3>
+                <p id="add-on-draft"></p>
+                <p class="muted" id="add-on-source"></p>
+                <button type="button" class="action" id="insert-add-on">Вставить предложение в чат</button>
+              </div>
               <details class="trace" id="trace" hidden><summary>Журнал сделки</summary><ol id="events"></ol></details>
             </section>
           </div>
@@ -299,6 +305,20 @@
     ]);
   }
 
+  function addOnDraft() {
+    const { card, frame, org, session, knowledge } = state;
+    const addOn = card?.addOn;
+    if (card?.status !== 'succeeded' || !addOn || !frame || !session || !eligible(knowledge)) return '';
+    const history = histories.get(JSON.stringify([session.id, org, frame.key]));
+    const visibleMessages = history?.window?.messages || [];
+    const lastBuyer = visibleMessages.findLast(({ role }) => role === 'buyer')?.text?.trim() || '';
+    const declined = /^(?:нет[,\s]+спасибо|не\s+(?:надо|нужно|интересно))[\s.!]*$|(?<!\p{L})(?:не пишите|без дополнений)(?!\p{L})/iu;
+    const name = '«' + addOn.name + '»';
+    if (declined.test(lastBuyer) || visibleMessages.some(({ role, text }) => role === 'staff' && text?.includes(name))) return '';
+    const benefit = addOn.benefit.replace(/[.!?…]+$/u, '') + '.';
+    return 'К заказу можем предложить ' + name + ' за ' + rub(addOn.unitMinor) + '. ' + benefit + ' Хотите добавить?';
+  }
+
   function renderDeal() {
     const card = state.card;
     visible('deal', !!card);
@@ -332,6 +352,13 @@
     if (link) get('open-payment').href = payment.url;
     else get('open-payment').removeAttribute('href');
     write('open-payment', state.session?.mode === 'fixture' && (OT_CONFIG.remote || OT_CONFIG.telegramDemo) ? 'Открыть симулятор' : 'Открыть оплату');
+    const addOn = addOnDraft();
+    visible('order-add-on', !!addOn);
+    if (addOn) {
+      write('add-on-draft', addOn);
+      write('add-on-source', 'Источник · ' + card.addOn.source);
+      get('insert-add-on').disabled = !!state.busy || !state.frame?.composer;
+    }
     visible('trace', !!card.journal.length);
     updateChildren('events', card.journal, () => card.journal.map((event) => textElement('li',
       [time(event.at), event.tool, event.result, event.ms === null ? null : event.ms + ' мс', event.reason].filter(Boolean).join(' · '))));
@@ -1165,6 +1192,15 @@
     if (!draft || !frame || !eligible(state.knowledge) || !(await rpc({ kind: 'active', href: location.href }))?.data ||
         !stillHere(epoch, frame) || draft !== draftText().trim()) return;
     state.message = adapter.insert(frame, draft) || 'Ответ готов в поле ввода.';
+    render();
+  });
+  get('insert-add-on').addEventListener('click', async (event) => {
+    const { epoch, frame, card } = state;
+    const draft = addOnDraft();
+    if (!event.isTrusted || !draft || !frame?.composer || !checkoutAllowed() || state.busy ||
+        !(await rpc({ kind: 'active', href: location.href }))?.data || !stillHere(epoch, frame) ||
+        card.id !== state.card?.id || draft !== addOnDraft()) return;
+    state.message = adapter.insert(frame, draft) || 'Предложение готово в поле ввода.';
     render();
   });
   chrome.runtime.onMessage.addListener((message) => {

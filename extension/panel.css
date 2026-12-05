@@ -526,6 +526,9 @@
 .ot-root .catalog-price strong { color: var(--text); white-space: nowrap; }
 .ot-root .payment-heading { display: grid; justify-items: start; gap: 6px; padding: 14px; border-radius: 15px; background: var(--answer-fill); }
 .ot-root .settled-total { font-size: 29px; font-weight: 730; font-variant-numeric: tabular-nums; }
+.ot-root .order-add-on { display: grid; justify-items: start; gap: 7px; padding: 11px 0; border-top: 1px solid var(--border); }
+.ot-root .order-add-on h3 { margin: 0; font-size: 14px; }
+.ot-root .order-add-on p { overflow-wrap: anywhere; }
 .ot-root .payment-nudge {
   display: flex;
   align-items: center;

@@ -13,6 +13,7 @@ import { openApiDocument, orderReadId, orderReadQuery, routes, telegramBridgeInp
 import { assistantTask, attachmentBodyLimit, conversationBodyLimit, conversationChecks, conversationEvidence, historyBodyLimit, outreachDraft } from './assistant.mjs';
 import { codexExtract } from './model.mjs';
 import { buyerRequest, salesDialogue, salesProductSelection } from './sales-dialogue.mjs';
+import { suggestAddOn } from './sales-addons.mjs';
 import { Knowledge, KB_REQUEST_BYTES } from './knowledge.mjs';
 import { YooKassaOAuth } from './oauth.mjs';
 import { hasTelegramHistory, readTelegramHistory } from './telegram-mcp.mjs';
@@ -102,6 +103,22 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       throw new AppError(409, 'knowledge_missing', 'Добавьте в базу активный читаемый источник магазина.');
     }
     return sources;
+  }
+
+  async function withAddOn(card, org) {
+    if (card?.status !== 'succeeded') return card;
+    try {
+      const catalog = await readCatalog(org);
+      const configured = card.snapshot.items.flatMap(({ id }) => catalog.byId.get(id)?.addOns || []);
+      if (!configured.length) return card;
+      const sourceNames = configured.flatMap(({ source }) => source ? [source] : []);
+      const sources = sourceNames.length ? knowledge.sources(org, sourceNames.join(' '), true) : [];
+      const addOn = suggestAddOn({ card, catalog, sources });
+      return addOn ? { ...card, addOn } : card;
+    } catch (error) {
+      if (error.code !== 'catalog_unavailable') throw error;
+      return card;
+    }
   }
 
   async function checkKnowledgeRevision(org, revision, message, checkSnapshot = true) {
@@ -388,7 +405,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
       const { org } = allowedOrganization(actor, settings, query.data.org, query.data.chat);
       const chat = store.mac('dialog', org.id, query.data.chat);
       const order = store.scopedOrder(orderId.data, org.id, chat);
-      return json(res, agent.card(order, actor.id));
+      return json(res, await withAddOn(agent.card(order, actor.id), org));
     }
     const schema = Object.hasOwn(routes, path) && routes[path];
     if (!schema || req.method !== 'POST') throw new AppError(404, 'route_missing', 'Операция недоступна.');
@@ -514,7 +531,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
             title: order.snapshot.items.map(({ name }) => name).join(', '),
             amountMinor: order.snapshot.amountMinor, status: attempt?.provider_status || attempt?.state || 'draft' };
         }),
-        card: selected && agent.card(selected, actor.id), knowledge: knowledgeStatus,
+        card: selected && await withAddOn(agent.card(selected, actor.id), org), knowledge: knowledgeStatus,
         ...(canReadTelegram(org, actor) && knowledgeStatus.sourceNames.length && { telegramHistory: true })
       });
     }
@@ -529,6 +546,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
             throw new AppError(403, 'auto_disabled', 'Включите автоматические черновики для подключённой базы.');
           }
           const result = await agent.analyze({ ...input, org, chat, actor: actor.id });
+          if (result.card?.status === 'succeeded') return { ...result, card: await withAddOn(result.card, org) };
           if (!policy?.autoPay || settings.mode !== 'live' || result.action !== 'approve' || !result.card?.approval ||
               result.card.snapshot.conflicts.length || actor.permissions && !actor.permissions.includes('confirm') ||
               !paymentRequest.test(input.messages.find(({ id }) => id === input.targetId).text)) return result;
@@ -545,7 +563,7 @@ export function makeApplication(settings, { budgets = new Map(), embeddedFixture
     limit('check:' + actor.id, 25);
     const order = store.scopedOrder(input.orderId, org.id, chat);
     await payments.verify(order, org);
-    return json(res, agent.card(order, actor.id));
+    return json(res, await withAddOn(agent.card(order, actor.id), org));
   }
 
   async function incoming(req, res, external) {

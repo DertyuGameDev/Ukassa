@@ -52,8 +52,9 @@ function quantitySupported(line, messages, itemCount, terms) {
   return values.length === 1 && values[0] === line.quantity;
 }
 
-function sourceFor(catalog, id) {
-  return { name: catalog.source, id, version: catalog.version, updatedAt: catalog.updatedAt };
+function catalogLine(catalog, { id, name, unitMinor, currency, available, terms }, quantity) {
+  return { id, name, quantity, unitMinor, currency, available, terms,
+    source: { name: catalog.source, id, version: catalog.version, updatedAt: catalog.updatedAt } };
 }
 
 function checkLines(output, catalog, messages, targetId, purchase) {
@@ -68,8 +69,7 @@ function checkLines(output, catalog, messages, targetId, purchase) {
     const quantity = counts.value ?? (quantitySupported(found, messages, output.items.length, entry.terms) ? found.quantity : null);
     if (purchase && (quantity === null || (output.items.length > 1 && qtyEvidence.has(found.quantityEvidence)))) return null;
     qtyEvidence.add(found.quantityEvidence);
-    lines.push({ id: entry.id, name: entry.name, quantity, unitMinor: entry.unitMinor, currency: entry.currency,
-      available: entry.available, terms: entry.terms, source: sourceFor(catalog, entry.id) });
+    lines.push(catalogLine(catalog, entry, quantity));
   }
   return lines;
 }
@@ -167,10 +167,10 @@ export class Agent {
     }
     let items = checkLines(output, catalog, messages, targetId, purchase);
     if (purchase && items?.length === 0 && current && output.useOrder) {
-      items = current.snapshot.items.map(({ id, quantity }) => {
+      items = current.snapshot.items.flatMap(({ id, quantity }) => {
         const entry = catalog.byId.get(id);
-        return entry && { ...entry, quantity, source: sourceFor(catalog, id) };
-      }).filter(Boolean).map(({ aliases, ...entry }) => entry);
+        return entry ? [catalogLine(catalog, entry, quantity)] : [];
+      });
     }
     if (!items?.length) {
       return clarification(purchase ? 'Какой тариф и сколько мест вам оформить?' : 'Какой тариф вас интересует?', intent);

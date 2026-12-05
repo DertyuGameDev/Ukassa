@@ -201,11 +201,12 @@ export function openApiDocument(origin) {
         Payment: object({ operationId: id, id: nullable(string), status: nullable(providerStatus), checked: nullable(epoch),
           url: nullable(link), reason: nullable(string), next: nullable(epoch), completion: nullable(id) }),
         JournalEntry: object({ operationId: nullable(id), at: epoch, tool: string, result: string, ms: nullable(integer), reason: nullable(string) }),
+        AddOn: object({ itemId: string, forItemId: string, name: string, unitMinor: integer, currency, benefit: string, source: string }),
         Card: object({
           id, number: string, version: integer, updated: epoch, snapshot: reference('Offer'), draft: string,
           label: string, status: persistence, next: string, approval: nullable(string),
           payment: nullable(reference('Payment')), journal: array(reference('JournalEntry'))
-        }),
+        }, { addOn: reference('AddOn') }),
         OrderBrief: object({ id, number: string, title: string, amountMinor: integer, status: persistence }),
         Context: object({ orders: array(reference('OrderBrief')), card: nullable(reference('Card')) },
           { knowledge: reference('KnowledgeState'), telegramHistory: { const: true } }),

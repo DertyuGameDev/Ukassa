@@ -116,6 +116,7 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     const { card } = await json('/api/v1/analyze', { ...context, targetId: 'message-1',
       messages: [{ id: 'message-1', text: session.testExample }] }, first.token);
     assert.equal(card.snapshot.amountMinor, 1990);
+    assert.equal(card.addOn, undefined);
     const confirm = { ...context, orderId: card.id, version: card.version, approval: card.approval };
     const orderPath = '/api/v1/orders/' + card.id + '?' + new URLSearchParams(context);
     const otherOrder = await call(orderPath, undefined, second.token);
@@ -123,6 +124,7 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     await otherOrder.text();
     const pending = await json('/api/v1/confirm', confirm, first.token);
     assert.equal(pending.status, 'pending');
+    assert.equal(pending.addOn, undefined);
 
     const checkout = new URL(pending.payment.url);
     assert.equal(checkout.origin, origin);
@@ -134,7 +136,15 @@ test('Demo login creates isolated fixture sessions and completes a simulated che
     assert.equal(completed.status, 'succeeded');
     assert.equal(completed.payment.id, pending.payment.id);
     assert(completed.payment.completion);
-    assert.equal((await json(orderPath, undefined, first.token)).status, 'succeeded');
+    assert.deepEqual(completed.snapshot, pending.snapshot);
+    assert.equal(completed.addOn.name, 'Практический сборник');
+    assert.equal(completed.addOn.unitMinor, 990);
+    assert.equal(completed.addOn.unitCostMinor, undefined);
+    const restoredOrder = await json(orderPath, undefined, first.token);
+    assert.equal(restoredOrder.status, 'succeeded');
+    assert.deepEqual(restoredOrder.addOn, completed.addOn);
+    const restoredContext = await json('/api/v1/context', context, first.token);
+    assert.deepEqual(restoredContext.card.addOn, completed.addOn);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -8,7 +8,7 @@ import { createHostedHandler, requestedUrl } from './hosted.mjs';
 
 const demoOrg = 'watson-demo';
 const demoMessage = 'Хочу купить одно пробное занятие. Пришлите ссылку для оплаты.';
-const catalogPath = join(root, 'config', 'catalog-kurs-official-test.json');
+const catalogPath = join(root, 'config', 'catalog-watson-demo.json');
 const checkoutCss = '/demo/demo.css';
 const checkoutPath = /^\/demo\/pay\/fixture-([a-f0-9]{32})\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const entryMethods = new Map([['/api/demo/config', 'GET'], ['/api/demo/login', 'POST']]);

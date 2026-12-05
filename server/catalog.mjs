@@ -3,14 +3,23 @@ import { z } from 'zod';
 import { digest } from './config.mjs';
 import { AppError } from './errors.mjs';
 
+const itemId = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const addOn = z.strictObject({
+  id: itemId,
+  benefit: z.string().trim().min(5).max(240),
+  source: z.string().trim().min(1).max(190).optional()
+});
+
 const item = z.object({
-  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  id: itemId,
   name: z.string().trim().min(1).max(80),
   aliases: z.array(z.string().trim().min(1).max(80)).max(12),
   unitMinor: z.number().int().min(100).max(100_000_000),
+  unitCostMinor: z.number().int().min(0).max(100_000_000).optional(),
   currency: z.literal('RUB'),
   available: z.boolean(),
-  terms: z.string().trim().min(1).max(300)
+  terms: z.string().trim().min(1).max(300),
+  addOns: z.array(addOn).max(12).optional()
 });
 
 const schema = z.object({
@@ -35,6 +44,13 @@ export async function readCatalog(org) {
       for (const name of [entry.name, ...entry.aliases].map(normalized)) {
         if (names.has(name) && names.get(name) !== entry.id) throw new Error('Ambiguous alias');
         names.set(name, entry.id);
+      }
+    }
+    for (const entry of catalog.items) {
+      const addOnIds = new Set();
+      for (const { id } of entry.addOns || []) {
+        if (id === entry.id || !ids.has(id) || addOnIds.has(id)) throw new Error('Invalid add-on reference');
+        addOnIds.add(id);
       }
     }
     return {

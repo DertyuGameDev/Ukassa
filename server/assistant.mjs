@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +66,9 @@ const pressure = /(?<!\p{L})(?:только сегодня|последний ш
 const requestedOrder = /(?<!\p{L})(?:беру|бер[её]м|куплю|хочу купить|готов[аы]? оплатить|давайте оформим|оформите заказ|(?:пришлите|продублируйте|повторите)\s+ссылку(?:\s+(?:на\s+оплату|для\s+оплаты)|(?=[\s,.!?]*$))|проверьте (?:оплату|плат[её]ж)|прошла ли оплата)(?!\p{L})/iu;
 const declinedOrder = /(?<!\p{L})не\s+(?:готов[аы]?|хочу|буду|смогу)\s+(?:покупать|купить|оформлять|оформить|оплачивать|оплатить)(?!\p{L})/iu;
 const asksQuestion = /\?|(?<!\p{L})(?:уточните|расскажите|подскажите|объясните|поясните)(?!\p{L})/iu;
+const marketingSales = readFileSync(new URL('../.agents/skills/marketing-sales/SKILL.md', import.meta.url), 'utf8')
+  .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/u, '').split(/\r?\n## Учебные материалы/u, 1)[0].trim();
+const salesTasks = new Set(['history', 'conversationReply', 'outreach']);
 // Adapted for short chat and phone drafts from the project's installed Anthropic sales skills.
 const salesStyle = {
   cold: 'Представь компанию от первого лица, назови одну конкретную пользу и закончи коротким вопросом об интересе. Уложись в два-три предложения. В начале звонка скажи, по какому поводу звонишь, и спроси, удобно ли говорить.',
@@ -268,8 +272,14 @@ function preparedConversationReply(data, conversation = prepareConversation(data
   if (missing.length) {
     const conditions = missing.map(({ id, risk }) => risk ? 'покрытие по запросу «' + risk + '»' : conditionNames[id]);
     recommendation = ('Проверьте по актуальному источнику ' + listedConditions.format(conditions) + '.').slice(0, 420);
-  } else if (facts.length) recommendation = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
-  else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
+  } else if (orderRequested) recommendation = 'Сверьте заказ перед отправкой ссылки на оплату.';
+  else if (facts.length) {
+    const source = 'Сверьте ответ с источником «' + data.sources[facts[0].sourceIndex].name + '».';
+    const choice = fields.some(({ id }) => id === 'options') && facts.filter(({ field }) => field === 'options').length > 1;
+    const quote = fields.some(({ id }) => id === 'price');
+    recommendation = source + (choice ? ' Уточните, какой вариант подходит.'
+      : quote ? ' Если цена подходит клиенту, предложите оформить заказ.' : '');
+  }
   else if (/дорог[оаяе]|дороговато/iu.test(buyer) && !asksQuestion.test(buyer)) {
     recommendation = 'Уточните бюджет клиента.';
     reply.push('На какую сумму вы рассчитываете?');
@@ -428,7 +438,8 @@ export async function assistantTask(settings, name, input) {
         selectedProduct: dialogue.selection?.text, contextMarkdown: data.contextMarkdown,
         ...(modelContext && { sourceFacts }), ...(refundCalculation && { refundCalculation }) }
         : name === 'attachment' ? { text: text || '', frames: data.images?.length || 0 } : data;
-      const instructions = conversationReply ? task.instructions + '\n' + salesStyle[dialogue.stage] : task.instructions;
+      const instructions = [task.instructions, salesTasks.has(name) && marketingSales,
+        conversationReply && salesStyle[dialogue.stage]].filter(Boolean).join('\n\n');
       result = await classifyWithCodex(settings, z.toJSONSchema(task.output), instructions, payload, data.images);
     }
   } catch (error) {
